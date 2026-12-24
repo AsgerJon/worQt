@@ -36,12 +36,30 @@ if TYPE_CHECKING:  # pragma: no cover, no mutate
 
   from PySide6.QtGui import QCloseEvent
 
+  from .. import Call
+
 
 #  How near, in mm, a ball's middle stays to where it comes to rest for it
 #  to lie still, if spinning in place.
 _STILL_WITHIN = 0.01
+#  How many times at most balls stopped by a cut shot are moved clear of
+#  the cushions and of each other ('BilliardsWindow._laidStill'): each
+#  time halves what a ball held against a cushion is still pressed by.
+_FREEING = 64
 #  Where the language chosen is kept between runs ('savedLanguage').
 _SETTINGS = ('worQt', 'billiards')
+#  The property under which each of worQt's menus and actions carries
+#  the English title it was made with ('BilliardsWindow._wordMenus').
+_ENGLISH_TITLE = 'englishTitle'
+#  What the club board shows beside a three-cushion player for the ball
+#  he plays: the ball's colour and the colour of his figures.
+_BOARD_COLOURS = {'white': ('#f2ecd9', '#f6f0e4'),
+                  'yellow': ('#f5b21b', '#ffad2a')}
+#  How the status tells the player at the table of a keglebillard game
+#  of his right to a new layout, by the paragraph of DDBU's rules that
+#  gives it ('KegleGame.layoutRight'): red frozen to a ball, or a white
+#  waiting in its pocket while red lies on its spot.
+_LAYOUT_STATUS = {'7.3': 'status.frozen', '9.1': 'status.waiting'}
 
 
 class BilliardsWindow(MainWindow):
@@ -71,13 +89,25 @@ class BilliardsWindow(MainWindow):
   The game played is three-cushion or keglebillard ('setKind', the
   toolbar's 'Three-cushion' and 'Kegler'), each with a game loop of its
   own. Keglebillard's ('kegleGame', 'KegleGame') lags as three-cushion
-  does; the winner lays out or lets the other ('Lay out'); red is the
+  does, the lag called by its own referee, citing DDBU's section 2; the
+  winner lays out or lets the other ('Lay out'); red is the
   cue ball, in hand at the layout and after it went into a pocket, put
   down by a drag within a quarter of either short cushion ('Place
   red'); the pins are set up on their spots again as soon as a shot's
   balls rest (the user: they respawn before each shot); each shot is
   called by keglebillard's referee, the series going on while it
   scores, to the distance chosen before the lag ('To 400': 200 to 800).
+  A white gone into a pocket while red lies on its spot waits there,
+  off the table, shown sunk in its hole, until a shot has freed the
+  spot (DDBU 9.2): meanwhile it is neither looked from nor marked
+  against, nor struck where the sandbox has it the cue ball, and in the
+  sandbox a drag taking red off the spot brings it back. While red
+  lies so (9.1), or rests frozen to a ball (7.3), the player at the
+  table of a game may ask for a new layout ('layoutRight'): the lag
+  winner's two buttons then say 'New layout' ('layAnew': the whites on
+  their spots, red in hand, his series going on) and 'Play on'
+  ('playOn': the choice put away while the balls lie so), the status
+  saying why; a stroke plays on as well.
   A debug, the menu 'Debug', 'Fling pins', or F8 (the user: to see a pin
   go over a cushion at will): on, a click on a pin sends it flying over
   the nearest cushion, where it evaporates ('flingPin'), the game
@@ -149,7 +179,19 @@ class BilliardsWindow(MainWindow):
   at once; 'finish' shows it played out. The call is shown the moment
   it is known, a point at the touch making it ('Referee.decidedAt'),
   and the game kept once all rest. 'Replay' shows the last shot again,
-  then the balls as they lie.
+  then the balls as they lie, until the game, the mode or the kind it
+  was played in is left. A shot stopped before it is played out, by a
+  new game, another mode or kind, a mulligan or the room, is let go, the
+  balls at rest as before it unless laid anew. One the engine cuts at
+  its limit, the balls still moving, ends with them stopped where they
+  lie ('_laidStill'); one it cannot play at all, or one played that
+  the referee cannot call, is let go, the board saying so, what was
+  raised raised once ('_shotFailed'). What stops a shot, a new game,
+  another mode or kind, a mulligan or the room, also lets go of a ball
+  held in a drag ('Move balls', 'Place red'), as switching the drag
+  off does: the button let go later lets go of nothing. So do E's menu
+  as it comes up, taking that button's release ('useAsked'), and a
+  click on 'Replay', which tells the button is up ('replay').
 
   Seen from above, in the corner or filling the view, the shot is drawn
   on the cloth as it goes, as a broadcast draws it: each ball's way in
@@ -157,6 +199,17 @@ class BilliardsWindow(MainWindow):
   off, and, while the toolbar's 'Hand' is ticked, a gloved hand holding
   the cue behind ball 1. It stays until the next shot, or until the balls
   are laid anew; a replay draws it again.
+
+  The club boards over the tables ('boards', the user) show the game as
+  it stands, each player beside the ball he plays, and on their line
+  what was last said ('_say'): a shot's call, a lag skipped, a shot not
+  played, until the game, the mode or the kind it was said in is left;
+  at a lag, one to be played again or not played says so there until
+  white's shot is set for the new one, the line then, as while nothing
+  was said, the status telling who sets his shot.
+  Walking in, before any table is sat down to, both boards are free.
+  The window speaks the language set ('setLanguage', the user) and says
+  again in it what it said in the one before and still shows.
   """
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
@@ -174,6 +227,7 @@ class BilliardsWindow(MainWindow):
   __fast_rate__ = 5.0  # times as fast a shot is shown, played fast
   __fast_heard__: bool = False
   __preview_key__: tuple | None = None
+  __preview_fault__: tuple | None = None
   __preview_recordings__: list | None = None
   __preview_runs__: list | None = None
   __preview_rate__ = 250.0  # samples a second of a map's engine way
@@ -186,6 +240,7 @@ class BilliardsWindow(MainWindow):
   __shot_record__: dict | None = None
   __shot_recording__: Recording | None = None
   __struck_balls__: tuple | None = None
+  __before_balls__: tuple | None = None
   __play_recorder__: object = None
   __stay_put__: bool = False
   __flinging__: bool = False
@@ -209,6 +264,7 @@ class BilliardsWindow(MainWindow):
   __stroke_start__: float | None = None
   __game_kind__: str = 'carom'
   __kegle_game__: KegleGame | None = None
+  __layout_declined__: tuple | None = None
   __placing_red__: bool = False
   __stroke_most__: float = 0.0
   __pull_press__: tuple | None = None
@@ -224,7 +280,7 @@ class BilliardsWindow(MainWindow):
   __aimed_early__: bool = False
   __minimap_menu__: QMenu | None = None
   __use_menu__: QMenu | None = None
-  __board_line__: str = ''
+  __board_said__: object = None
   __held_item__: str = 'cue'
   __inventory_open__: bool = False
   __board_tone__: str = 'neutral'
@@ -232,7 +288,6 @@ class BilliardsWindow(MainWindow):
   __language_actions__: dict | None = None
   __language_menu__: QMenu | None = None
   __debug_menu__: QMenu | None = None
-  __menu_english__: dict | None = None
 
   #  Public Variables
   toolBar = AttriBox[BilliardsToolBar](THIS)
@@ -268,6 +323,7 @@ class BilliardsWindow(MainWindow):
   useKey = AttriBox[QShortcut](THIS)
   room = AttriBox[Room]()
   walking = AttriBox[bool](False)
+  satDown = AttriBox[bool](False)
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   #  PARENT METHODS   # # # # # # # # # # # # # # # # # # # # # # # # # # # #
@@ -327,7 +383,7 @@ class BilliardsWindow(MainWindow):
     bar.shadowBox.toggled.connect(view.setShadowShown)
     view.pinTapped.connect(self.flingPin)
     panel.markAsked.connect(self.markAlongCamera)
-    panel.cueChanged.connect(lambda *_: self.refresh())
+    panel.cueChanged.connect(self._cueChanged)
     panel.lookChanged.connect(self._lookChanged)
     keys = ((self.turnLeftKey, 1.0, 0.0), (self.turnRightKey, -1.0, 0.0),
             (self.tiltUpKey, 0.0, -1.0), (self.tiltDownKey, 0.0, 1.0))
@@ -426,21 +482,24 @@ class BilliardsWindow(MainWindow):
     """Words the menu bar in the language spoken: worQt's own menus and
     their actions, as first titled in English ('menu.' and the title),
     'Debug' and its 'Fling pins', and 'Language', the language spoken
-    ticked; the languages keep their own names."""
+    ticked; the languages keep their own names. The English title is
+    kept on the action itself, as its property '_ENGLISH_TITLE', the
+    first time it is worded: Qt hands an action it made itself to Python
+    anew each time it is asked for, so nothing here can tell one by what
+    Python sees of it."""
     book = self.__language_book__
-    if self.__menu_english__ is None:
-      self.__menu_english__ = {}
-    english = self.__menu_english__
-    languages = set((self.__language_actions__ or {}).values())
     for top in self.mainMenuBar.actions():
       menu = top.menu()
       if menu is None or menu in (self.__debug_menu__,
                                   self.__language_menu__):
         continue
       for action in [top] + list(menu.actions()):
-        if action.isSeparator() or action in languages:
+        if action.isSeparator():
           continue
-        key = english.setdefault(id(action), action.text())
+        key = action.property(_ENGLISH_TITLE)
+        if key is None:
+          key = action.text()
+          action.setProperty(_ENGLISH_TITLE, key)
         action.setText(book.said('menu.%s' % key))
     if self.__debug_menu__ is not None:
       self.__debug_menu__.setTitle(book.said('menu.debug'))
@@ -497,8 +556,9 @@ class BilliardsWindow(MainWindow):
   def referee(self, ) -> Referee:
     """The 'referee' method returns three-cushion's referee, judging by
     the match's rules on the table of the motion, calling in the language
-    chosen; keglebillard lags as three-cushion does, by the default
-    rules, its yellow the marked white."""
+    chosen. In keglebillard, whose shots and lag its own referee calls
+    ('_callerOf'), it goes by the default rules, the yellow the marked
+    white, and only tells what the cue ball rests frozen to."""
     if self.isKegler():
       return Referee(Rules(), self.motion, self.phrasebook())
     return Referee(self.match().rules, self.motion, self.phrasebook())
@@ -519,9 +579,11 @@ class BilliardsWindow(MainWindow):
     """The 'setLanguage' method has the window speak 'language' (the
     user: English, Danish, French, Korean, Flemish): the menus, the
     toolbar, the panel, the maps, the scene's own words, the club
-    boards, the referee from the next call on; players still called as
-    the old language calls them are called as the new one does. It does
-    not keep the choice ('chooseLanguage' does)."""
+    boards, the referee; players still called as the old language calls
+    them are called as the new one does. What was said in the old
+    language and still shows is said again in the new ('_saidAgain'):
+    the last call, the counter, the 'History', the call under the maps.
+    It does not keep the choice ('chooseLanguage' does)."""
     old, book = self.__language_book__, Phrasebook(language)
     self.__language_book__ = book
     if self.__window_match__ is not None:
@@ -539,8 +601,8 @@ class BilliardsWindow(MainWindow):
     self.fullMap.setWords(book)
     self.view.setWords(book)
     self._wordMenus()
+    self._saidAgain()
     self.refresh()
-    self._pushBoards()
 
   def chooseLanguage(self, language: str) -> None:
     """The 'chooseLanguage' method has the window speak 'language', as
@@ -558,12 +620,21 @@ class BilliardsWindow(MainWindow):
 
   def lookBall(self, ) -> Ball:
     """The 'lookBall' method returns the ball the camera turns round:
-    looking from the ghost, the ghost, as the cue ball where it is."""
+    looking from the ghost, the ghost, as the cue ball where it is; a
+    ball waiting in a pocket, the cue ball chosen in the sandbox or a
+    lag's ball gone in while the lag's winner chooses, the only ones
+    looked from there, where it shows, in its hole, never where it is
+    kept off the table."""
     if self.ghosting:
       x, y = self.markPlace()
       return Ball(self.panel.cueName, x, y)
     name = self.panel.lookName
-    return {ball.name: ball for ball in self.view.balls}[name]
+    ball = {ball.name: ball for ball in self.view.balls}[name]
+    if not isParked(ball.x, ball.y):
+      return ball
+    kegle = KegleTable(self.view.table)
+    x, y = kegle.holes()[kegle.pocketOf(ball)]
+    return Ball(name, x, y, ball.turn)
 
   def markPlace(self, ) -> tuple[float, float] | None:
     """The 'markPlace' method returns where the ghost ball is on the
@@ -633,17 +704,37 @@ class BilliardsWindow(MainWindow):
     return self.resting() or self.__early_setup__
 
   def resting(self, ) -> bool:
-    """The 'resting' method tells whether no shot is being shown, nor
-    about to be struck, and every ball is still and touches nothing it
-    is moving into."""
+    """The 'resting' method tells whether no shot is being shown and
+    every ball is still and touches nothing it is moving into; in
+    keglebillard as its own engine has the table, the cushions cut away
+    over the pockets, so that a ball come to rest in a pocket's mouth
+    rests and is not taken for one pressed into a cushion."""
     if self.playing:
       return False
     motion, radius = self.motion, self.view.table.radius
+    if self.isKegler():
+      motion = KegleMotion(KegleTable(self.view.table), motion).engine()
     balls = self.view.balls
     if motion.inContact(balls):
       return False
     return all(motion.cloth.phaseOf(ball, radius) == 'still'
                for ball in balls)
+
+  def layoutRight(self, ) -> str:
+    """The 'layoutRight' method returns the paragraph of DDBU's rules
+    that gives the player at the table of a keglebillard game the right
+    to a new layout now ('KegleGame.layoutRight'): '7.3' while red
+    rests frozen to a ball, '9.1' while a white waits in its pocket,
+    red lying on its spot. Empty while he has none: outside a
+    keglebillard game in play, red in hand, the balls not at rest, or
+    he having chosen to play them as they lie ('playOn'), until they
+    lie otherwise."""
+    if not self.isKegler() or self.__window_mode__ != 'game':
+      return ''
+    balls = self.view.balls
+    if not self.resting() or balls == self.__layout_declined__:
+      return ''
+    return self.kegleGame().layoutRight(balls)
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   #  DOMAIN SPECIFIC  # # # # # # # # # # # # # # # # # # # # # # # # # # # #
@@ -651,36 +742,54 @@ class BilliardsWindow(MainWindow):
 
   def setMode(self, mode: str) -> None:
     """The 'setMode' method plays a 'game', begun anew, or the
-    'sandbox', the balls left as they lie."""
+    'sandbox', the balls left as they lie, or, a shot under way being
+    let go first, as they lay before that shot ('_stopPlaying'); the
+    last shot is no longer to be shown again, its call off the club
+    board, the call under the maps made anew as the mode has it.
+    Coming to the sandbox from a keglebillard game, red is the cue ball,
+    as it is in that game from the layout on and as nothing in the panel
+    makes it. A ball still held in a drag, which the mode ends, is let
+    go of first where it was dragged to, as the button does ('letGo'):
+    left to lie in the sandbox, it has keglebillard's pins set up for
+    it."""
+    was = self.__window_mode__
+    self.letGo()
     self._stopPlaying()
+    self._forgetShot()
     self._clearMark()
     self._clearTrails()
     self.__shot_record__ = None
     self.__shot_history__ = []
+    self.__preview_key__ = None
     self.__window_mode__ = mode
     self.toolBar.showMode(mode)
-    self.panel.callWords = ''
+    self._say(None, 'neutral')
     self._stopMoving()
     self._stopPlacing()
     if mode == 'game':
       self.newGame()
     else:
       self.__mulligan_balls__ = None
+      if was == 'game' and self.isKegler():
+        self.panel.chooseCue('red')
       self.refresh()
 
   def newGame(self, ) -> None:
     """The 'newGame' method begins anew: in a game, a new match from the
     lag; in the sandbox, the balls as a game opens for the cue ball
-    chosen, on the side last chosen."""
+    chosen, on the side last chosen. The last shot is no longer there
+    to be shown again, nor its call on the club board."""
     table, spot = self.view.table, self.__opening_spot__
     self._stopPlaying()
+    self._forgetShot()
     self._clearMark()
     self._clearTrails()
     self.__shot_record__ = None
     self.__shot_history__ = []
     self.__lag_first__ = None
     self.__mulligan_balls__ = None
-    self.panel.callWords = ''
+    self.__layout_declined__ = None
+    self._say(None, 'neutral')
     self._stopPlacing()
     if self.__window_mode__ == 'game' and self.isKegler():
       game = self.kegleGame()
@@ -707,8 +816,10 @@ class BilliardsWindow(MainWindow):
 
   def refresh(self, ) -> None:
     """The 'refresh' method shows how things stand: the score, the
-    status, the choices, the cue ball, and the aim from it."""
+    status, the choices, the cue ball, and the aim from it, the camera
+    turning round a ball on the table ('_lookOnTable')."""
     panel = self.panel
+    self._lookOnTable()
     if self.__window_mode__ == 'game' and self.isKegler():
       self._showKegleGame()
     elif self.__window_mode__ == 'game':
@@ -915,12 +1026,12 @@ class BilliardsWindow(MainWindow):
       self.__stay_put__ = False
 
   def showKegler(self, ) -> None:
-    """The 'showKegler' method lays the table out for keglebillard, a
-    look at the second game while it is built: the cyan cloth, the six
-    holes and the five pins standing, the whites on their spots and red,
-    the cue ball, in hand at the head end, in the sandbox. The balls
-    knock the pins over ('KegleRecorder'), the pins set up again once
-    the balls rest; the holes do not yet take a ball."""
+    """The 'showKegler' method lays the table out for keglebillard, the
+    second game, in the sandbox: the cyan cloth, the six pockets and the
+    five pins standing, the whites on their spots and red, the cue ball,
+    in hand at the head end. The balls knock the pins over and go into
+    the pockets ('KegleRecorder'), the pins set up again and a ball gone
+    in put back once the balls rest."""
     self.setMode('sandbox')
     self.setKind('kegler')
     self._faceTheFoot()
@@ -958,12 +1069,14 @@ class BilliardsWindow(MainWindow):
   def togglePlaceRed(self, ) -> None:
     """The 'togglePlaceRed' method lets a drag on the cloth put red,
     in hand in a keglebillard game, down within a quarter of either
-    short cushion; or the camera again."""
+    short cushion; or the camera again, red let go of first if it is
+    still held ('letGo')."""
     match = self.match()
     if not self.isKegler() or self.__window_mode__ != 'game':
       return
     if match.phase != 'play' or not match.inHand or self.playing:
       return
+    self.letGo()
     self.__placing_red__ = not self.__placing_red__
     self.view.setMoving(self.__placing_red__ or self.moving)
     self.refresh()
@@ -993,10 +1106,10 @@ class BilliardsWindow(MainWindow):
     the ball looked from to send that along 'aimX', 'aimY': two radii
     back along the line from its middle, touching it at the point
     opposite the way it is to go. Only while all rest, and not on the
-    cue ball itself. Looking from the ghost, it marks where the ghost is
-    now, the hit that sends the cue ball the way the camera faces. The
-    mark knows nothing of throw or spin, as a cue laid on the ball does
-    not."""
+    cue ball itself, nor on a ball waiting in a pocket. Looking from
+    the ghost, it marks where the ghost is now, the hit that sends the
+    cue ball the way the camera faces. The mark knows nothing of throw
+    or spin, as a cue laid on the ball does not."""
     if not self.resting() or not self.panel.marking():
       return
     if self.ghosting:
@@ -1005,10 +1118,10 @@ class BilliardsWindow(MainWindow):
         self._setMark(*place, self.__mark_ball__)
       return
     length = math.hypot(aimX, aimY)
-    if length <= 0.0:
+    name = self.panel.lookName
+    if length <= 0.0 or self._waits(name):
       return
     named = {ball.name: ball for ball in self.view.balls}
-    name = self.panel.lookName
     ball, apart = named[name], 2.0 * self.view.table.radius
     self._setMark(ball.x - apart * aimX / length,
                   ball.y - apart * aimY / length, name)
@@ -1133,9 +1246,14 @@ class BilliardsWindow(MainWindow):
   def replay(self, ) -> None:
     """The 'replay' method shows the last shot again, from the moment it
     was struck, the call when it was known; then the balls as they lie
-    now."""
-    if not self.canReplay() or self.__grabbed_ball__:
+    now. A ball the window still holds in a drag is let go of first,
+    where it was dragged to ('letGo'): the click that asks for the
+    replay tells that the button which held the ball is up, its release
+    taken by something else, a menu come up over the drag; 'Replay' is
+    never lit and refused."""
+    if not self.canReplay():
       return
+    self.letGo()
     self.__replay_balls__ = self.view.balls
     self._clearTrails()
     self.__play_kind__ = 'replay'
@@ -1148,7 +1266,23 @@ class BilliardsWindow(MainWindow):
 
   def chooseBreak(self, breaks: bool) -> None:
     """The 'chooseBreak' method has the lag's winner break, or let the
-    other break; in keglebillard lay out, or let the other."""
+    other break; in keglebillard lay out, or let the other. The same
+    two buttons, worded anew ('_showKegleGame'), are the right to a new
+    layout of the player at the table of a keglebillard game in play
+    ('layoutRight'): taken, 'layAnew', or not, 'playOn'. Not while a
+    shot or a replay is shown, as the other choices; and nothing where
+    the game asks neither, the balls left as they lie."""
+    if self.playing or self.__window_mode__ != 'game':
+      return
+    phase = self.match().phase
+    if self.isKegler() and phase == 'play':
+      if breaks:
+        self.layAnew()
+      else:
+        self.playOn()
+      return
+    if phase != 'choose':
+      return
     if self.isKegler():
       self.__kegle_game__ = self.kegleGame().chosen(breaks)
       self._clearMark()
@@ -1167,10 +1301,42 @@ class BilliardsWindow(MainWindow):
     self._faceTheFoot()
     self.refresh()
 
+  def layAnew(self, ) -> None:
+    """The 'layAnew' method lays keglebillard's table out anew for the
+    player at the table, who asks for it by the right 'layoutRight'
+    tells of (DDBU 7.3, 9.1): the whites on their spots, the pins up,
+    red in hand, the same player to play, his series, its points and
+    its streak going on ('KegleGame.laidAnew'). Nothing without the
+    right."""
+    if not self.layoutRight():
+      return
+    game, balls = self.kegleGame().laidAnew(self.view.balls)
+    self.__kegle_game__ = game
+    self.__layout_declined__ = None
+    self._clearMark()
+    self._clearTrails()
+    self.view.balls = balls
+    self._raisePins(balls)
+    self._faceTheFoot()
+    self.refresh()
+
+  def playOn(self, ) -> None:
+    """The 'playOn' method has the player at the table of a
+    keglebillard game play the balls as they lie, the new layout
+    'layoutRight' gives him not asked for: the choice is put away until
+    the balls lie otherwise; a white waiting in its pocket goes back on
+    its spot once a shot has freed it (9.2). A stroke plays on without
+    it. Nothing without the right."""
+    if not self.layoutRight():
+      return
+    self.__layout_declined__ = self.view.balls
+    self.refresh()
+
   def skipLag(self, ball: str = None) -> None:
     """The 'skipLag' method skips the lag of a game: a coin decides who
     breaks, or 'ball' wins, white the first player's, yellow the
-    second's; the winner breaks, playing white from the spot chosen."""
+    second's; the winner breaks, playing white from the spot chosen, or
+    in keglebillard lays out; the club board's line says so."""
     match = self.match()
     if self.__window_mode__ != 'game' or match.phase != 'lag':
       return
@@ -1187,8 +1353,7 @@ class BilliardsWindow(MainWindow):
       self.view.balls = game.layoutBalls()
       self._raisePins(self.view.balls)
       self._faceTheFoot()
-      self.panel.callWords = self.__language_book__.said(
-        'skip.kegler', game.match.names[game.match.starter])
+      self._saySkipped('skip.kegler', game.match.starter)
       self.refresh()
       return
     match = match.lagged(winner).chosen(True)
@@ -1200,8 +1365,7 @@ class BilliardsWindow(MainWindow):
     self.view.balls = self.view.table.openingFor(match.cueBall(),
                                                  self.__opening_spot__)
     self._faceTheFoot()
-    self.panel.callWords = self.__language_book__.said(
-      'skip.carom', match.names[match.starter])
+    self._saySkipped('skip.carom', match.starter)
     self.refresh()
 
   def chooseSpot(self, number: int) -> None:
@@ -1238,16 +1402,20 @@ class BilliardsWindow(MainWindow):
   def mulligan(self, ) -> None:
     """The 'mulligan' method takes the last shot back, in the sandbox:
     the balls as they were before it, and its mark, if it had one, as it
-    was; even while the shot is under way."""
+    was; even while the shot is under way. The shot goes from the
+    'History', and with it what came after it, a pin flung since (the
+    debug 'flingPin')."""
     if self.__window_mode__ != 'sandbox' or self.__mulligan_balls__ is None:
       return
     self._stopPlaying()
     self._clearMark()
     self._clearTrails()
     self.__shot_record__ = None
-    history = self.__shot_history__
-    if history and history[-1][4] == self.__mulligan_balls__:
-      history.pop()
+    history = self.__shot_history__ or []
+    for index in reversed(range(len(history))):
+      if history[index][4] == self.__mulligan_balls__:
+        del history[index:]
+        break
     self.view.balls = self.__mulligan_balls__
     self._raisePins(self.view.balls)
     if self.__mulligan_mark__ is not None:
@@ -1264,9 +1432,11 @@ class BilliardsWindow(MainWindow):
 
   def toggleMoving(self, ) -> None:
     """The 'toggleMoving' method lets a drag on the cloth move balls, in
-    the sandbox, or the camera again."""
+    the sandbox, or the camera again, a ball still held let go of first
+    where it was dragged to ('letGo')."""
     if self.__window_mode__ != 'sandbox':
       return
+    self.letGo()
     self.moving = not self.moving
     self.toolBar.moveButton.checked = self.moving
     self.toolBar.moveButton.update()
@@ -1314,12 +1484,17 @@ class BilliardsWindow(MainWindow):
                             for ball in self.view.balls)
 
   def letGo(self, ) -> None:
-    """The 'letGo' method lets go of the ball held."""
+    """The 'letGo' method lets go of the ball held. In keglebillard's
+    sandbox a white that waited in its pocket for its spot, which no
+    drag reaches, is back on it if the drag has freed it
+    ('KegleGame.unparked')."""
     if self.__grabbed_ball__:
       self.__grabbed_ball__ = ''
       self.__mulligan_balls__ = None
       self._clearMark()
       self._clearTrails()
+      if self.isKegler() and self.__window_mode__ == 'sandbox':
+        self.view.balls = self.kegleGame().unparked(self.view.balls)
       self._raisePins(self.view.balls)
       self.refresh()
 
@@ -1329,7 +1504,8 @@ class BilliardsWindow(MainWindow):
 
   def _showGame(self, ) -> None:
     """Shows the game: the score, how the match stands, the choices,
-    the cue ball it gives, and whether it may be struck."""
+    none while a shot or a replay is shown, the cue ball it gives, and
+    whether it may be struck."""
     panel, match, book = self.panel, self.match(), self.phrasebook()
     rules = match.rules
     if rules.sets:
@@ -1349,7 +1525,7 @@ class BilliardsWindow(MainWindow):
     status = match.said(book)
     if match.phase == 'lag':
       lagger = 'yellow' if self.__lag_first__ is not None else 'white'
-      status = book.said('status.lag', status, book.ball(lagger))
+      status = book.said('status.setting', status, book.ball(lagger))
     panel.status = status
     panel.setCueFree(False)
     panel.setSkipAvailable(match.phase == 'lag' and not self.playing)
@@ -1362,7 +1538,7 @@ class BilliardsWindow(MainWindow):
       choices.append('spot')
     if match.phase == 'play' and self._frozenBalls():
       choices.append('respot')
-    panel.showChoices(tuple(choices))
+    panel.showChoices(() if self.playing else tuple(choices))
     panel.showSpot(self.openingSpot())
     if match.phase == 'lag':
       panel.chooseCue('yellow' if self.__lag_first__ is not None
@@ -1375,8 +1551,13 @@ class BilliardsWindow(MainWindow):
   def _showKegleGame(self, ) -> None:
     """Shows keglebillard's game: the score, how the match stands, the
     choices (the distance before the lag, who lays out, red put down in
-    hand), red the cue ball, and whether it may be struck."""
+    hand, a new layout or playing on while the player at the table has
+    the right, 'layoutRight', the status then saying why and citing the
+    paragraph, the lag winner's two buttons worded for it), none while
+    a shot or a replay is shown, red the cue ball, and whether it may
+    be struck."""
     panel, match, book = self.panel, self.match(), self.phrasebook()
+    right = self.layoutRight()
     panel.heading = book.said('heading.kegler', match.distance)
     rows = []
     for k in (0, 1):
@@ -1391,25 +1572,31 @@ class BilliardsWindow(MainWindow):
     lag = match.phase == 'lag'
     if lag:
       lagger = 'yellow' if self.__lag_first__ is not None else 'white'
-      status = book.said('status.lag', status, book.ball(lagger))
+      status = book.said('status.setting', status, book.ball(lagger))
     inHand = match.phase == 'play' and match.inHand and not self.playing
     if inHand:
-      status = book.said('status.hand', status)
+      status = book.said('status.placing', status)
+    if right:
+      status = book.said(_LAYOUT_STATUS[right], status, right)
     panel.status = status
     panel.setCueFree(False)
     panel.setSkipAvailable(lag and not self.playing)
-    panel.setChooseWords(book.said('choose.layout'),
-                         book.said('choose.give'))
+    if right:
+      panel.setChooseWords(book.said('choose.anew'),
+                           book.said('choose.lie'))
+    else:
+      panel.setChooseWords(book.said('choose.layout'),
+                           book.said('choose.give'))
     panel.setDistance(match.distance)
     panel.showPlacing(self.__placing_red__)
     choices = []
     if lag and self.__lag_first__ is None and not self.playing:
       choices.append('distance')
-    if match.phase == 'choose':
+    if match.phase == 'choose' or right:
       choices.append('choose')
     if inHand and self.resting():
       choices.append('red')
-    panel.showChoices(tuple(choices))
+    panel.showChoices(() if self.playing else tuple(choices))
     panel.showSpot(0)
     if lag:
       panel.chooseCue('yellow' if self.__lag_first__ is not None
@@ -1421,8 +1608,8 @@ class BilliardsWindow(MainWindow):
 
   def _started(self, ) -> None:
     """Shows a shot under way, seen from above, but one struck by the
-    stroke ('strikeAt'), seen from where the player stands: the aim and
-    the choices hidden, 'Mark' and 'Replay' greyed out."""
+    stroke ('strikeAt'), seen from where the player stands: the aim, the
+    choices and 'Skip lag' hidden, 'Mark' and 'Replay' greyed out."""
     self.view.stopAiming()
     if self.__stay_put__:
       pass
@@ -1433,6 +1620,7 @@ class BilliardsWindow(MainWindow):
     self._layoutViews()
     self.panel.setFastAvailable(True)
     self.panel.showChoices(())
+    self.panel.setSkipAvailable(False)
     self.panel.ready = False
     self.toolBar.replayButton.setEnabled(False)
     self.__rest_clock__ = None
@@ -1481,6 +1669,66 @@ class BilliardsWindow(MainWindow):
     self.view.clearMark()
     self.panel.setGhostAvailable(False)
 
+  def _cueChanged(self, *_) -> None:
+    """Takes the mark away as another ball is made the cue ball, a mark
+    being a ghost of the cue ball it was made for, and the mark a
+    mulligan would bring back with it; then shows how things stand."""
+    self._clearMark()
+    self.__mulligan_mark__ = None
+    self.refresh()
+
+  def _forgetShot(self, ) -> None:
+    """Forgets the last shot, as the game, the mode or the kind it was
+    played in is left: it is no longer there to be shown again
+    ('canReplay')."""
+    self.__shot_recording__ = None
+    self.__shot_verdict__ = None
+
+  def _say(self, said: Callable[[Phrasebook], str] | None,
+           tone: str) -> None:
+    """Has the club board's line and the panel's call say what 'said',
+    a function of a phrasebook, returns for the one spoken, the board in
+    'tone': 'point', 'foul' or 'neutral'. The function is what is kept,
+    so the same is said in another language once that is spoken
+    ('_saidAgain'). 'None' says nothing: the board then says how things
+    stand."""
+    self.__board_said__ = said
+    self.__board_tone__ = tone
+    self.panel.callWords = '' if said is None else said(self.phrasebook())
+
+  def _saySkipped(self, key: str, starter: int) -> None:
+    """Says, as '_say' does, that the lag was skipped, the phrase 'key'
+    naming the player 'starter' of the match as he is called when it is
+    said."""
+    self._say(lambda book: book.said(key, self.match().names[starter]),
+              'neutral')
+
+  def _saidLine(self, ) -> str:
+    """Returns what the club board's line was last told to say
+    ('_say'), in the language spoken; empty when nothing."""
+    said = self.__board_said__
+    return '' if said is None else said(self.phrasebook())
+
+  def _saidAgain(self, ) -> None:
+    """Says again, in the language now spoken, what was said in the
+    one before and is still shown: the panel's call; each shot of the
+    'History'; the counter over the view; and has the call under the
+    maps made anew, the shot aimed previewed again. The club board's
+    line is said as the boards are shown ('_saidLine'), and a replay
+    announces the last shot's call through the caller kept with its
+    verdict, in the language spoken then ('_announce'): nothing of
+    either is kept in words here."""
+    book = self.phrasebook()
+    if self.panel.callWords:
+      self.panel.callWords = self._saidLine()
+    history = self.__shot_history__ or []
+    for index, entry in enumerate(history):
+      history[index] = (entry[5](book, index + 1), *entry[1:])
+    recording = self.__shot_recording__
+    if recording is not None and self.view.sceneValue('counterText'):
+      self._showCounter(recording)
+    self.__preview_key__ = None
+
   def _followTrails(self, recording: Recording) -> None:
     """Draws the ways the balls have gone in the shot shown, as far as
     it is shown: the balls struck boldest, the hand behind each."""
@@ -1526,13 +1774,31 @@ class BilliardsWindow(MainWindow):
 
   def _lookChanged(self, name: str) -> None:
     """Has the camera look from the ball 'name', or from the ghost, then
-    shows how things stand."""
+    shows how things stand; a ball waiting in a pocket is not looked
+    from ('_lookOnTable')."""
     if name == 'ghost' and self.__mark_place__ is not None:
       self.ghosting = True
       self._lookFromGhost()
     else:
       self._leaveGhost()
     self.refresh()
+
+  def _waits(self, name: str) -> bool:
+    """Tells whether the ball 'name' waits off the table, in a pocket:
+    in keglebillard a white whose spot red lies on (DDBU 9.2), until a
+    shot has freed the spot."""
+    named = {ball.name: ball for ball in self.view.balls}
+    ball = named.get(name)
+    return ball is not None and isParked(ball.x, ball.y)
+
+  def _lookOnTable(self, ) -> None:
+    """Has the camera look from the cue ball again where the ball it
+    was to look from waits in a pocket, off the table: there is nothing
+    there to turn round or to mark against."""
+    panel = self.panel
+    name = panel.lookName
+    if name not in ('ghost', panel.cueName) and self._waits(name):
+      panel.chooseLook(panel.cueName)
 
   def _lookFromGhost(self, ) -> None:
     """Stands the camera at the ghost, facing the way the cue ball leaves
@@ -1576,15 +1842,21 @@ class BilliardsWindow(MainWindow):
 
   def _strikes(self, ) -> bool:
     """Tells whether the cue ball may be struck now: the balls at rest,
-    none being moved, and the game letting it."""
+    none being moved, the cue ball on the table, not waiting in a
+    pocket, and the game letting it."""
     if not self.resting() or self.moving:
+      return False
+    if self._waits(self.panel.cueName):
       return False
     game = self.__window_mode__ == 'game'
     return not (game and self.match().phase in ('choose', 'over'))
 
   def _strike(self, setting: tuple) -> None:
     """Strikes the cue ball as 'setting' has it, the aim across and
-    along, the speed, the point up and to the right, as 'shoot' does."""
+    along, the speed, the point up and to the right, as 'shoot' does.
+    White's lag shot being set, what the club board's line last said,
+    a lag to be played again or one not played, is said no longer: the
+    line tells who sets his shot again."""
     if not self._strikes():
       return
     self._stopPlacing()
@@ -1593,6 +1865,7 @@ class BilliardsWindow(MainWindow):
     if game and match.phase == 'lag':
       if self.__lag_first__ is None:
         self.__lag_first__ = setting
+        self._say(None, 'neutral')
         self.panel.chooseCue('yellow')
         self.panel.picker.centre()
         self.refresh()
@@ -1709,23 +1982,23 @@ class BilliardsWindow(MainWindow):
 
   def _play(self, balls: tuple[Ball, ...]) -> None:
     """Plays 'balls', just struck: the worker asked for the shot, shown
-    as it comes, the mark taken away."""
+    as it comes, the mark taken away, the hand's cue meeting the ball
+    now and following through ('_beginStroke')."""
     self._clearMark()
     self._clearTrails()
     self._showHands(balls)
-    now, wait = time.monotonic(), self.__stroke_lead__
-    start = self.__stroke_start__
-    if start is None or now - start > wait + 0.1:
-      speed = max(math.hypot(ball.vx, ball.vy) for ball in balls)
-      self._beginStroke(now - wait, speed)
+    speed = max(math.hypot(ball.vx, ball.vy) for ball in balls)
+    self._beginStroke(time.monotonic() - self.__stroke_lead__, speed)
     self._playOut(balls, self.recorderFor(balls))
-    self.sounds.struck(max(math.hypot(ball.vx, ball.vy) for ball in balls))
+    self.sounds.struck(speed)
     self._started()
 
   def _playOut(self, balls: tuple[Ball, ...], recorder: object) -> None:
     """Has the worker play 'balls' as 'recorder' has the shot, the pins
-    set up, shown as it comes."""
+    set up, shown as it comes; the balls as they lay before it are kept
+    for a shot let go ('_stopPlaying')."""
     self._raisePins(balls)
+    self.__before_balls__ = self.view.balls
     self.view.balls = balls
     self.__struck_balls__ = balls
     self.__play_recorder__ = recorder
@@ -1759,26 +2032,57 @@ class BilliardsWindow(MainWindow):
 
   def _playedHere(self, ) -> Recording:
     """Plays the shot shown here, all of it at once, the worker being
-    gone or stuck."""
+    gone or stuck. A shot the engine cannot play here either is let go
+    ('_shotFailed') and what it raised is raised on, once: no frame
+    plays it again."""
     balls = self.__struck_balls__
     recorder = self.__play_recorder__ or self.recorderFor(balls)
-    recording = recorder.recorded(balls)
+    try:
+      recording = recorder.recorded(balls)
+    except Exception:
+      self._shotFailed()
+      raise
     self.__shot_recording__ = recording
     return recording
 
+  def _shotFailed(self, ) -> None:
+    """Lets go of the shot shown, which the engine could not play or
+    the referee could not call ('_verdict'): the balls at rest as before
+    it, the game as it was, the club board's line saying so, at a lag
+    as anywhere, until the next shot is called: struck, that shot rolls
+    under the line still. At a lag it goes sooner, as white's shot is
+    set for the new lag ('_strike') or the lag is skipped."""
+    self._stopPlaying()
+    self.__shot_record__ = None
+    self._say(lambda book: book.said('call.failed'), 'neutral')
+    self.refresh()
+
   def _stopPlaying(self, ) -> None:
     """Stops showing a shot under way, its trails taken away: one not
-    played out is let go, one about to be struck is not; a replay leaves
-    the balls as they lie. The view is as it was before."""
+    played out is let go, the balls at rest as they lay before it; a
+    replay leaves the balls as they lie; in keglebillard the pins are
+    set up for them. A stroke pulled back is called off, nothing struck.
+    A ball held in a drag is no longer held, without a word: whoever
+    stops a shot with a ball still held lays the balls anew (a new
+    game, another kind, a mulligan), and the button let go later
+    ('letGo') then finds nothing to let go of, nothing of the new lie
+    to take away. Where the balls stay as they lie, another mode or the
+    table left, the ball was let go of before this, as the button does
+    ('setMode', 'enterRoom'). The view is as it was before."""
+    self.cancelStroke()
+    self.__grabbed_ball__ = ''
     self.__stroke_start__ = None
     if self.playing:
       self._clearTrails()
     if self.playing and self.__play_kind__ == 'shot':
       self.__shot_recording__ = None
       self.__shot_verdict__ = None
+      self.view.balls = self.__before_balls__
+      self._raisePins(self.view.balls)
     if self.playing and self.__play_kind__ == 'replay':
       self.view.balls = self.__replay_balls__
       self.__replay_balls__ = None
+      self._raisePins(self.view.balls)
     self._backFromAbove()
     self._backFromWhole()
     self.playing = False
@@ -1790,40 +2094,75 @@ class BilliardsWindow(MainWindow):
 
   def _verdict(self, ) -> tuple | None:
     """Returns the call on the shot shown, once it is over: the call,
-    or for a lag the winning ball; the call in words; and when in the
-    shot it was known. 'None' until it is over."""
+    or for a lag the winning ball; the call in the words of the language
+    spoken as it was first made; when in the shot it was known; and how
+    the shot is called in a phrasebook's language ('_callerOf'), by
+    which it is said, and said again should another be spoken. 'None'
+    until it is over. A shot whose call cannot be made, the referee
+    raising, is let go as one the engine could not play ('_shotFailed')
+    and what was raised is raised on, once: there is then no shot left
+    for a later frame to ask the call of."""
     if self.__shot_verdict__ is not None:
       return self.__shot_verdict__
     recording, record = self.__shot_recording__, self.__shot_record__
     if recording is None or not recording.over or record is None:
       return None
+    try:
+      caller, when = self._callerOf(recording, record)
+      called = caller(self.phrasebook())
+    except Exception:
+      self._shotFailed()
+      raise
+    self.__shot_verdict__ = (*called, when, caller)
+    return self.__shot_verdict__
+
+  def _callerOf(self, recording: Recording,
+                record: dict) -> tuple[Callable, float]:
+    """Returns how the shot 'recording', over, struck as 'record' has
+    it, is called, and when in the shot the call was known. The first is
+    a function of a phrasebook returning the call, for a lag the winning
+    ball, keglebillard's lag judged by its own referee on its own table,
+    citing DDBU's section 2 ('KegleReferee.lagCall'), for a pin flung
+    nothing, and the call in that book's words: the referee asked
+    again, by what he went by, the touches, the balls before and after,
+    the pins down, the series as it stood, and not by the recording, so
+    that a call may be said in another language long after, the game
+    gone on ('_announce', '_keepHistory')."""
     touches, after = recording.touchesOf(), recording.last()
-    referee, book = self.referee(), self.phrasebook()
+    known, judge = recording.known(), self.referee()
+    rules, motion = judge.rules, judge.motion
     if record['kind'] == 'fling':
-      gone = any(int(row[0]) == record['pin'] and row[8] > 1.5
+      pin = record['pin']
+      gone = any(int(row[0]) == pin and row[8] > 1.5
                  for row in recording.lastPins())
-      verdict = (None, book.said('fling.gone' if gone else 'fling.stayed',
-                                 record['pin']), recording.known())
-    elif record['kind'] == 'lag':
-      winner, words = referee.lagCall(touches, after)
-      verdict = (winner, words, recording.known())
-    elif self.isKegler():
+      key = 'fling.gone' if gone else 'fling.stayed'
+      return (lambda book: (None, book.said(key, pin))), known
+    if record['kind'] == 'lag' and self.isKegler():
+      table = self.kegleGame().table
+      return (lambda book: tuple(KegleReferee(table, book).lagCall(
+        touches, after))), known
+    if record['kind'] == 'lag':
+      return (lambda book: tuple(Referee(rules, motion, book).lagCall(
+        touches, after))), known
+    if self.isKegler():
+      recorder = self.recorderFor(recording.ballsAt(0.0))
       if self.__window_mode__ == 'game':
-        recorder = self.recorderFor(recording.ballsAt(0.0))
-        call = self.kegleGame().called(recording, recorder, book)
+        game = self.kegleGame()
+        shot = game.shotOf(recording, recorder, game.match.inHand)
+        table, streak = game.table, game.match.streak
       else:
-        call = self._kegleCall(recording)
-      verdict = (call, call.words, recording.known())
-    else:
-      aimX, aimY = record['aim']
-      shot = Shot(record['cue'], record['owner'], record['before'],
-                  touches, after, record['opening'], aimX, aimY, False,
-                  record['late'])
-      call, count = referee.call(shot), referee.decidedAt(shot)
-      when = recording.known() if count < 0 else recording.timeOf(count)
-      verdict = (call, call.words, when)
-    self.__shot_verdict__ = verdict
-    return verdict
+        shot = KegleShot(touches, recorder.fallenOf(recording))
+        table, streak = recorder.motion.table, Streak()
+      return (lambda book: _worded(
+        KegleReferee(table, book).call(shot, streak))), known
+    aimX, aimY = record['aim']
+    shot = Shot(record['cue'], record['owner'], record['before'],
+                touches, after, record['opening'], aimX, aimY, False,
+                record['late'])
+    count = judge.decidedAt(shot)
+    when = known if count < 0 else recording.timeOf(count)
+    return (lambda book: _worded(
+      Referee(rules, motion, book).call(shot))), when
 
   def _callIfDue(self, ) -> None:
     """Shows the call on the shot shown, once the moment it was known is
@@ -1835,14 +2174,13 @@ class BilliardsWindow(MainWindow):
       self._announce(verdict)
 
   def _announce(self, verdict: tuple) -> None:
-    """Shows the call 'verdict' has, a fanfare for a point, and the
-    counter with it."""
-    self.panel.callWords = verdict[1]
-    self.callShown = True
-    call = verdict[0]
-    self.__board_line__ = verdict[1]
-    self.__board_tone__ = 'point' if _scored(call) else (
+    """Shows the call 'verdict' has, on the panel and the club board,
+    a fanfare for a point, and the counter with it."""
+    call, caller = verdict[0], verdict[3]
+    tone = 'point' if _scored(call) else (
       'foul' if getattr(call, 'foul', False) else 'neutral')
+    self._say(lambda book: caller(book)[1], tone)
+    self.callShown = True
     if _scored(call):
       self.sounds.fanfare()
     recording = self.__shot_recording__
@@ -1853,7 +2191,10 @@ class BilliardsWindow(MainWindow):
   def _ended(self, ) -> None:
     """Ends showing the shot: a replay leaves the balls as they lie; a
     shot leaves them at rest, the game kept, the point struck the middle
-    again for the next shot (the user)."""
+    again for the next shot (the user). A shot the engine cut at its
+    limit, the balls still moving in its last sample, leaves them
+    stopped where they lie ('_laidStill'), so the game goes on; it is
+    called as far as it went."""
     kind = self.__play_kind__
     self.playing = False
     self.__play_kind__ = ''
@@ -1868,7 +2209,7 @@ class BilliardsWindow(MainWindow):
       self._dropStaleTrails()
       self.refresh()
       return
-    self.view.balls = self.__shot_recording__.last()
+    self.view.balls = self._laidStill(self.__shot_recording__.last())
     self._keepHistory()
     if self.__early_setup__:
       #  The game was kept as the next shot's ball came to lie still.
@@ -1882,6 +2223,43 @@ class BilliardsWindow(MainWindow):
       self._judge()
     #  The pins respawn on their spots before the next shot (the user).
     self._raisePins(self.view.balls)
+
+  def _laidStill(self, balls: tuple[Ball, ...]) -> tuple[Ball, ...]:
+    """Returns 'balls', a shot's last sample, as the shot leaves them:
+    as they are, all lying still; else, the engine having cut the shot
+    at its limit with some still moving, stopped where they lie: each
+    without speed or spin, and those on the table caught pressed into a
+    cushion or another ball moved the little that frees them, back to
+    the cushion's touch and apart to each other's, so that they rest
+    and may be struck. A ball off the table in a pocket stays there."""
+    table, reach = self.view.table, self.motion.reach()
+    cloth, apart = self.motion.cloth, 2.0 * table.radius
+    if all(cloth.phaseOf(ball, table.radius) == 'still' for ball in balls):
+      return balls
+    lain = [Ball(ball.name, ball.x, ball.y, ball.turn) for ball in balls]
+    on = [k for k, ball in enumerate(lain)
+          if not isParked(ball.x, ball.y)]
+    for _ in range(_FREEING):
+      for k in on:
+        ball = lain[k]
+        x = min(max(ball.x, reach), table.width - reach)
+        y = min(max(ball.y, reach), table.length - reach)
+        lain[k] = Ball(ball.name, x, y, ball.turn)
+      if not self.motion.inContact(tuple(lain[k] for k in on)):
+        break
+      for i, j in ((i, j) for i in on for j in on if i < j):
+        one, other = lain[i], lain[j]
+        dx, dy = other.x - one.x, other.y - one.y
+        gap = math.hypot(dx, dy)
+        if gap >= apart:
+          continue
+        ux, uy = (dx / gap, dy / gap) if gap > 0.0 else (1.0, 0.0)
+        push = 0.5 * (apart - gap)
+        lain[i] = Ball(one.name, one.x - push * ux, one.y - push * uy,
+                       one.turn)
+        lain[j] = Ball(other.name, other.x + push * ux,
+                       other.y + push * uy, other.turn)
+    return tuple(lain)
 
   def _setUpEarly(self, recording: Recording) -> None:
     """Lets the next shot be set up before all rest (the user): once the
@@ -2031,7 +2409,9 @@ class BilliardsWindow(MainWindow):
 
   def _late(self, ) -> bool:
     """Tells whether the shot clock, if the rules keep one, ran out;
-    keglebillard keeps none."""
+    keglebillard keeps none. The window only ever plays by the default
+    rules, which keep none either: until some match is given a clock,
+    no shot is late."""
     if self.isKegler():
       return False
     limit = self.match().rules.shotClock
@@ -2046,9 +2426,11 @@ class BilliardsWindow(MainWindow):
     self.view.setMoving(self.__placing_red__)
 
   def _stopPlacing(self, ) -> None:
-    """Lets a drag no longer put red down."""
+    """Lets a drag no longer put red down, red no longer held if it
+    still was, as by a stroke begun before the button was let go."""
     if self.__placing_red__:
       self.__placing_red__ = False
+      self.__grabbed_ball__ = ''
       self.view.setMoving(self.moving)
 
   def _soundToggled(self, *_) -> None:
@@ -2058,8 +2440,8 @@ class BilliardsWindow(MainWindow):
   def _layoutViews(self, ) -> None:
     """Shows the table, or the full map in its place while it is chosen
     and no shot is shown: a shot is always shown on the table; and the
-    panel's point struck and power to be set only while the full map
-    shows, output only else (the user)."""
+    panel's point struck and power there only while the full map shows,
+    gone from the panel else (the user: the GUI too cluttered)."""
     full = self.fullShown and not self.playing and not self.walking
     self.view.setVisible(not full)
     self.fullMap.setVisible(full)
@@ -2127,11 +2509,13 @@ class BilliardsWindow(MainWindow):
   def _showUnfolded(self, ) -> None:
     """Shows the balls in the maps of the table unfolded, beside it and
     full, as they lie or move, and, while a shot is aimed from the cue
-    ball, the arc of its English."""
+    ball, the arc of its English; none, and no shot played for the maps,
+    from a cue ball waiting in a pocket."""
     panel, view = self.panel, self.view
     aim = None
     if self.resting() and not self.ghosting:
-      if panel.lookName == panel.cueName:
+      if panel.lookName == panel.cueName and not self._waits(
+          panel.cueName):
         aim = view.cameraHeading()
     for shown, unfolded in ((self.unfolded, self.unfoldedMap),
                             (self.fullShown, self.fullMap)):
@@ -2146,7 +2530,12 @@ class BilliardsWindow(MainWindow):
     user), dropping the ones under way: as aimed, and off one standard
     deviation of the maps' 'spread' to either side; and hands the maps
     the runs as they come, the referee's call on the shot as aimed with
-    them. Meanwhile the maps show their estimate."""
+    them. Meanwhile the maps show their estimate. A map switched on
+    after the shot was asked for is told it is being played, or handed
+    it as played, at once: the shot is not played again for it. A call
+    that cannot be made, the referee raising, leaves the maps their
+    runs, without words, and what was raised is raised on, once for the
+    shot aimed ('_previewCalled')."""
     maps = [shown for on, shown in ((self.unfolded, self.unfoldedMap),
                                     (self.fullShown, self.fullMap)) if on]
     if aim is None or not maps:
@@ -2158,7 +2547,7 @@ class BilliardsWindow(MainWindow):
         one.showWorking(key)
       return
     recordings, runs = self.__preview_recordings__, self.__preview_runs__
-    if recordings is None or all(run is not None for run in runs):
+    if recordings is None:
       return
     came = False
     for k, previewer in enumerate(self.previewers()):
@@ -2171,13 +2560,21 @@ class BilliardsWindow(MainWindow):
       if recording.over:
         runs[k] = maps[0].unfolded.runOf(recording)
         came = True
-    if not came or runs[0] is None:
+    late = [one for one in maps if not one.runs()]
+    if runs[0] is None:
+      for one in late:
+        if not one.working():
+          one.showWorking(key)
+      return
+    if not came and not late:
       return
     shown = tuple(runs) if all(run is not None for run in runs) else (
       runs[0],)
-    words = self._previewWords(recordings[0], aim)
-    for one in maps:
+    words, fault = self._previewCalled(key, recordings[0], aim)
+    for one in (maps if came else late):
       one.showRuns(key, shown, words)
+    if fault is not None:
+      raise fault
 
   def previewers(self, ) -> tuple[ShotWorker, ShotWorker, ShotWorker]:
     """The 'previewers' method returns the workers playing the shot
@@ -2207,8 +2604,25 @@ class BilliardsWindow(MainWindow):
       except OSError:
         previewer.close()
     self.__preview_key__ = key
+    self.__preview_fault__ = None
     self.__preview_recordings__ = recordings
     self.__preview_runs__ = [None, None, None]
+
+  def _previewCalled(self, key: tuple, recording: Recording,
+                     aim: tuple[float, float]) -> tuple:
+    """Returns the referee's call on the shot previewed
+    ('_previewWords') and 'None'. A call that cannot be made, the
+    referee raising, is no words and what was raised, for '_preview' to
+    raise on once the maps have their runs: the first time it is asked
+    of the shot 'key' as the previewers were last started on it; after
+    that no words and 'None', so that no later frame raises it again."""
+    if self.__preview_fault__ == key:
+      return '', None
+    try:
+      return self._previewWords(recording, aim), None
+    except Exception as exception:
+      self.__preview_fault__ = key
+      return '', exception
 
   def _previewWords(self, recording: Recording,
                     aim: tuple[float, float]) -> str:
@@ -2236,8 +2650,10 @@ class BilliardsWindow(MainWindow):
     first person, cue in hand (the user): the shot under way and any
     stroke let go, the panel, the bar and the maps out of the way, the
     keys walking instead of aiming; 'useAsked' (E) near a table opens
-    its start menu."""
-    self.cancelStroke()
+    its start menu. A ball still held in a drag is let go of first
+    where it was dragged to, as the button does ('letGo'): the balls
+    stay on the table left as they lie."""
+    self.letGo()
     self._stopPlaying()
     self._stopMoving()
     self._stopPlacing()
@@ -2254,31 +2670,42 @@ class BilliardsWindow(MainWindow):
 
   def sitDown(self, kind: str, mode: str) -> None:
     """The 'sitDown' method has the player play at 'kind's table, 'carom'
-    or 'kegler', in 'mode', a 'game' begun anew or the 'sandbox': the
-    view the table played at, the bar and the panel back, the keys
-    aiming."""
+    or 'kegler', in 'mode', a 'game' begun anew or the 'sandbox', laid
+    out as it opens: the view the table played at, the bar and the
+    panel back, the keys aiming. The mode is set first, as 'showKegler'
+    does: the kind then begins anew in it ('setKind'), where the mode
+    set last would leave the sandbox the layout of the game left. From
+    now on the club board over a table left shows the game left there
+    ('boards')."""
     self.walking = False
+    self.satDown = True
     self.__inventory_open__ = False
     self._showInventory()
     self.view.setWalking(False)
     self._setPlayKeys(True)
-    self.setKind(kind)
     self.setMode(mode)
+    self.setKind(kind)
     self._layoutViews()
     self.refresh()
 
   def standUp(self, ) -> None:
     """The 'standUp' method leaves the table played at to walk the room,
-    the player standing at its foot end, facing it."""
+    the player standing at its foot end, facing it, the table's club
+    board still showing the game left there."""
     kind = self.__game_kind__
+    self.satDown = True
     self.enterRoom()
     self.view.walkTo(*self.room.beside(kind))
 
   def useAsked(self, ) -> None:
     """The 'useAsked' method answers E (the user): walking, the inventory
     opened or closed, or, near a table, its new game menu; playing, the
-    table's menu. A menu shows at the view's middle, not waiting for a
-    choice, the mouse let go while it is up."""
+    table's menu, a stroke pulled back called off first and a ball held
+    in a drag let go of where it was dragged to ('letGo'): the menu
+    takes the button's release, which the cloth then never hears of, so
+    E ends the drag itself, whatever is chosen in the menu or nothing.
+    A menu shows at the view's middle, not waiting for a choice, the
+    mouse let go while it is up."""
     if self.walking and self.__inventory_open__:
       self.closeInventory()
       return
@@ -2291,6 +2718,8 @@ class BilliardsWindow(MainWindow):
       self.view.setLooking(False)
       menu.aboutToHide.connect(self._menuHidden)
     else:
+      self.cancelStroke()
+      self.letGo()
       menu = self.tableMenu()
     middle = self.view.rect().center()
     menu.popup(self.view.mapToGlobal(middle))
@@ -2396,29 +2825,36 @@ class BilliardsWindow(MainWindow):
   def boards(self, ) -> tuple[dict, dict]:
     """The 'boards' method returns what the club boards show (the user: a
     diegetic scoreboard): over the table played at, the game as it
-    stands, the line saying what just happened; over the other, a free
-    table."""
+    stands, the line saying what just happened ('_say'), in the language
+    spoken; over the other, a free table. Walking the room before any
+    table was sat down to ('satDown'), both are free: the game the
+    window was built with is nobody's."""
     kegler, book = self.isKegler(), self.__language_book__
     idle = _idleBoard(not kegler, book)
-    if self.walking and self.__shot_history__ is None:
+    if self.walking and not self.satDown:
       return _idleBoard(kegler, book), idle
     if self.__window_mode__ != 'game':
       live = _idleBoard(kegler, book)
       live['title'] = book.said('board.sandbox')
-      live['line'] = (self.__board_line__
-                      or book.said('board.sandboxline'))
+      live['line'] = self._saidLine() or book.said('board.sandboxline')
       live['tone'] = self.__board_tone__
       _dotted(live, book)
       return live, idle
     return self._gameBoard(), idle
 
   def _gameBoard(self, ) -> dict:
-    """Returns the club board of the game played: the players, their
-    points, figures, run and way to the distance, the centre, and the
-    line."""
+    """Returns the club board of the game played: the players, each
+    beside the ball he plays, their points, figures, run and way to the
+    distance; the centre, with the inning or the series the player at
+    the table is in, a match not being played the last begun; and the
+    line: what was last said ('_saidLine'), else how the match stands,
+    at a lag the status, which tells who sets his shot. Three-cushion's
+    innings count those begun, keglebillard's series those ended: the
+    one under way is one more. A player is at the table in the
+    equalizing inning as in any."""
     match, kegler, book = self.match(), self.isKegler(), self.phrasebook()
     distance = match.distance if kegler else match.rules.distance
-    playing = match.phase in ('play', 'break')
+    playing = match.phase in ('play', 'break', 'equalizing')
     at = match.current if playing else -1
     run = match.run if playing else 0
     if kegler:
@@ -2427,7 +2863,9 @@ class BilliardsWindow(MainWindow):
       labels = [book.said(key) for key in ('board.ser', 'board.avg',
                                            'board.best')]
       roundLabel = book.said('board.series')
-      rounds = max(match.series) + (1 if playing else 0)
+      rounds = match.series[at] + 1 if playing else max(match.series)
+      colours = [_BOARD_COLOURS['white'],
+                 ('#e9e6df', _BOARD_COLOURS['yellow'][1])]
       beads, tier = math.ceil(run / 4), _tierOf(run, 12, 20)
       due = min(match.streak.reds, 2) if playing else 0
       lamp, lampOn = book.said('board.final'), bool(match.final)
@@ -2437,20 +2875,22 @@ class BilliardsWindow(MainWindow):
       labels = [book.said(key) for key in ('board.inn', 'board.avg',
                                            'board.hr')]
       roundLabel = book.said('board.inning')
-      rounds = max(match.innings) + (1 if playing else 0)
+      rounds = match.innings[at] if playing else max(match.innings)
+      colours = [_BOARD_COLOURS[name] for name in match.balls]
       beads, tier = run, _tierOf(run, 3, 5)
       due = -1
       lamp = book.said('board.matchball')
       lampOn = playing and match.scores[at] == distance - 1
-    line = self.__board_line__ or match.said(book)
-    if match.phase == 'lag':
+    said = self._saidLine()
+    line = said or match.said(book)
+    if match.phase == 'lag' and not said:
       line = self.panel.status or line
     return _dotted({
       'wood': 'oak' if kegler else 'ebony',
       'title': book.said('board.to', distance),
       'names': list(match.names),
-      'balls': ['#f2ecd9', '#e9e6df' if kegler else '#f5b21b'],
-      'leds': ['#f6f0e4', '#ffad2a'],
+      'balls': [ball for ball, _ in colours],
+      'leds': [led for _, led in colours],
       'points': list(match.scores),
       'stats': [list(row) for row in figures],
       'labels': labels,
@@ -2517,7 +2957,7 @@ class BilliardsWindow(MainWindow):
     history = self.__shot_history__ or []
     if self.playing or not 0 <= index < len(history):
       return
-    _, paths, bold, hands, _ = history[index]
+    paths, bold, hands = history[index][1:4]
     self.view.setTrails(paths, bold, hands)
 
   def clearMinimap(self, ) -> None:
@@ -2543,7 +2983,11 @@ class BilliardsWindow(MainWindow):
 
   def _keepHistory(self, ) -> None:
     """Keeps the shot just played among this game's, for 'History': its
-    words, its trails, and the balls before it."""
+    words, its trails, and the balls before it, those a mulligan lays
+    to take it back; none for a pin flung (the debug 'flingPin'), which
+    no mulligan takes back on its own; and, last, how its words are
+    said, of a phrasebook and its number, by which they are said again
+    in another language ('_saidAgain')."""
     recording = self.__shot_recording__
     if recording is None or self.__play_kind__ == 'replay':
       return
@@ -2551,21 +2995,32 @@ class BilliardsWindow(MainWindow):
       self.__shot_history__ = []
     verdict = self.__shot_verdict__ or self._verdict()
     record = self.__shot_record__ or {}
-    words = verdict[1] if verdict is not None else ''
-    number, book = len(self.__shot_history__) + 1, self.__language_book__
+    caller = None if verdict is None else verdict[3]
     key = 'mini.lag' if record.get('kind') == 'lag' else 'mini.shot'
-    label = book.said(key, number, words or book.said('mini.played'))
+
+    def labelled(book: Phrasebook, number: int) -> str:
+      """Returns the shot's words in the 'History', in 'book's
+      language, the shot the 'number'th of its game."""
+      words = '' if caller is None else caller(book)[1]
+      return book.said(key, number, words or book.said('mini.played'))
+
+    label = labelled(self.phrasebook(), len(self.__shot_history__) + 1)
     paths, bold, hands = self._trailsOf(recording, recording.known())
-    self.__shot_history__.append((label, paths, bold, hands,
-                                  self.__mulligan_balls__))
+    flung = record.get('kind') == 'fling'
+    before = None if flung else self.__mulligan_balls__
+    self.__shot_history__.append((label, paths, bold, hands, before,
+                                  labelled))
 
   def _aim(self, ) -> None:
     """Turns the camera round the ball looked from and shows the aim, if
     the next shot may be set up, and, once all rest, starts the shot
-    clock."""
+    clock. No aim shows while the cue ball waits in a pocket: there is
+    nothing to strike."""
     if self.walking or not self.settingUp():
       return
     self.view.aimAt(self.lookBall())
+    if self._waits(self.panel.cueName):
+      self.view.stopAiming()
     if self.resting() and self.__rest_clock__ is None:
       self.__rest_clock__ = time.monotonic()
 
@@ -2679,6 +3134,11 @@ def _metMarks(recording: Recording, cue: str, met: list,
       out.append('%s %s' % (book.said('button.%s' % button),
                             '✓' if name in met else '·'))
   return '   '.join(out)
+
+
+def _worded(call: Call | KegleCall) -> tuple:
+  """Returns 'call' and its words, as a verdict begins."""
+  return call, call.words
 
 
 def _scored(call: object) -> bool:

@@ -12,6 +12,10 @@ from ._motion import CUSHIONS, Motion, Touch
 from ._phrasebook import ENGLISH, Phrasebook
 
 FROZEN = 0.1  # mm: balls this near, or a ball this near a cushion, touch
+#  The articles a lag's call cites, unless told others: for a lag won on
+#  the distance, for one level and played again, for a fault (the FFB's
+#  Code sportif has all three in its article 2.1.02).
+LAG_ARTICLES = ('2.1.02', '2.1.02', '2.1.02')
 
 
 class Rules(NamedTuple):
@@ -62,7 +66,7 @@ class Call(NamedTuple):
   Call is the referee's call on a shot: a 'point', a 'foul', or
   neither, a miss; the 'article' of the Code sportif it rests on; the
   call in 'words'; and the balls to 'respot' as article 2.2.07-E has it,
-  those that left the table.
+  those that left the table, whatever the call.
   """
 
   point: bool
@@ -83,12 +87,13 @@ class Referee(NamedTuple):
   (2.2.08): struck before every ball was still (2.1.17-1); over the shot
   clock (2.1.17-6); with the opponent's ball (2.1.17-5); into a ball or
   a cushion frozen to the cue ball (2.1.12); a ball leaving the table
-  (2.1.14), put back as 2.2.07-E has it; a break not attacking the red
-  directly (2.2.03). Then the point: the cue ball caroms both object
-  balls (2.2.01), touching the cushions 'rules.cushions' times at least
-  before the second (2.2.05). 'decidedAt' says when in the shot the
-  call is known, so it may be called then; 'frozenTo' says what the cue
-  ball touches at rest; 'lagCall' judges a lag.
+  (2.1.14), put back as 2.2.07-E has it, whichever foul is called; a
+  break not attacking the red directly (2.2.03). Then the point: the
+  cue ball caroms both object balls (2.2.01), touching the cushions
+  'rules.cushions' times at least before the second (2.2.05).
+  'decidedAt' says when in the shot the call is known, so it may be
+  called then; 'frozenTo' says what the cue ball touches at rest;
+  'lagCall' judges a lag.
   """
 
   rules: Rules = Rules()
@@ -153,15 +158,21 @@ class Referee(NamedTuple):
             return index + 1
     return -1
 
-  def lagCall(self, touches: tuple, after: tuple) -> tuple[str, str]:
+  def lagCall(self, touches: tuple, after: tuple,
+              cited: tuple = LAG_ARTICLES) -> tuple[str, str]:
     """The 'lagCall' method judges a lag (articles 2.1.01 and 2.1.02):
     white and yellow, from the head string, each go to the far cushion,
     the foot one, touch it once and come back; a ball touching anything
     but the short cushions, the near one, the head, before the far one,
-    or the far one more than once, loses; of the others, the one nearest
-    the near cushion wins. Returns the winning ball's name, empty if the
-    lag is to be played again, and the call in words."""
+    the far one more than once, or never reaching it, loses; of the
+    others, the one nearest the near cushion wins. Returns the winning
+    ball's name, empty if the lag is to be played again, and the call in
+    words, citing what it is told, 'cited': the article for a lag won on
+    the distance, for one level and played again, and for a fault, one
+    ball's or both's; the FFB's by default, keglebillard's referee
+    passing DDBU's ('KegleReferee.lagCall')."""
     book, faults = self.book, {}
+    won, level, fault = cited
     for name in ('white', 'yellow'):
       mine = [touch for touch in touches if name in (touch.first,
                                                      touch.second)]
@@ -175,45 +186,49 @@ class Referee(NamedTuple):
                                                       book))
       elif cushions and cushions[0] != 'foot':
         faults[name] = book.said('lag.near')
-      elif len(feet) != 1:
+      elif not feet:
+        faults[name] = book.said('lag.short')
+      elif len(feet) > 1:
         faults[name] = book.said('lag.far', len(feet))
     if len(faults) == 2:
-      return '', book.said('lag.both', '2.1.02')
+      return '', book.said('lag.both', fault)
     if len(faults) == 1:
       loser = next(iter(faults))
       winner = 'yellow' if loser == 'white' else 'white'
       words = book.said('lag.fault', book.ball(winner),
-                        book.theBall(loser), faults[loser], '2.1.02')
+                        book.theBall(loser), faults[loser], fault)
       return winner, words
     named = {ball.name: ball for ball in after}
     length = self.motion.table.length
     gaps = {name: length - named[name].y for name in ('white', 'yellow')}
     if abs(gaps['white'] - gaps['yellow']) < 0.5:
-      return '', book.said('lag.tie', '2.1.02')
+      return '', book.said('lag.tie', level)
     winner = min(gaps, key=gaps.get)
-    return winner, book.said('lag.won', book.ball(winner), '%.0f' % (
-      gaps[winner] - self.motion.reach()), '2.1.02')
+    return winner, book.said('lag.won', book.ball(winner), book.number(
+      gaps[winner] - self.motion.reach(), 0), won)
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   #  PRIVATE METHODS  # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 
   def _foul(self, shot: Shot) -> Call | None:
-    """Returns the foul 'shot' is, if it is one."""
+    """Returns the foul 'shot' is, if it is one, the first of them in
+    the order 'call' has them; whichever it is, the balls that left the
+    table are to be respotted."""
     book = self.book
+    gone = tuple(dict.fromkeys(touch.first for touch in shot.touches
+                               if touch.kind == 'off'))
     if shot.early:
-      return _fouled('2.1.17-1', book.said('foul.early'), book)
+      return _fouled('2.1.17-1', book.said('foul.early'), book, gone)
     if shot.late:
-      return _fouled('2.1.17-6', book.said('foul.late'), book)
+      return _fouled('2.1.17-6', book.said('foul.late'), book, gone)
     if shot.owner and shot.cue != shot.owner:
-      return _fouled('2.1.17-5', book.said('foul.owner'), book)
+      return _fouled('2.1.17-5', book.said('foul.owner'), book, gone)
     frozen = self._frozenInto(shot)
     if frozen:
-      return _fouled('2.1.12', book.said('foul.frozen', frozen), book)
-    off = tuple(touch.first for touch in shot.touches
-                if touch.kind == 'off')
-    if off:
-      gone = tuple(dict.fromkeys(off))
+      return _fouled('2.1.12', book.said('foul.frozen', frozen), book,
+                     gone)
+    if gone:
       words = book.joined([book.theBall(name) for name in gone])
       return Call(False, True, '2.1.14',
                   book.said('call.off', words, '2.1.14'), gone)
@@ -222,7 +237,7 @@ class Referee(NamedTuple):
                     if shot.cue in (touch.first, touch.second)), None)
       if first is None or first.kind != 'ball' or 'red' not in (
           first.first, first.second):
-        return _fouled('2.2.03', book.said('foul.break'), book)
+        return _fouled('2.2.03', book.said('foul.break'), book, gone)
     return None
 
   def _frozenInto(self, shot: Shot) -> str:
@@ -273,11 +288,12 @@ class Referee(NamedTuple):
                           '2.2.05'), ())
 
 
-def _fouled(article: str, why: str, book: Phrasebook) -> Call:
+def _fouled(article: str, why: str, book: Phrasebook,
+            gone: tuple) -> Call:
   """Returns the foul at 'article' for 'why', called in 'book's
-  language."""
+  language, the balls 'gone' off the table to be respotted."""
   return Call(False, True, article, book.said('call.foul', why, article),
-              ())
+              gone)
 
 
 def _cushions(count: int, book: Phrasebook) -> str:

@@ -17,14 +17,17 @@ The 'worQt.gaming.billiards.gui' package shows a three-cushion table in
   a drag turns round the table, the wheel comes nearer.
 - HitPicker, PaintHitPicker: the cue ball's face, the point struck
   chosen on it.
-- ShotPanel, PaintShotPanel: where a shot is set up and taken: the cue
-  ball, the point struck, the power, 'Shoot'.
+- ShotPanel, PaintShotPanel: where a shot is set up, beside the table:
+  how the game stands, the choices the rules give, the cue ball, the
+  ball looked from, 'Mark', '▸▸ Fast' and 'Skip lag' and, with the full
+  map, the point struck and the power; the stroke on the table takes
+  the shot.
 - UnfoldedMap, PaintUnfoldedMap: the table unfolded beside it, its
   mirrored copies and the arc of the English across them.
 - BilliardsSounds: what a shot shown sounds like, played in a process
   of its own.
 - BilliardsToolBar: the buttons above the table, the field of view,
-  the aim step and the hand's box.
+  the aim step and the boxes, 'Hand', 'Sound' and 'Shadow'.
 - BilliardsWindow: the window round it, the balls moving on the
   cloth; 'savedLanguage', the language it was last told to speak.
 - BilliardsApp: the application, run with 'python -m

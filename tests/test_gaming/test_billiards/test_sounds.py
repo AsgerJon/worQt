@@ -26,6 +26,19 @@ def loudestPitch(samples: numpy.ndarray) -> float:
   return float(frequencies[int(numpy.argmax(spectrum))])
 
 
+def seamStep(loop: numpy.ndarray) -> float:
+  """The step from the last sample of 'loop' back to its first."""
+  return abs(float(loop[-1] - loop[0]))
+
+
+def seamBend(loop: numpy.ndarray) -> float:
+  """The sharpest change of step across the join of 'loop' played
+  twice: over its last two samples and its first two."""
+  count = len(loop)
+  bends = numpy.abs(numpy.diff(numpy.tile(loop, 2), 2))
+  return float(bends[count - 2:count].max())
+
+
 class TestSounds(BilliardsTest):
   """Tests for the billiards' sounds."""
 
@@ -50,11 +63,25 @@ class TestSounds(BilliardsTest):
 
   def test_whirr_loops(self) -> None:
     """The whirr loops without a seam: from its last sample back to its
-    first is no bigger a step than any within it."""
+    first is no bigger a step than any within it, and no sharper a
+    bend: a tone left half a turn short meets itself in value but turns
+    back on itself there, a kink heard at every lap. So with such a
+    tone in it, as loud as the whirr and half a turn short of going
+    round whole in the loop, the step at the join still passes and the
+    bend there is found out."""
     whirr = _sounds.whirr()
-    steps = numpy.abs(numpy.diff(whirr))
-    self.assertLessEqual(abs(float(whirr[-1] - whirr[0])),
-                         float(steps.max()))
+    self.assertLessEqual(seamStep(whirr),
+                         float(numpy.abs(numpy.diff(whirr)).max()))
+    self.assertLessEqual(seamBend(whirr),
+                         float(numpy.abs(numpy.diff(whirr, 2)).max()))
+    count = len(whirr)
+    lap = 2.0 * numpy.pi * numpy.arange(count) / count
+    loud = float(numpy.abs(whirr).max())
+    kinked = whirr + loud * numpy.sin(110.5 * lap)
+    self.assertLessEqual(seamStep(kinked),
+                         float(numpy.abs(numpy.diff(kinked)).max()))
+    self.assertGreater(seamBend(kinked),
+                       float(numpy.abs(numpy.diff(kinked, 2)).max()))
 
   def test_character(self) -> None:
     """A clack is short and bright; a thud low; the fanfare long."""

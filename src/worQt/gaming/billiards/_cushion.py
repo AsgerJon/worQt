@@ -70,21 +70,15 @@ class Cushion(NamedTuple):
     ratio = -fall / math.sqrt(math.pi ** 2 + fall ** 2)
     return 2.0 * ratio * self.firm / self.deflection
 
-  def pushOf(self, given: float, giving: float) -> float:
-    """The 'pushOf' method returns the cushion's push a kilogram of
-    ball, given 'given' mm and giving more at 'giving' mm/s; never a
-    pull."""
-    if given <= 0.0:
-      return 0.0
-    spring = self.stiffness() * given ** self.stiffening
-    return max(spring + self.damping() * giving, 0.0)
-
   def squaringOf(self, comes: float, along: float) -> float:
     """The 'squaringOf' method returns the share of the cushion's push
     that pulls a ball square, coming in at 'comes' mm/s straight in and
     'along' mm/s along the cushion: nought where Mathavan et al. hold,
     up to 'squaringFrom', then growing as it comes harder, and as it
-    comes nearer square than about 'squaringBelow' degrees."""
+    comes nearer square than about 'squaringBelow' degrees. It is the
+    squaring's definition: the steps through hits work the same share
+    out from numbers kept ready ('_motion._nosePushed', the kernel's
+    'sidePushed'), and a test holds them to this."""
     over = comes - self.squaringFrom
     if over <= 0.0 or self.squaring <= 0.0:
       return 0.0

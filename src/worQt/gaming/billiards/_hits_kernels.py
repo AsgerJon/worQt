@@ -3,10 +3,14 @@ The Warp kernel 'Hits' steps the balls through their hits with: the
 balls touching a cushion or each other, pushed by the cushions' springs
 and each other's, with friction, on the slate, step by step, as
 'Hits.run' does in plain Python, compiled: one thread, many steps a
-launch. Balls touching nothing are left to Python, which moves them
-exactly ('Cloth'); the kernel hands back as soon as one is free. Its
-pieces are functions, the pushes of one ball or pair a step, shared
-with keglebillard's kernel ('_kegle_kernels.kegleRun').
+launch, the same sums in the same order, so the two agree to the last
+digit, on a step and on a whole shot. A ball touching nothing is the
+cloth's, which moves it exactly ('Cloth'), in Python: the kernel hands
+back as soon as one moves or spins; one lying wholly still needs no
+moving, and stays with the kernel, untouched, awake, till something
+meets it, as the plain step leaves it too. Its pieces are functions,
+the pushes of one ball or pair a step, shared with keglebillard's
+kernel ('_kegle_kernels.kegleRun').
 
 Units are mm, s and g; float64 throughout, every number named, as Warp
 keeps float64 and float32 apart. A ball's turn is a quaternion, scalar
@@ -16,6 +20,8 @@ from __future__ import annotations
 
 import warp as wp
 
+from ._motion import _CLOSING, _PRESS, _TOUCH
+
 wp.config.log_level = wp.LOG_WARNING
 wp.set_module_options({'enable_backward': False})
 
@@ -23,7 +29,12 @@ ZERO = wp.constant(wp.float64(0.0))
 ONE = wp.constant(wp.float64(1.0))
 HALF = wp.constant(wp.float64(0.5))
 TWO = wp.constant(wp.float64(2.0))
-TOUCH = wp.constant(wp.float64(1e-6))  # mm: nearer than this touches
+#  The hairs of touching, each 'Motion's own, one definition: nearer
+#  than 'TOUCH', mm, a ball touches; pressed in further than 'PRESS',
+#  mm, it presses; closing faster than 'CLOSING', mm/s, it moves in.
+TOUCH = wp.constant(wp.float64(_TOUCH))
+PRESS = wp.constant(wp.float64(_PRESS))
+CLOSING = wp.constant(wp.float64(_CLOSING))
 ROLL = wp.constant(wp.float64(3.5))  # 1 + R²/I, a share
 PAIR = wp.constant(wp.float64(7.0))  # both balls' 3.5
 TINY = wp.constant(wp.float64(1e-15))
@@ -107,8 +118,13 @@ def turned(turn: wp.vec4d, ax: wp.float64, ay: wp.float64,
 def contactsOf(rules: HitRules, place: wp.array(dtype=wp.vec2d),
                speed: wp.array(dtype=wp.vec2d), k: int) -> int:
   """Ball 'k's contacts now, as '_touchesAmong' finds them: its four
-  cushions as bits, then a bit, 4 on, each ball it meets."""
+  cushions as bits, then a bit, 4 on, each ball it meets. It presses
+  what gives more than 'PRESS', more than rounding makes of a ball
+  lying there; within 'TOUCH' of the touch it touches moving in,
+  closing faster than 'CLOSING', more than rounding makes of a ball
+  sent exactly along it."""
   count = place.shape[0]
+  reach = TWO * rules.radius
   x = place[k][0]
   y = place[k][1]
   vx = speed[k][0]
@@ -120,19 +136,19 @@ def contactsOf(rules: HitRules, place: wp.array(dtype=wp.vec2d),
     if away >= rules.radius + TOUCH:
       continue
     given = rules.radius - wp.sqrt(away * away + rules.drop * rules.drop)
-    if given > ZERO or (given > -TOUCH and
-                        sided[1] * vx + sided[2] * vy < ZERO):
+    if given > PRESS or (given > -TOUCH and
+                         sided[1] * vx + sided[2] * vy < -CLOSING):
       bits = bits | (1 << side)
   for j in range(count):
     if j == k:
       continue
     dx = place[j][0] - x
     dy = place[j][1] - y
-    pressed = TWO * rules.radius - wp.sqrt(dx * dx + dy * dy)
+    pressed = reach - wp.sqrt(dx * dx + dy * dy)
     if pressed <= -TOUCH:
       continue
-    if pressed > ZERO or dx * (speed[j][0] - vx) + \
-        dy * (speed[j][1] - vy) < ZERO:
+    if pressed > PRESS or dx * (speed[j][0] - vx) + \
+        dy * (speed[j][1] - vy) < -CLOSING * reach:
       bits = bits | (1 << (4 + j))
   return bits
 
@@ -358,6 +374,17 @@ def slated(rules: HitRules, place: wp.array(dtype=wp.vec2d),
     settling[k] = int(0)
 
 
+@wp.func
+def stirs(speed: wp.array(dtype=wp.vec2d), spin: wp.array(dtype=wp.vec3d),
+          k: int) -> bool:
+  """Whether ball 'k' moves or spins at all: any of its speeds not
+  exactly nought. One that does not, touching nothing, stays as it is
+  whatever the step, as the cloth has it."""
+  if speed[k][0] != ZERO or speed[k][1] != ZERO:
+    return True
+  return spin[k][0] != ZERO or spin[k][1] != ZERO or spin[k][2] != ZERO
+
+
 @wp.kernel
 def hitsRun(rules: HitRules, place: wp.array(dtype=wp.vec2d),
             turn: wp.array(dtype=wp.vec4d),
@@ -369,10 +396,15 @@ def hitsRun(rules: HitRules, place: wp.array(dtype=wp.vec2d),
             whole: wp.int32, wake: wp.float64, most: wp.int32,
             events: wp.array(dtype=wp.vec4i),
             out: wp.array(dtype=wp.float64)):
-  """Steps the balls, all touching something, through their hits for
-  'seconds' at most, cut short at the end unless 'whole'; hands back
-  once all are clear ('out' [2] one), once one is free of contacts, or
-  once 'wake' has passed, a ball asleep in Python due. 'going' holds
+  """Steps the balls touching something through their hits for
+  'seconds' at most, cut short at the end unless 'whole', a ball
+  touching nothing and lying wholly still, no speed and no spin, left
+  as it lies; hands back once all are clear ('out' [2] one), once one
+  touching nothing moves or spins, the cloth's to move, once 'wake'
+  has passed, a ball asleep in Python due, or once 'events' might not
+  hold all the contacts another step could begin, four cushions a ball
+  and every pair, so none is ever dropped (the caller gives room for
+  one step's at least). 'going' holds
   the contacts now, a ball's four cushions as bits and its pairs after;
   each contact beginning is written to 'events': (step, kind, first,
   second), kind 0 a cushion, 1 a pair. Time is kept as 'Hits' keeps
@@ -380,6 +412,8 @@ def hitsRun(rules: HitRules, place: wp.array(dtype=wp.vec2d),
   run cut anywhere goes on the same. 'out': the time now, the steps,
   whether all are clear, how many events, then each ball's lift."""
   count = place.shape[0]
+  room = events.shape[0]
+  fresh = 4 * count + count * count
   used = start
   steps = int(0)
   clear = int(0)
@@ -392,7 +426,8 @@ def hitsRun(rules: HitRules, place: wp.array(dtype=wp.vec2d),
     for k in range(count):
       mine = contactsOf(rules, place, speed, k)
       if mine == 0:
-        free = int(1)
+        if stirs(speed, spin, k):
+          free = int(1)
       else:
         anyContact = int(1)
       if mine >= 16:
@@ -429,6 +464,8 @@ def hitsRun(rules: HitRules, place: wp.array(dtype=wp.vec2d),
     used = used + step
     steps = steps + 1
     if used >= wake:
+      break
+    if logged + fresh > room:
       break
   out[0] = used
   out[1] = wp.float64(steps)

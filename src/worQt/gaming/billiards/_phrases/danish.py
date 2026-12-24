@@ -1,6 +1,11 @@
 """
 The billiards' phrases in Danish, with Den Danske Billard Union's own
-words: trilning, udlæg, serie, rødt, i pres, i hul, sprang af bordet.
+words. From its rules for keglebillard (previews/rules): trilning, at
+lægge ud and udlæg, at støde om, serie, rødt, i pres, i hul, sprængt
+bal, plet. From its rules for carambole (as billard.dk gives them,
+naming ddbu.dk their source): in three-cushion too the one who begins
+'lægger ud', the equalizing inning is 'efterstød' from
+'udlægsposition', an inning an 'indgang', and the spots are 'kryds'.
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen
@@ -24,6 +29,8 @@ WORDS = {
   'button.ghost': 'Spøgelse',
   'join.and': ' og ',
   'join.comma': ', ',
+  #  The mark before a number's decimals ('Phrasebook.number').
+  'decimal': ',',
   'player': 'Spiller {0}',
   #  The cushions, the floor, and counting them.
   'cushion.left': 'venstre langbande',
@@ -50,22 +57,26 @@ WORDS = {
   'foul.late': 'tiden overskredet',
   'foul.owner': 'spillede modstanderens bal',
   'foul.frozen': 'spillede ind i {0}, i pres med stødballen',
-  'foul.break': 'åbningsstødet skal ramme den røde først',
-  'call.off': 'Fejl: {0} sprang af bordet ({1})',
+  'foul.break': 'udlægget skal ramme den røde først',
+  'call.off': 'Fejl: {0} blev sprængt ({1})',
   'call.missed': 'Intet point: ramte ikke {0} ({1})',
   'call.short': 'Intet point: {0} før {1} ({2})',
   'call.point': 'Point: {0} før {1} ({2})',
+  #  No call: a shot the engine could not play, let go.
+  'call.failed': ('Ikke spillet: programmet fejlede på dette stød. '
+                  'Ballerne ligger som før stødet.'),
   #  The lag.
   'lag.touched': 'ramte {0}',
   'lag.near': 'ramte den nederste bande før den øverste',
   'lag.far': 'ramte den øverste bande {0} gange',
-  'lag.both': 'Begge trilninger er fejl: tril om ({0})',
+  'lag.short': 'nåede ikke den øverste bande',
+  'lag.both': 'Begge trilninger er fejl: der stødes om ({0})',
   'lag.fault': '{0} vinder trilningen: {1} {2} ({3})',
-  'lag.tie': 'Trilningen er lige: tril om ({0})',
+  'lag.tie': 'Trilningen er lige: der stødes om ({0})',
   'lag.won': '{0} vinder trilningen, {1} mm fra den nederste bande ({2})',
   #  Keglebillard's referee.
   'kegle.foul': 'Fejl: {0} ({1}).',
-  'kegle.off': 'en bal sprang af bordet',
+  'kegle.off': 'sprængt bal',
   'kegle.pocket': 'rød gik i hul',
   'kegle.pin': 'rød væltede en kegle',
   'kegle.hand': ('fra hånden ramte rød en hvid på sin egen halvdel uden '
@@ -79,10 +90,11 @@ WORDS = {
   #  How a three-cushion match stands.
   'match.draw': 'Kampen er slut: uafgjort',
   'match.won': 'Kampen er slut: {0} vinder',
-  'match.lag': 'Trilning om åbningsstødet: begge spillere støder samtidig',
-  'match.choose': '{0} vandt trilningen: åbn selv, eller lad den anden?',
-  'match.break': '{0} åbner med {1}',
-  'match.equalizing': '{0} spiller udligningsindgangen, fra start',
+  'match.lag': 'Trilning om udlægget: begge spillere støder samtidig',
+  'match.choose': ('{0} vandt trilningen: læg selv ud, eller lad '
+                   'modspilleren lægge ud?'),
+  'match.break': '{0} lægger ud med {1}',
+  'match.equalizing': '{0} har efterstød, fra udlægsposition',
   'match.last': '{0} skal spille, {1}, sidste indgang',
   'match.play': '{0} skal spille, {1}',
   #  How a keglebillard match stands, the score last.
@@ -99,17 +111,24 @@ WORDS = {
   'sandbox.status': ('Enhver bal, hvor som helst fra; dommeren dømmer '
                      'hvert stød.'),
   'skip.kegler': 'Trilning sprunget over: {0} lægger ud, en mønt afgjorde.',
-  'skip.carom': 'Trilning sprunget over: {0} åbner, en mønt afgjorde.',
+  'skip.carom': 'Trilning sprunget over: {0} lægger ud, en mønt afgjorde.',
   'heading.carom': 'Kamp til {0}',
   'heading.sets': 'Kamp til {0}, sæt {1}',
   'heading.kegler': 'Kegler til {0}',
-  'status.lag': '{0}: {1} stiller stødet op.',
-  'status.hand': ('{0} Rød i hånden: Placér rød, og træk den ind inden '
-                  'for en fjerdedel fra en af kortbanderne.'),
-  'choose.break': 'Åbn selv',
-  'choose.pass': 'Lad den anden åbne',
+  'status.setting': '{0}. {1} stiller stødet op.',
+  'status.placing': ('{0}. Rød i hånden: Placér rød, og træk den ind '
+                     'inden for en fjerdedel fra en af kortbanderne.'),
+  'status.frozen': ('{0}. Rød ligger i pres med en bal ({1}): Nyt udlæg, '
+                    'eller Spil videre, som ballerne ligger.'),
+  'status.waiting': ('{0}. En hvid er i hul, og rød ligger på dens plet '
+                     '({1}): Nyt udlæg, eller Spil videre, så lægges den '
+                     'på pletten, når den er fri.'),
+  'choose.break': 'Læg selv ud',
+  'choose.pass': 'Lad den anden lægge ud',
   'choose.layout': 'Læg ud',
   'choose.give': 'Lad den anden lægge ud',
+  'choose.anew': 'Nyt udlæg',
+  'choose.lie': 'Spil videre',
   'fling.gone': 'Debug: kegle {0} kastet, fordampet over banden.',
   'fling.stayed': 'Debug: kegle {0} kastet, stadig på bordet.',
   'item.cue': 'Kø',
@@ -214,9 +233,9 @@ WORDS = {
   'panel.cue': 'Stødbal',
   'panel.look': 'Se fra',
   'panel.hit': 'Træfpunkt',
-  'panel.left': 'Venstre plet',
-  'panel.right': 'Højre plet',
-  'panel.respot': 'Læg på plet',
+  'panel.left': 'Venstre kryds',
+  'panel.right': 'Højre kryds',
+  'panel.respot': 'Læg på kryds',
   'panel.centre': 'Midte',
   'panel.mark': 'Markér',
   'panel.fast': '▸▸ Hurtigt',

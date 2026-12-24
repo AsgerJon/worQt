@@ -28,9 +28,10 @@ class Phrasebook:
   same book speaking of keglebillard's balls, the yellow the marked
   white. 'controls' are the four keys its players walk and aim with,
   W A S D, or Z Q S D on the French and Belgian keyboards; phrases
-  naming them take them as facts. 'languageAmong' picks the language
-  for a system's languages, as its user ranks them; 'languageOf' for
-  one locale.
+  naming them take them as facts. 'number' writes a number with the
+  language's decimal mark, to go into a phrase as a fact.
+  'languageAmong' picks the language for a system's languages, as its
+  user ranks them.
   """
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
@@ -77,20 +78,15 @@ class Phrasebook:
     return LANGUAGES
 
   @staticmethod
-  def languageOf(locale: str) -> str:
-    """The 'languageOf' method returns the language for a system's
-    'locale', as 'da_DK' or 'fr-BE': Danish, French, Korean, Flemish for
-    any Dutch, else English."""
-    return _SPOKEN.get(_codeOf(locale), 'en')
-
-  @staticmethod
   def languageAmong(locales: list | tuple) -> str:
     """The 'languageAmong' method returns the language for a system's
     languages, 'locales', as its user ranks them (Qt's
     'QLocale.uiLanguages': the Mac's preferred languages, Linux's
     LANGUAGE and LANG): the first spoken here, so a German putting
-    Danish second gets Danish; none spoken, English. 'en-DK', English
-    with Danish dates, is English."""
+    Danish second gets Danish; none spoken, English. Each is read by its
+    language, as 'da' of 'da_DK' or 'fr' of 'fr-BE': Danish, French,
+    Korean, Flemish for any Dutch; 'en-DK', English with Danish dates,
+    is English."""
     for locale in locales:
       code = _codeOf(str(locale))
       if code in _SPOKEN:
@@ -116,15 +112,6 @@ class Phrasebook:
     balls: the yellow is the marked white."""
     return Phrasebook(self.__book_language__, True)
 
-  def carom(self, ) -> Phrasebook:
-    """The 'carom' method returns this book speaking of three-cushion's
-    balls: white, yellow and red."""
-    return Phrasebook(self.__book_language__, False)
-
-  def has(self, key: str) -> bool:
-    """The 'has' method tells whether there is a phrase 'key'."""
-    return key in PHRASES[self.__book_language__]
-
   def said(self, key: str, *facts: object) -> str:
     """The 'said' method returns the phrase 'key' in the language, each
     of 'facts' put in where its number stands; a phrase there is not
@@ -141,6 +128,13 @@ class Phrasebook:
     one or many as the language counts: French counts nought as one."""
     one = count == 1 or (count == 0 and self.__book_language__ == 'fr')
     return self.said('%s.%s' % (stem, 'one' if one else 'many'), count)
+
+  def number(self, value: float, places: int) -> str:
+    """The 'number' method returns 'value' written to 'places' decimals
+    as the language writes a number, its phrase 'decimal' before them:
+    a point in English and Korean, a comma in Danish, French and
+    Flemish."""
+    return ('%.*f' % (places, value)).replace('.', self.said('decimal'))
 
   def ball(self, name: str) -> str:
     """The 'ball' method returns the ball 'name' named alone, as a

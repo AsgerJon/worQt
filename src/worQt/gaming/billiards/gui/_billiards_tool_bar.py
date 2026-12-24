@@ -33,7 +33,8 @@ class BilliardsToolBar(PaintedWidget):
   the one played lit; the mode, 'Game' or 'Sandbox', the one on lit;
   'New game', or in the sandbox 'Reset', the balls as a game opens;
   'Replay', the last shot shown again; 'Top view', lit while the table
-  is seen from straight above, the camera's view in the corner;
+  is seen from straight above, the small view from above in the corner
+  hidden meanwhile;
   'Unfolded', lit while the map of the table unfolded shows beside it,
   the arc of the English across its mirrored copies; 'Full map', lit
   while the full map, 7 by 7 tables, shows instead of the table; and, in
@@ -48,9 +49,12 @@ class BilliardsToolBar(PaintedWidget):
   shot's trails, seen from above; and 'Sound', 'soundBox', ticked while
   the shots are heard; and 'Shadow', 'shadowBox', ticked while the
   shadow both eyes see of the cue ball shows along the aim, as trenches
-  to where ball 1 and ball 2 touch or stop. Shots are
-  set up and taken in the 'ShotPanel' beside the table. 'setWords'
-  words it all in a phrasebook's language.
+  to where ball 1 and ball 2 touch or stop. A shot is set up in the
+  'ShotPanel' beside the table and taken by the stroke on the table
+  itself. 'setWords' words it all in a phrasebook's language. The row
+  is one line, as long as its words make it: nothing wraps or
+  shrinks, so what a window too narrow has no room for lies past its
+  edge.
   """
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
@@ -223,8 +227,9 @@ class BilliardsToolBar(PaintedWidget):
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 
   def _place(self, ) -> None:
-    """Places the buttons left to right, the field of view's slider,
-    the aim step's and the hand's box after them, a little apart."""
+    """Places the buttons left to right, then the field of view's
+    slider and the aim step's, then the boxes, 'Hand', 'Sound' and
+    'Shadow', a little apart, in one row."""
     left, height = 12, self.resetButton.sizeHint().height()
     for button in self.buttons():
       size = button.sizeHint()

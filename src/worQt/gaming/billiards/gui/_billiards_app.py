@@ -1,6 +1,6 @@
 """
-BilliardsApp subclasses 'App' and is the application showing a
-three-cushion table.
+BilliardsApp subclasses 'App' and is the application of the billiards:
+the room with its two tables, three-cushion's and keglebillard's.
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen
@@ -20,11 +20,12 @@ if TYPE_CHECKING:  # pragma: no cover, no mutate
 
 class BilliardsApp(App):
   """
-  BilliardsApp subclasses 'App' and is the application showing a
-  three-cushion table: its window is a 'BilliardsWindow'. It is dark, in
-  Qt's Fusion style with EZWord's dark palette, until worQt has a theme
-  of its own. What a slot raises is printed with its traceback, never
-  swallowed in silence.
+  BilliardsApp subclasses 'App' and is the application of the
+  billiards: its window is a 'BilliardsWindow', the room with its two
+  tables, three-cushion's and keglebillard's, walked through or played
+  at. It is dark, in Qt's Fusion style with EZWord's dark palette,
+  until worQt has a theme of its own. What a slot raises is printed
+  with its traceback, never swallowed in silence.
   """
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #

@@ -18,7 +18,7 @@ from ._kegle_pin import KeglePin
 from ._kegle_pins import PinContacts, PinField
 from ._kegle_table import HOLE_NAMES, KegleTable
 from ._motion import CUSHIONS, Glide, Motion, Touch
-from ._motion import _TOUCH, _firstQuarticRoot
+from ._motion import _TOUCH, _firstQuarticRoot, _watched
 from ._recorder import _DUE, Recording, Stretch, _rowsOf
 
 if TYPE_CHECKING:  # pragma: no cover, no mutate
@@ -55,7 +55,8 @@ class KegleMotion(NamedTuple):
   nose does ('engine', a 'Motion' with them); a ball whose middle comes
   over a hole goes into it, logged as a 'Touch' of kind 'pocket', its
   'second' the hole's name ('HOLE_NAMES'), and is kept far off the table
-  while the shot goes on ('KegleTable.parkedAt'), met by nothing.
+  while the shot goes on, in a place of its own ('KegleTable.parkedAt'),
+  met by nothing, not by another ball gone into the same hole either.
   """
 
   table: KegleTable = KegleTable()
@@ -74,15 +75,18 @@ class KegleMotion(NamedTuple):
 
   def captured(self, balls: tuple[Ball, ...]) -> tuple[tuple, tuple]:
     """The 'captured' method returns 'balls' with each whose middle is
-    over a hole gone into it, kept far off the table, and those going in,
-    each a 'Touch' of kind 'pocket'."""
+    over a hole gone into it, kept far off the table, in a place of its
+    own by its place among 'balls', as the compiled steps keep it
+    ('KegleTable.parkedAt'), and those going in, each a 'Touch' of kind
+    'pocket'."""
     pockets = self.table.pockets()
     out, touches = [], []
-    for ball in balls:
+    for index, ball in enumerate(balls):
       if self.table.pocketOf(ball) < 0:
         for k, (hx, hy) in enumerate(pockets.holes):
           if math.hypot(ball.x - hx, ball.y - hy) <= pockets.radius + 1e-6:
-            ball = Ball(ball.name, *self.table.parkedAt(k), ball.turn)
+            ball = Ball(ball.name, *self.table.parkedAt(k, index),
+                        ball.turn)
             touches.append(Touch('pocket', ball.name, HOLE_NAMES[k]))
             break
       out.append(ball)
@@ -203,11 +207,13 @@ class KegleHits:
   ('KegleMotion.hitsOf'), 'run' steps them on for so long, as often as
   asked, until all are clear, 'over', or, if it 'settles' (a shot
   recorded), the balls rest with pins still moving that can neither
-  stand again nor move a ball, 'over' and 'settled' (the user: only
-  the balls must settle); 'balls' are the balls now, and
+  stand again, nor move a ball, nor knock a pin still standing, 'over'
+  and 'settled' (the user: only the balls must settle, the count of
+  pins being known by then); 'balls' are the balls now, and
   the field's pins are kept as they are now after each run. The steps
   are whole and the same however the runs cut them, so a shot sampled at
-  any rate comes out the same, to the last digit.
+  any rate comes out the same, to the last digit. Between its hits a
+  ball is stepped on the motion's own cloth, the one it glides on.
   """
 
   __slots__ = ('motion', 'field', 'names', 'arrays', 'rules', 'red',
@@ -217,13 +223,19 @@ class KegleHits:
                field: PinField, settles: bool = False) -> None:
     import warp as wp
 
+    #  The kernels' module is loaded before Warp is started, though
+    #  nothing of it is used here: loading it tells Warp to start
+    #  without the lines it writes otherwise (a process whose first
+    #  shot went through the pins wrote them into the game's output).
+    from . import _kegle_kernels
     from ._kegle_pins import _rulesOf as pinRulesOf
     from ._motion import _rulesOf as hitRulesOf
     wp.init()
     self.motion, self.field = motion, field
     self.names = [ball.name for ball in balls]
     self.red = self.names.index('red') if 'red' in self.names else -1
-    self.rules = (hitRulesOf(motion.motion), pinRulesOf(field),
+    self.rules = (hitRulesOf(motion.motion),
+                  pinRulesOf(field, motion.motion.cloth),
                   _pocketRulesOf(motion.table))
     self.used, self.over, self.settled = 0.0, False, False
     self.settles = True if settles else False
@@ -252,6 +264,7 @@ class KegleHits:
                            else -1 for pin in pins]),
       'quiet': (wp.float64, [pin.quiet for pin in pins]),
       'held': (wp.int32, [0] * len(pins)),
+      'propped': (wp.int32, [1 if pin.propped else 0 for pin in pins]),
       'holes': (wp.vec2d, list(motion.table.pockets().holes)),
       'jaws': (wp.vec3d, [(x, y, float(side))
                           for x, y, side in motion.engine().jawsOf()])}
@@ -299,7 +312,8 @@ class KegleHits:
                  a['speed'], a['spin'], a['settling'], a['going'],
                  a['pinGoing'], a['pinNow'], a['lifts'], a['pinP'],
                  a['pinV'], a['pinQ'], a['pinW'], a['awake'], a['credit'],
-                 a['mover'], a['quiet'], a['held'], self.red, float(begun),
+                 a['mover'], a['quiet'], a['held'], a['propped'],
+                 self.red, float(begun),
                  float(self.used), float(seconds), 1 if whole else 0,
                  100000000, 1 if self.settles else 0, a['events'],
                  a['out']], [], [], [], 'cpu')
@@ -343,7 +357,7 @@ class KegleHits:
     """Sets the field's pins as the kernel has them now."""
     got = {name: self.arrays[name].numpy() for name in (
       'pinP', 'pinV', 'pinQ', 'pinW', 'awake', 'credit', 'mover',
-      'quiet')}
+      'quiet', 'propped')}
     names = self.names
     for k, pin in enumerate(self.field.pins):
       pin.p = [float(value) for value in got['pinP'][k]]
@@ -357,6 +371,7 @@ class KegleHits:
       pin.credit = names[credit] if credit >= 0 else ''
       pin.mover = names[mover] if mover >= 0 else ''
       pin.quiet = float(got['quiet'][k])
+      pin.propped = int(got['propped'][k]) == 1
 
 
 class KegleRecorder(NamedTuple):
@@ -366,14 +381,18 @@ class KegleRecorder(NamedTuple):
   times a second, 'size' samples a 'Stretch', each shot followed until
   every ball rests, 'longest' seconds at most: only the balls must
   settle (the user), pins moving on then unless one may stand again,
-  is in the air, or may yet reach a ball ('KegleHits.settled'); a pin
-  still moving at the end is down for good, counted so ('fallenOf').
-  The pins
+  is in the air, or may yet reach a ball or a pin still standing,
+  falling onto it or rolling into it ('KegleHits.settled'); a pin
+  still moving at the end is down for good, counted so ('fallenOf'),
+  and no pin's count is open. The pins
   'numbers' stand on their spots as each shot begins (the rules: always
   set up, those clear of the balls, 'KegleTable.pinsPlaced'), and each
   sample holds them too, 'Stretch.pins'. As the 'Recorder', the samples
   do not change the shot: it is the one 'KegleMotion.played' gives over
-  its whole length at once, whatever the rate. 'flung' are pins sent
+  its whole length at once, whatever the rate; but a contact there
+  already as the shot begins, a ball struck into what it lies against,
+  is logged at its start, which 'played', made to go on from any
+  moment, leaves out. 'flung' are pins sent
   flying as the shot begins (the window's debug 'Fling pins', the user:
   to see one go over a cushion at will), each (number, vx, vy, vz, wx,
   wy, wz), mm/s and rad/s, as the cue sends a ball: from then on all as
@@ -416,6 +435,8 @@ class KegleRecorder(NamedTuple):
     names, every = tuple(ball.name for ball in balls), 1.0 / self.rate
     balls, passed, hits, settled = tuple(balls), 0.0, None, False
     rows, pins, touches, count, first = [], [], [], 0, 0
+    touches.extend((0.0, touch) for touch in sorted(
+      motion.engine().touchesOf(balls)))
     while True:
       while count * every <= passed + _DUE:
         rows.append(_rowsOf(balls))
@@ -442,7 +463,10 @@ class KegleRecorder(NamedTuple):
         if hits.over:
           settled = hits.settled
           hits = None
-        if used > 0.0 or settled:
+        #  A run that took no time may still have ended the shot, a ball
+        #  gone into a hole in its first step: all at rest, there is
+        #  nothing left to glide, and the shot is over above.
+        if used > 0.0 or settled or motion.resting(balls, field):
           continue
       glide = motion.glided(balls, field, self.longest - passed)
       end, inner, at = passed + glide.span, balls, passed
@@ -548,15 +572,20 @@ def _goingOf(motion: Motion, balls: tuple[Ball, ...]) -> list:
 def _zoneTime(motion: Motion, ball: Ball, phase: str, zone: Zone,
               span: float) -> float | None:
   """Returns how long until 'ball', in 'phase' on the cloth, comes into
-  'zone', if it does within 'span'; 'None' if it does not, or is on its
-  edge already. Its path is quadratic, so the square of its distance
-  from the zone's middle is a quartic in the time."""
+  'zone', if it does within 'span'; 'None' if it does not, or is inside
+  it already. Its path is quadratic, so the square of its distance
+  from the zone's middle is a quartic in the time. On the zone's edge,
+  within '_TOUCH' of it, leaving or passing by, not near the pin
+  ('KegleMotion.nearing'), it is watched for coming back, as its slide
+  may turn it round: until it is half of '_TOUCH' inside, where it is
+  near whichever way it moves."""
   cx, cy, size = zone
   ax, ay = motion.cloth.accelerationOf(ball, phase, motion.table.radius)
   px, py = ball.x - cx, ball.y - cy
   gap = px * px + py * py - size * size
-  if gap <= 2.0 * size * _TOUCH:
+  if gap < -2.0 * size * _TOUCH:
     return None
+  gap = _watched(gap, size)
   bx, by, hx, hy = ball.vx, ball.vy, 0.5 * ax, 0.5 * ay
   coefficients = [hx * hx + hy * hy, 2.0 * (hx * bx + hy * by),
                   bx * bx + by * by + 2.0 * (hx * px + hy * py),

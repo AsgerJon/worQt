@@ -6,7 +6,15 @@ the balls at rest, the samples a rate apart; between samples the balls
 are blended; each contact is timed, the balls touching then; the
 stretches follow on, only the last over; a stretch not following on is
 not joined; a ball left spinning in place ends the shot as its spin
-dies.
+dies; a shot followed no longer than half a second ends there, until
+then the shot followed to its rest; two recordings, or two stretches,
+are equal when they are the same sample for sample, and none can be
+hashed; the pins of a keglebillard shot are blended between two samples
+as the balls are, a turn blended the short way round whatever the
+sign its numbers come with, and a shot recorded with no pins has none
+at any moment; a contact there already as a shot begins, the cue ball
+struck into the cushion or ball it lies against, is logged at its
+start, and a ball lying flush and not struck into anything logs none.
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen
@@ -15,14 +23,23 @@ from __future__ import annotations
 import functools
 import math
 
-from worQt.gaming.billiards import STATE, STILL, Ball, CaromTable
-from worQt.gaming.billiards import Motion, Recorder
-from worQt.gaming.billiards import Recording
+import numpy
 
-from . import BilliardsTest, firstBreak
+from worQt.gaming.billiards import PIN_STATE, STATE, STILL, Ball
+from worQt.gaming.billiards import CaromTable, Cue, KegleMotion
+from worQt.gaming.billiards import KegleRecorder, Motion
+from worQt.gaming.billiards import Recorder, Recording, Touch
+
+from . import BilliardsTest, firstBreak, throughThePins
 
 TABLE = CaromTable()
 MOTION = Motion()
+KEGLE_MOTION = KegleMotion()
+RADIUS = TABLE.radius
+#  How far from a nose's line the middle of a ball touching it lies.
+REACH = MOTION.reach()
+#  How long the shots cut short are followed, in seconds.
+CUT = 0.5
 
 
 @functools.cache
@@ -31,8 +48,17 @@ def firstRecording() -> Recording:
   return Recorder(MOTION).recorded(firstBreak())
 
 
+@functools.cache
+def pinRecording() -> Recording:
+  """The shot through the pins, recorded at 250 samples a second."""
+  return KegleRecorder(KEGLE_MOTION, 250.0).recorded(throughThePins())
+
+
 class TestRecorder(BilliardsTest):
   """Tests for 'Recorder' and 'Recording'."""
+
+  #  Keglebillard's kernels may have to be compiled first.
+  __time_out__ = 120.0
 
   def test_as_played(self) -> None:
     """Recorded, the shot ends as played at once over its whole length,
@@ -134,3 +160,180 @@ class TestRecorder(BilliardsTest):
     self.assertTrue(recording.over)
     self.assertLess(abs(recording.known() - dies), 1.5 / recorder.rate)
     self.assertEqual(recording.last()[0].wz, 0.0)
+
+  def test_cut(self) -> None:
+    """A shot followed no longer than half a second ends there, over,
+    its last sample the balls as they are then; until then it is the
+    shot followed to its rest, every sample to the last digit, and its
+    contacts those begun by then. With pins likewise."""
+    whole = firstRecording()
+    short = Recorder(MOTION, whole.rate, 50, CUT).recorded(firstBreak())
+    self._cutAsWhole(short, whole)
+    for ball, other in zip(short.last(), whole.ballsAt(CUT)):
+      self.assertAlmostEqual(ball.x, other.x, 6)
+      self.assertAlmostEqual(ball.y, other.y, 6)
+    whole = pinRecording()
+    recorder = KegleRecorder(KEGLE_MOTION, whole.rate, 50, CUT)
+    short = recorder.recorded(throughThePins())
+    self._cutAsWhole(short, whole)
+    for k in range(round(CUT * whole.rate)):
+      self.assertTrue(numpy.array_equal(short.pinsAt(k / whole.rate),
+                                        whole.pinsAt(k / whole.rate)))
+    self.assertEqual(short.lastPins().shape, (5, PIN_STATE))
+
+  def _cutAsWhole(self, short: Recording, whole: Recording) -> None:
+    """Holds 'short', followed 'CUT' seconds at most, to 'whole', the
+    same shot followed to its rest."""
+    rate = whole.rate
+    self.assertTrue(short.over)
+    self.assertLess(short.count(), whole.count())
+    self.assertGreaterEqual(short.known(), CUT)
+    self.assertLess(short.known(), CUT + 2.5 / rate)
+    for k in range(round(CUT * rate)):
+      self.assertTrue(numpy.array_equal(short.stateOf(k),
+                                        whole.stateOf(k)), k)
+    self.assertTrue(short.touches)
+    begun = len(short.touches)
+    self.assertEqual(short.touches, whole.touches[:begun])
+    self.assertGreater(whole.touches[begun][0], CUT)
+
+  def test_equal(self) -> None:
+    """Two recordings of the same shot are equal, sample for sample, and
+    not unequal; one of another shot, at another rate, or a single
+    number off, is unequal; a plain tuple of the same is no recording;
+    none can be hashed. Stretches likewise."""
+    one = firstRecording()
+    two = Recorder(MOTION).recorded(firstBreak())
+    self.assertIsNot(one, two)
+    self.assertTrue(one == two)
+    self.assertFalse(one != two)
+    self.assertIn(two, [one])
+    for other in (Recorder(MOTION).recorded(TABLE.opening()),
+                  Recorder(MOTION, 250.0).recorded(firstBreak()),
+                  Recording(one.names, one.rate), tuple(one), None):
+      self.assertFalse(one == other)
+      self.assertTrue(one != other)
+      self.assertFalse(other == one)
+      self.assertTrue(other != one)
+    parts = list(one.parts)
+    parts[3] = numpy.array(parts[3])
+    parts[3][5, 0, 0] += 1e-9
+    nudged = Recording(one.names, one.rate, tuple(parts), one.starts,
+                       one.touches, one.over, one.pinParts)
+    self.assertFalse(one == nudged)
+    self.assertTrue(one != nudged)
+    with self.assertRaises(TypeError):
+      hash(one)
+    self.assertEqual(pinRecording(), KegleRecorder(
+      KEGLE_MOTION, 250.0).recorded(throughThePins()))
+    self.assertNotEqual(pinRecording(), one)
+    first, second = list(Recorder(MOTION).stretches(firstBreak()))[:2]
+    again = next(Recorder(MOTION).stretches(firstBreak()))
+    self.assertIsNot(first, again)
+    self.assertTrue(first == again)
+    self.assertFalse(first != again)
+    for other in (second, tuple(first), None):
+      self.assertFalse(first == other)
+      self.assertTrue(first != other)
+    with self.assertRaises(TypeError):
+      hash(first)
+    pinned = next(KegleRecorder(KEGLE_MOTION, 250.0).stretches(
+      throughThePins()))
+    self.assertEqual(pinned, next(KegleRecorder(
+      KEGLE_MOTION, 250.0).stretches(throughThePins())))
+    self.assertNotEqual(pinned, first)
+
+  def test_pins_between_samples(self) -> None:
+    """Halfway between two samples a pin knocked about is halfway
+    between, its turn of length one and no further from either sample's
+    than they are apart; its number, whether it is awake and whom it is
+    credited to are as at the sample before."""
+    recording = pinRecording()
+    rate = recording.rate
+    moving = None
+    for k in range(recording.count() - 1):
+      one = recording.pinsAt(k / rate)
+      other = recording.pinsAt((k + 1) / rate)
+      if numpy.abs(other[:, 1:4] - one[:, 1:4]).max() > 1.0:
+        moving = k
+        break
+    self.assertIsNotNone(moving)
+    half = recording.pinsAt((moving + 0.5) / rate)
+    self.assertEqual(half.shape, (5, PIN_STATE))
+    self.assertTrue(numpy.allclose(
+      half[:, 1:4], 0.5 * (one[:, 1:4] + other[:, 1:4]), 0.0, 1e-9))
+    self.assertTrue(numpy.allclose(
+      numpy.linalg.norm(half[:, 4:8], None, 1), 1.0, 0.0, 1e-12))
+    apart = numpy.abs(numpy.sum(one[:, 4:8] * other[:, 4:8], 1))
+    for sample in (one, other):
+      near = numpy.abs(numpy.sum(half[:, 4:8] * sample[:, 4:8], 1))
+      self.assertTrue((near >= apart - 1e-12).all())
+    self.assertTrue(numpy.array_equal(half[:, 0], one[:, 0]))
+    self.assertTrue(numpy.array_equal(half[:, 8:], one[:, 8:]))
+    self.assertFalse(numpy.array_equal(half[:, 1:8], one[:, 1:8]))
+
+  def test_short_way_round(self) -> None:
+    """A turn and the same turn with every number's sign changed are
+    one turn: between two samples a tenth of a radian apart, the later
+    one's numbers of the other sign, a ball and a pin are half way
+    between, a twentieth of a radian from each, not the long way
+    round."""
+    turned = (-math.cos(0.05), -math.sin(0.05), 0.0, 0.0)
+    half = (math.cos(0.025), math.sin(0.025), 0.0, 0.0)
+    balls = numpy.array([[[100.0, 200.0, *STILL, 0.0, 0.0, 0.0, 0.0, 0.0,
+                           0.0]],
+                         [[100.0, 200.0, *turned, 0.0, 0.0, 0.0, 0.0, 0.0,
+                           0.0]]])
+    pins = numpy.array([[[3.0, 10.0, 20.0, 45.0, *STILL, 1.0, -1.0]],
+                        [[3.0, 12.0, 20.0, 45.0, *turned, 1.0, -1.0]]])
+    recording = Recording(('white',), 100.0, (balls,), (0,), (), True,
+                          (pins,))
+    ball, = recording.ballsAt(0.005)
+    for value, wanted in zip(ball.turn, half):
+      self.assertAlmostEqual(value, wanted, 12)
+    pin, = recording.pinsAt(0.005)
+    for value, wanted in zip(pin[4:8], half):
+      self.assertAlmostEqual(value, wanted, 12)
+    self.assertAlmostEqual(pin[1], 11.0, 12)
+
+  def test_no_pins(self) -> None:
+    """A keglebillard shot recorded with no pins set up has no pins at
+    any moment, at a sample, between two or at its end: none by
+    'PIN_STATE', never an error."""
+    recorder = KegleRecorder(KEGLE_MOTION, 250.0, 50, 60.0, ())
+    recording = recorder.recorded(throughThePins())
+    self.assertTrue(recording.over)
+    for seconds in (0.0, 0.006, 1.0, recording.known(), math.inf):
+      self.assertEqual(recording.pinsAt(seconds).shape, (0, PIN_STATE))
+    self.assertEqual(recording.lastPins().shape, (0, PIN_STATE))
+    self.assertEqual(recorder.fallenOf(recording), ())
+
+  def test_contact_at_the_start(self) -> None:
+    """A contact there already as a shot begins is logged at its start:
+    the cue ball lying flush to a cushion and struck into it, or flush
+    to a ball and struck into that; a ball lying flush to a cushion or
+    a ball and not struck into it logs nothing."""
+    recorder, cue = Recorder(MOTION, 250.0), Cue()
+    for gap in (0.0, 5e-7, 2e-6):
+      white = cue.sent(Ball('white', REACH + gap, 700.0), -1.0, 1.0,
+                       2000.0, 0.0, 0.0, RADIUS)
+      recording = recorder.recorded((white,))
+      self.assertEqual(recording.touches[0][1],
+                       Touch('cushion', 'white', 'left'))
+      self.assertLess(recording.touches[0][0], 1e-6)
+      self.assertEqual([touch.second for when, touch in recording.touches
+                        if when < 0.5], ['left'])
+      red = Ball('red', 700.0, 1000.0 + 2.0 * RADIUS + gap)
+      white = cue.sent(Ball('white', 700.0, 1000.0), 0.0, 1.0, 2000.0,
+                       0.0, 0.0, RADIUS)
+      recording = recorder.recorded((white, red))
+      self.assertEqual(recording.touches[0][1],
+                       Touch('ball', 'white', 'red'))
+      self.assertLess(recording.touches[0][0], 1e-6)
+    away = cue.sent(Ball('white', REACH, 700.0), 1.0, -1.0, 1000.0, 0.0,
+                    0.0, RADIUS)
+    lying = Ball('red', REACH, 700.0 + 2.0 * RADIUS)
+    recording = recorder.recorded((away, lying))
+    self.assertTrue(all(when > 0.0 for when, _ in recording.touches))
+    self.assertEqual(recording.last()[1], lying)
+    self.assertEqual(recorder.recorded((lying,)).touches, ())

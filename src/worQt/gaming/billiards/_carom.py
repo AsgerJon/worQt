@@ -45,16 +45,6 @@ class Carom(NamedTuple):
     ratio = self._ratio()
     return math.pi / (self.contact * math.sqrt(1.0 - ratio * ratio))
 
-  def pushOf(self, given: float, giving: float) -> float:
-    """The 'pushOf' method returns the push on each of two balls, a
-    kilogram, pressed 'given' mm together and pressing on at 'giving'
-    mm/s; never a pull."""
-    if given <= 0.0:
-      return 0.0
-    swing = self.frequency()
-    push = swing * swing * given + 2.0 * self._ratio() * swing * giving
-    return max(0.5 * push, 0.0)
-
   def storedOf(self, given: float) -> float:
     """The 'storedOf' method returns the energy the spring between two
     balls pressed 'given' mm together holds, a kilogram of one ball, in
@@ -63,9 +53,3 @@ class Carom(NamedTuple):
       return 0.0
     swing = self.frequency()
     return 0.25 * swing * swing * given * given
-
-  def frictionAt(self, slip: float) -> float:
-    """The 'frictionAt' method returns the friction between two balls
-    slipping at 'slip' mm/s at the point they touch."""
-    fall = math.exp(-abs(slip) / self.slipScale)
-    return self.fastFriction + (self.slowFriction - self.fastFriction) * fall

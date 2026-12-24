@@ -14,10 +14,16 @@ from ._kegle_match import DISTANCES, KegleMatch
 from ._kegle_referee import KegleCall, KegleReferee, KegleShot
 from ._kegle_table import KegleTable
 from ._phrasebook import ENGLISH, Phrasebook
+from ._referee import FROZEN
 
 if TYPE_CHECKING:  # pragma: no cover, no mutate
   from ._kegle_motion import KegleRecorder
   from ._recorder import Recording
+
+#  mm of air, past a ball's width, in each step along the head string
+#  to a free place for red in hand, so red never comes down frozen to a
+#  ball a step away.
+HAND_AIR = 1.0
 
 
 class KegleGame(NamedTuple):
@@ -39,6 +45,15 @@ class KegleGame(NamedTuple):
   after a ball off the table or for the other's last series, red in
   hand again after it went into a pocket, else as they lie, a white gone
   into a pocket back on its spot ('unparked').
+
+  No ball is ever laid on another. A white gone into a pocket goes back
+  on its spot only while the spot is free: taken, the white waits off
+  the table, in its pocket, until the shot that frees the spot is over
+  (9.2). Red in hand comes down on the layout's place, or, a white
+  lying there, on the nearest free place along the head string, never
+  left in its pocket. The player at the table may ask for a new layout
+  while red lies on the spot of a white that waits (9.1) or frozen to
+  a ball (7.3): 'layoutRight' tells whether he may, 'laidAnew' lays it.
   """
 
   table: KegleTable = KegleTable()
@@ -96,7 +111,7 @@ class KegleGame(NamedTuple):
   def lagged(self, ball: str) -> KegleGame:
     """The 'lagged' method returns the game after a lag won by 'ball',
     white the first player's, yellow the second's; no ball, and the lag
-    is played again."""
+    is played again; any other ball raises ('KegleMatch.lagged')."""
     return KegleGame(self.table, self.match.lagged(ball))
 
   def chosen(self, lays: bool) -> KegleGame:
@@ -134,39 +149,140 @@ class KegleGame(NamedTuple):
     """The 'judged' method returns the game after the shot called
     'call', the balls lying as 'balls' once all rest, and the balls as
     the next shot is played from: laid out anew, red in hand again, or
-    as they lie."""
+    as they lie, those gone into a pocket back on the table as
+    'unparked' has them: no two on one another, red never in a
+    pocket, a white only while it waits for its spot."""
     match = self.match.judged(call)
     game = KegleGame(self.table, match)
-    balls = self.unparked(balls)
     if match.phase == 'over':
-      return game, balls
+      return game, self.unparked(balls)
     if match.layout:
       return game, self.layoutBalls()
     if match.inHand:
-      red = self.layoutBalls()[2]
-      placed = self.redPlaced(balls, red.x, red.y)
-      return game, placed if placed is not None else balls
-    return game, balls
+      return game, self._backOnTable(balls, True)
+    return game, self.unparked(balls)
 
   def unparked(self, balls: tuple[Ball, ...]) -> tuple[Ball, ...]:
     """The 'unparked' method returns 'balls' with those gone into a
-    pocket back on the table: a white on the layout spot opposite the
-    other white (9.1), red in hand where the layout has it (9.4)."""
-    out = tuple(balls)
+    pocket back on the table. A white goes on the layout spot opposite
+    the other white (9.1, 9.3), both whites in pockets as the layout
+    has them, but only on a free spot: while a ball lies within a
+    ball's width of it the white stays in its pocket, off the table,
+    and goes back after the shot that freed the spot (9.2). Red comes
+    down in hand where the layout has it (9.4), or, a white lying
+    there, at the nearest free place along the head string; it is
+    never left in a pocket. No ball is put down on another."""
+    named = {ball.name: ball for ball in balls}
+    red = named.get('red')
+    inHand = red is not None and self.table.pocketOf(red) >= 0
+    return self._backOnTable(balls, inHand)
+
+  def layoutRight(self, balls: tuple[Ball, ...]) -> str:
+    """The 'layoutRight' method returns the paragraph that gives the
+    player at the table the right to a new layout before his shot from
+    'balls', as 'judged' or 'unparked' left them: '7.3' while red lies
+    frozen to another ball, within 'FROZEN'; '9.1' while a white gone
+    into a pocket waits off the table, red lying on its spot; empty
+    while he has none: the balls clear, red in hand, or the game not in
+    play. He need not ask: playing on, the white waits (9.2)."""
+    match = self.match
+    if match.phase != 'play' or match.inHand:
+      return ''
+    red = {ball.name: ball for ball in balls}['red']
+    if self.table.pocketOf(red) >= 0:
+      return ''
+    reach = 2.0 * self.table.table.radius
     for ball in balls:
-      if ball.name != 'red' and self.table.pocketOf(ball) >= 0:
-        out = self.table.respotted(out, ball.name)
-    named = {ball.name: ball for ball in out}
-    if 'red' in named and self.table.pocketOf(named['red']) >= 0:
-      red = self.layoutBalls()[2]
-      placed = self.redPlaced(out, red.x, red.y)
-      if placed is not None:
-        out = placed
-    return out
+      if ball.name == 'red' or self.table.pocketOf(ball) >= 0:
+        continue
+      apart = math.hypot(ball.x - red.x, ball.y - red.y)
+      if reach - apart > -FROZEN:
+        return '7.3'
+    for ball in balls:
+      if ball.name == 'red' or self.table.pocketOf(ball) < 0:
+        continue
+      spot = self._spotOf(balls, ball.name)
+      if math.hypot(red.x - spot.x, red.y - spot.y) < reach:
+        return '9.1'
+    return ''
+
+  def laidAnew(self, balls: tuple[Ball, ...]) -> tuple[KegleGame, tuple]:
+    """The 'laidAnew' method returns the game and the balls after the
+    player at the table asked for the new layout 'layoutRight' gives
+    him for 'balls': the same player plays on from the layout, red in
+    hand, his series going on ('KegleMatch.laidAnew'). Without the
+    right it raises."""
+    if not self.layoutRight(balls):
+      raise ValueError('no new layout may be asked for: red lies '
+                       'neither frozen to a ball (7.3) nor on the spot '
+                       'of a white gone into a pocket (9.1), or is in '
+                       'hand, or the game is not in play')
+    return KegleGame(self.table, self.match.laidAnew()), self.layoutBalls()
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   #  PRIVATE METHODS  # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+
+  def _backOnTable(self, balls: tuple[Ball, ...],
+                   inHand: bool) -> tuple[Ball, ...]:
+    """Returns 'balls' with each white gone into a pocket back on its
+    spot if the spot is free, else left in its pocket, and, 'inHand',
+    red put down in hand, wherever it was, on the cloth or in a pocket:
+    lifted, it takes no white's spot."""
+    out = tuple(balls)
+    for ball in balls:
+      if ball.name == 'red' or self.table.pocketOf(ball) < 0:
+        continue
+      spot = self._spotOf(out, ball.name)
+      if self._isFree(out, spot, inHand):
+        out = tuple(spot if one.name == spot.name else one for one in out)
+    return self._redInHand(out) if inHand else out
+
+  def _spotOf(self, balls: tuple[Ball, ...], name: str) -> Ball:
+    """Returns the white 'name', gone into a pocket, as it lies back on
+    its layout spot: the spot opposite the other white (9.1, 9.3,
+    'KegleTable.respotted'), or, the other white in a pocket too, the
+    spot the layout has it on."""
+    others = [ball for ball in balls if ball.name not in (name, 'red')]
+    if len(others) != 1:
+      raise ValueError('keglebillard has two whites: beside %r there '
+                       'are %d' % (name, len(others)))
+    if self.table.pocketOf(others[0]) >= 0:
+      laid = self.layoutBalls()
+    else:
+      laid = self.table.respotted(balls, name)
+    return {ball.name: ball for ball in laid}[name]
+
+  def _isFree(self, balls: tuple[Ball, ...], spot: Ball,
+              lifted: bool) -> bool:
+    """Tells whether the ball 'spot' may be put down where it is: no
+    other of 'balls' on the table within a ball's width of its middle;
+    red, 'lifted' in hand, not counted."""
+    reach = 2.0 * self.table.table.radius
+    for ball in balls:
+      if ball.name == spot.name or self.table.pocketOf(ball) >= 0:
+        continue
+      if lifted and ball.name == 'red':
+        continue
+      if math.hypot(ball.x - spot.x, ball.y - spot.y) < reach:
+        return False
+    return True
+
+  def _redInHand(self, balls: tuple[Ball, ...]) -> tuple[Ball, ...]:
+    """Returns 'balls' with red put down in hand at the place nearest
+    the layout's that 'redPlaced' takes: the layout's own, or, a white
+    in the way, along the head string from it, a ball's width and
+    'HAND_AIR' at a time, either way; none free, which two whites
+    cannot bring about, raises."""
+    red = self.layoutBalls()[2]
+    step = 2.0 * self.table.table.radius + HAND_AIR
+    for count in range(int(self.table.table.width / step) + 1):
+      for side in ((0.0,) if not count else (1.0, -1.0)):
+        placed = self.redPlaced(balls, red.x + side * count * step, red.y)
+        if placed is not None:
+          return placed
+    raise ValueError('no free place for red in hand along the head '
+                     'string, the balls lying as %r' % (balls,))
 
   def _firstWhite(self, recording: Recording) -> tuple | None:
     """Returns, as red first struck a white in 'recording', whether it

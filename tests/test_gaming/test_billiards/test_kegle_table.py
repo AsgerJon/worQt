@@ -5,14 +5,13 @@ pins alike, 120 mm tall, 14 mm across the foot, about ten grams, in a
 cross in the middle, 82 mm apart, 68 mm between the feet, so a ball
 passes between two with a few mm to spare; a pin standing counts as
 knocked over unless its foot lies wholly inside its ring; the layout
-spots a quarter
-of the length from either short cushion; the baulk line through the
-nearer; red in hand within a quarter of either short cushion, its
-middle past the quarter line; the opening, the whites on the spots,
-red in hand as if it had just gone into a pocket, at either end (the
-user); a pocketed white back on
-the spot opposite the other, or opposite red with the other on the
-middle line, the player told when red lies there.
+spots a quarter of the length from either short cushion; the baulk line
+through the nearer, on a smaller table too; red in hand within a
+quarter of either short cushion, its middle past the quarter line; the
+opening, the whites on the spots, red in hand as if it had just gone
+into a pocket, at either end (the user); a pocketed white back on the
+spot opposite the other, or opposite red with the other on the middle
+line; each ball gone into a pocket kept in a place of its own.
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen
@@ -21,6 +20,7 @@ from __future__ import annotations
 import math
 
 from worQt.gaming.billiards import Ball, CaromTable, KegleTable
+from worQt.gaming.billiards._carom_table import isParked
 
 from . import BilliardsTest
 
@@ -88,8 +88,25 @@ class TestKegleTable(BilliardsTest):
     self.assertTrue(TABLE.inHand(400.0, 709.0))
     self.assertFalse(TABLE.inHand(400.0, 1420.0))
     self.assertFalse(TABLE.inHand(10.0, line + 100.0))
-    self.assertTrue(TABLE.farHalf(1000.0))
-    self.assertFalse(TABLE.farHalf(1500.0))
+
+  def test_small_table(self) -> None:
+    """On another table the material rules allow, 2100 by 1050, the
+    baulk line follows the table as the layout spots do: a quarter of
+    the length from the bottom cushion, through the head's spot; red in
+    hand lies past it, or past its twin through the foot's spot, not a
+    third of the way up either end."""
+    small = KegleTable(CaromTable(2100.0, 1050.0))
+    foot, head = small.spots()
+    self.assertEqual((foot, head), ((525.0, 525.0), (525.0, 1575.0)))
+    self.assertEqual(small.salvoLine(), head[1])
+    self.assertEqual(small.table.length - small.salvoLine(), foot[1])
+    self.assertEqual(small.inHandEnd(500.0, 1575.0), 1)
+    self.assertEqual(small.inHandEnd(500.0, 1574.0), 0)
+    self.assertEqual(small.inHandEnd(500.0, 1400.0), 0)
+    self.assertEqual(small.inHandEnd(500.0, 525.0), -1)
+    self.assertEqual(small.inHandEnd(500.0, 526.0), 0)
+    self.assertEqual(small.inHandEnd(500.0, 700.0), 0)
+    self.assertTrue(small.inHand(*small.opening()[2][1:3]))
 
   def test_in_hand_ends(self) -> None:
     """Red put down by hand lies within a quarter of the length of the
@@ -147,10 +164,31 @@ class TestKegleTable(BilliardsTest):
       self.assertEqual(TABLE.pocketOf(ball), hole)
     self.assertEqual(TABLE.pocketOf(Ball('red', 10.0, 10.0)), -1)
 
+  def test_parked_apart(self) -> None:
+    """Each ball gone into a pocket is kept in a place of its own, by
+    the hole and by its place among the balls, so two in one hole never
+    lie on each other: every such place far off the table, a ball's
+    width and more from every other, the hole still told by where; the
+    first ball's place is the hole's alone."""
+    places = {}
+    for hole in range(6):
+      self.assertEqual(TABLE.parkedAt(hole, 0), TABLE.parkedAt(hole))
+      for index in range(3):
+        x, y = TABLE.parkedAt(hole, index)
+        self.assertTrue(isParked(x, y))
+        self.assertEqual(TABLE.pocketOf(Ball('white', x, y)), hole)
+        places[hole, index] = (x, y)
+    self.assertEqual(len(set(places.values())), 18)
+    for one in places.values():
+      for other in places.values():
+        if one != other:
+          self.assertGreater(math.dist(one, other), 4.0 * CAROM.radius)
+
   def test_respotted(self) -> None:
     """A pocketed white goes back on the layout spot opposite the other
-    white; the other on the middle line, on the spot away from red; red
-    on the spot, the player is told."""
+    white; the other on the middle line, on the spot away from red.
+    (Whether that spot is free is the game's to say:
+    'KegleGame.layoutRight'.)"""
     balls = (Ball('white', 0.0, 0.0), Ball('yellow', 400.0, 900.0),
              Ball('red', 1000.0, 2500.0))
     white = TABLE.respotted(balls, 'white')[0]
@@ -161,7 +199,3 @@ class TestKegleTable(BilliardsTest):
     balls = (Ball('white', 0.0, 0.0), Ball('yellow', 400.0, 1420.0),
              Ball('red', 1000.0, 2500.0))
     self.assertEqual(TABLE.respotted(balls, 'white')[0].y, 710.0)
-    self.assertFalse(TABLE.spotTaken(balls, 'white'))
-    balls = (Ball('white', 0.0, 0.0), Ball('yellow', 400.0, 2000.0),
-             Ball('red', 730.0, 720.0))
-    self.assertTrue(TABLE.spotTaken(balls, 'white'))

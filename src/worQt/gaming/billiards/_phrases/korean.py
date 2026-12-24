@@ -26,6 +26,8 @@ WORDS = {
   'button.ghost': '고스트',
   'join.and': '과 ',
   'join.comma': ', ',
+  #  The mark before a number's decimals ('Phrasebook.number').
+  'decimal': '.',
   'player': '플레이어 {0}',
   #  The cushions, the floor, and counting them.
   'cushion.left': '왼쪽 장쿠션',
@@ -57,10 +59,14 @@ WORDS = {
   'call.missed': '득점 없음: {0}을 맞히지 못함 ({1})',
   'call.short': '득점 없음: {1} 전에 {0} ({2})',
   'call.point': '득점: {1} 전에 {0} ({2})',
+  #  No call: a shot the engine could not play, let go.
+  'call.failed': ('샷 취소: 프로그램 오류로 이 샷을 계산하지 못했습니다. '
+                  '공은 치기 전 그대로입니다.'),
   #  The lag: the loser, then his fault.
   'lag.touched': '{0}에 닿음',
   'lag.near': '먼 단쿠션보다 가까운 단쿠션에 먼저 감',
   'lag.far': '먼 단쿠션에 {0}번 닿음',
+  'lag.short': '먼 단쿠션에 닿지 않음',
   'lag.both': '둘 다 뱅킹 파울: 다시 뱅킹 ({0})',
   'lag.fault': '뱅킹 승리: {0}. {1}이 {2} ({3})',
   'lag.tie': '뱅킹 동점: 다시 뱅킹 ({0})',
@@ -103,13 +109,20 @@ WORDS = {
   'heading.carom': '{0}점 경기',
   'heading.sets': '{0}점 경기, {1}세트',
   'heading.kegler': '케글러 {0}점',
-  'status.lag': '{0}. {1} 샷 준비.',
-  'status.hand': ('{0} 빨간 공을 손에: 빨간 공 놓기를 누른 뒤, 어느 쪽 '
-                  '단쿠션이든 4분의 1 안으로 끌어 놓으세요.'),
+  'status.setting': '{0}. {1} 샷 준비.',
+  'status.placing': ('{0}. 빨간 공을 손에: 빨간 공 놓기를 누른 뒤, 어느 '
+                     '쪽 단쿠션이든 4분의 1 안으로 끌어 놓으세요.'),
+  'status.frozen': ('{0}. 빨간 공이 다른 공에 붙어 있습니다 ({1}): 새 '
+                    '배치, 또는 그대로 치기.'),
+  'status.waiting': ('{0}. 흰 공이 포켓에 있고 그 스팟에 빨간 공이 '
+                     '있습니다 ({1}): 새 배치, 또는 그대로 치기. 스팟이 '
+                     '비면 흰 공이 돌아옵니다.'),
   'choose.break': '초구 치기',
   'choose.pass': '상대에게 초구',
   'choose.layout': '배치하기',
   'choose.give': '상대에게 배치',
+  'choose.anew': '새 배치',
+  'choose.lie': '그대로 치기',
   'fling.gone': '디버그: 핀 {0} 날림, 쿠션 위에서 증발.',
   'fling.stayed': '디버그: 핀 {0} 날림, 아직 테이블 위.',
   'item.cue': '큐',

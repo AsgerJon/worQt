@@ -8,7 +8,11 @@ middles, as far as the cloth lets it go at the speed it is given; ball
 1 goes on from the hit square to that line and, rolling into a half-ball
 hit, bends to leave some 30 degrees off the aim, as the user's rule has
 it; struck full rolling, it follows on along the line; aimed past a
-ball, it is not met; the trench is a band a ball wide, ending round.
+ball, it is not met; a ball touching a cushion or another ball as the
+shot begins ends at once aimed into it, and runs on aimed along or
+away; a shot of no speed goes nowhere, and one with follow or draw and
+English together still has its one way; the trench is a band a ball
+wide, ending round.
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen
@@ -151,6 +155,79 @@ class TestTrenches(BilliardsTest):
                                    2000.0, 0.0, 0.0)
     self.assertEqual(len(trenches), 1)
     self.assertNotEqual(trenches[0].end, 'ball')
+
+  def test_frozen_start(self) -> None:
+    """A ball touching a cushion as the shot begins: aimed into it, its
+    trench ends at once, there; aimed along it or away, it runs on to
+    the next cushion. A ball touching another: aimed into it, its trench
+    ends at once and the ball met sets off along the aim, the cue ball,
+    stunned, going nowhere; aimed square across or away, that ball is
+    not met."""
+    inside = math.sqrt(RADIUS ** 2 - (TABLE.nose - RADIUS) ** 2)
+    balls = (Ball('white', inside, 1000.0), OPENING[1], RED)
+    trench, = TRENCHES.trenchesOf(balls, 'white', -1.0, 0.2, 2000.0, 0.0,
+                                  0.0)
+    self.assertEqual((trench.end, trench.distance()), ('cushion', 0.0))
+    self.assertEqual(trench.endPlace(), (inside, 1000.0))
+    ends = (((0.0, 1.0), (inside, TABLE.length - inside)),
+            ((1.0, 0.0), (TABLE.width - inside, 1000.0)))
+    for (aimX, aimY), (endX, endY) in ends:
+      trench, = TRENCHES.trenchesOf(balls, 'white', aimX, aimY, 2000.0,
+                                    0.0, 0.0)
+      self.assertEqual(trench.end, 'cushion')
+      x, y = trench.endPlace()
+      self.assertAlmostEqual(x, endX, 6)
+      self.assertAlmostEqual(y, endY, 6)
+    balls = (Ball('white', RED.x, RED.y + 2.0 * RADIUS), OPENING[1], RED)
+    first, second = TRENCHES.trenchesOf(balls, 'white', 0.0, -1.0, 2000.0,
+                                        0.0, 0.0)
+    self.assertEqual((first.end, first.met, first.distance()),
+                     ('ball', 'red', 0.0))
+    self.assertEqual((second.name, second.startPlace()),
+                     ('red', (RED.x, RED.y)))
+    dx, dy = wayOf(second.points[0], second.points[1])
+    self.assertAlmostEqual(dx, 0.0, 9)
+    self.assertAlmostEqual(dy, -1.0, 9)
+    across, = TRENCHES.trenchesOf(balls, 'white', 1.0, 0.0, 2000.0, 0.0,
+                                  0.0)
+    self.assertEqual(across.end, 'cushion')
+    away = TRENCHES.trenchesOf(balls, 'white', 0.0, 1.0, 2000.0, 0.0, 0.0)
+    self.assertEqual((away[0].end, away[0].met), ('ball', 'yellow'))
+
+  def test_no_speed(self) -> None:
+    """A shot of no speed goes nowhere: one trench, the ball's own, at
+    rest where the ball lies, whatever the point struck; drawn, it is
+    the ball's outline alone. With no aim, or no such ball, there is no
+    trench."""
+    for top, side in ((0.0, 0.0), (0.3, 0.0), (0.0, 0.4), (-0.3, 0.3)):
+      trenches = TRENCHES.trenchesOf(OPENING, 'white', 1.0, 0.0, 0.0, top,
+                                     side)
+      self.assertIsInstance(trenches, tuple)
+      trench, = trenches
+      self.assertEqual((trench.name, trench.end, trench.met),
+                       ('white', 'stop', ''))
+      self.assertEqual(trench.startPlace(), (WHITE.x, WHITE.y))
+      self.assertEqual(trench.endPlace(), (WHITE.x, WHITE.y))
+      self.assertEqual(trench.distance(), 0.0)
+      rows = trenchMesh(trench.points, RADIUS, 0.8, 24)
+      self.assertEqual(rows.shape, (3 * 24, 6))
+      self.assertTrue(numpy.isfinite(rows).all())
+    for cue, aimX in (('white', 0.0), ('pink', 1.0)):
+      self.assertEqual(TRENCHES.trenchesOf(OPENING, cue, aimX, 0.0, 2000.0,
+                                           0.0, 0.0), ())
+
+  def test_top_and_side(self) -> None:
+    """Struck with follow or draw and English together, a soft shot
+    into open cloth still has its one way, the ball's own, from where
+    it lies to its rest, further on."""
+    for top, side in ((0.4, 0.4), (-0.4, 0.4), (0.3, -0.3), (-0.3, -0.3)):
+      trench, = TRENCHES.trenchesOf(OPENING, 'white', 1.0, 0.0, 250.0,
+                                    top, side)
+      self.assertEqual((trench.name, trench.end, trench.met),
+                       ('white', 'stop', ''))
+      self.assertEqual(trench.startPlace(), (WHITE.x, WHITE.y))
+      self.assertTrue(numpy.isfinite(trench.points).all())
+      self.assertGreater(trench.distance(), 10.0)
 
   def test_mesh(self) -> None:
     """The trench drawn is a band a ball wide from where the ball sets

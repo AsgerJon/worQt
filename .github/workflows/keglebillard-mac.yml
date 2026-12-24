@@ -2,10 +2,11 @@
 #  the billiards part of worQt for a 2024 MacBook): builds
 #  'Keglebillard.app' on one of GitHub's Apple Silicon Macs with
 #  PyInstaller (packaging/keglebillard), tries it (its Warp kernels
-#  compiled, the room opened, a picture of it kept), and hands it out in
-#  a '.dmg' on a release of its own. Runs only by hand (user: "on
-#  dispatch ... rather than just running on every push"): the Actions
-#  tab, 'Keglebillard for Mac', 'Run workflow'.
+#  compiled, the room opened, every language spoken, a kegler game sat
+#  down to, a shot played, a picture kept: the step 'Try it'), and
+#  hands it out in a '.dmg' on a release of its own. Runs only by hand
+#  (user: "on dispatch ... rather than just running on every push"):
+#  the Actions tab, 'Keglebillard for Mac', 'Run workflow'.
 name: Keglebillard for Mac
 
 on:
@@ -45,15 +46,46 @@ jobs:
           codesign --force --deep --sign - dist/Keglebillard.app
           du -sh dist/Keglebillard.app
 
+      #  The app tries itself (packaging/keglebillard/keglebillard.py,
+      #  'KEGLEBILLARD_SMOKE') and says a line for each thing it proves:
+      #  its kernels compiled, the scene in whole, a picture of it
+      #  saved, the room open, every language spoken, a game sat down to
+      #  at the kegler table and left again, a shot struck there and
+      #  played to its end by the worker, and '[smoke] passed' last.
+      #  The step holds it to every one of them, to no 'Traceback' and
+      #  to ending with nought: a crash ends it otherwise, and so does
+      #  the alarm if it hangs. Each check is an 'if' that sets
+      #  'failed', never a bare '! grep': under 'bash -e' a line negated
+      #  so stops the step only when it is the last one. The same in
+      #  both workflows ('keglebillard-mac.yml' and
+      #  'keglebillard-mac-intel.yml') but for the alarm's seconds.
       - name: Try it
         run: |
+          ended=0
           perl -e 'alarm 600; exec @ARGV' env KEGLEBILLARD_SMOKE=20 \
             KEGLEBILLARD_SHOT="$PWD/smoke.png" \
             dist/Keglebillard.app/Contents/MacOS/Keglebillard \
-            > smoke.log 2>&1 || echo "it ended with $?"
+            > smoke.log 2>&1 || ended=$?
           cat smoke.log
-          grep -q '\[smoke\] kernels ready' smoke.log
-          ! grep -q 'Traceback' smoke.log
+          echo "it ended with $ended"
+          failed=0
+          for proof in 'kernels ready' 'scene ok' 'picture saved' \
+            'the room is open' 'languages ok' 'kegler ok' 'shot ok' \
+            'passed'; do
+            if ! grep -q "\[smoke\] $proof" smoke.log; then
+              echo "::error::the try never said '[smoke] $proof'"
+              failed=1
+            fi
+          done
+          if grep -q 'Traceback' smoke.log; then
+            echo "::error::the try raised: smoke.log has a Traceback"
+            failed=1
+          fi
+          if [ "$ended" -ne 0 ]; then
+            echo "::error::the app ended with $ended, not with nought"
+            failed=1
+          fi
+          exit $failed
 
       - name: Keep what the try showed
         if: always()
@@ -188,8 +220,11 @@ jobs:
                click "Open Anyway" by Keglebillard (on older systems:
                right-click the app, Open, Open).
 
-            You start in the billiard room: walk with W A S D, look with
-            the mouse, walk over to the kegler table and press E.
+            You start in the billiard room: walk with W A S D (Z Q S D
+            in French and Flemish), look with the mouse, walk over to
+            the kegler table and press E. The game takes the Mac's
+            language where it speaks it (English, Danish, French,
+            Korean, Flemish); the Language menu changes it.
             The first shot takes a few seconds longer: the physics is
             readied once.
 

@@ -5,7 +5,9 @@ them; the balls struck are those moving at the first sample; followed a
 frame at a time, the trails keep what they keep followed all at once;
 each way starts where its ball set off and ends where it is, its places
 kept 'spacing' apart, a ball standing still keeping one; a moment not
-past those taken in adds nothing. A ribbon is as wide as asked, mitred
+past those taken in adds nothing; a moment past the shot's end, however
+far, is its end, as it is to the recording. A ribbon is as wide as
+asked, mitred
 at a bend and cut square where the way turns back, lifted, facing up;
 a way of one place has none.
 """
@@ -101,6 +103,27 @@ class TestTrails(BilliardsTest):
       self.assertEqual(tuple(path[-1]), (ball.x, ball.y))
     self.assertIs(trails.followed(recording, 0.5), trails)
     self.assertEqual(Trails().followed(Recording(), 1.0), Trails())
+
+  def test_past_the_end(self) -> None:
+    """A moment past the end of the shot, never even, is its end to the
+    trails as it is to the recording: all the samples taken in, each way
+    ending where its ball rests; a moment before the shot is its
+    start."""
+    recording = firstRecording()
+    end = recording.known()
+    whole = Trails().followed(recording, end)
+    self.assertEqual(whole.taken, recording.count())
+    self.assertEqual(recording.ballsAt(math.inf), recording.last())
+    for seconds in (end + 5.0, 1e300, math.inf):
+      trails = Trails().followed(recording, seconds)
+      self.assertEqual(trails, whole)
+      for path, last in zip(trails.paths(recording, seconds),
+                            whole.paths(recording, end)):
+        self.assertTrue(numpy.array_equal(path, last))
+    self.assertEqual(Trails().followed(recording, -math.inf).taken, 1)
+    self.assertEqual(Trails().followed(recording, -math.inf),
+                     Trails().followed(recording, 0.0))
+    self.assertIs(whole.followed(recording, math.inf), whole)
 
   def test_ribbon_straight(self) -> None:
     """Along a straight way the ribbon is two triangles a piece, the

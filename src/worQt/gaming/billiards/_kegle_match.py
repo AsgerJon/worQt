@@ -34,7 +34,10 @@ class KegleMatch(NamedTuple):
   'layout' starts the next shot from the layout, whites on their spots
   and red in hand: at the start (3.1), after a ball off the table
   (11.2), and to start the other's last series (7.5); red pocketed, the
-  next shot is from in hand, 'inHand', the whites as they lie (9.4).
+  next shot is from in hand, 'inHand', the whites as they lie (9.4);
+  and the player at the table may ask for a new layout, 'laidAnew',
+  when red lies frozen to a ball (7.3) or on the spot of a white gone
+  into a pocket (9.1), his series going on.
   In hand, at the layout too, is as after red went into a pocket (the
   user): red put down within a quarter of either short cushion
   ('KegleTable.inHand'), to cross the middle line before it strikes a
@@ -78,14 +81,22 @@ class KegleMatch(NamedTuple):
     return '' if self.phase == 'lag' else 'red'
 
   def average(self, player: int) -> float:
-    """The 'average' method returns the points 'player' made a series."""
-    played = self.series[player]
+    """The 'average' method returns the points 'player' made a series
+    begun: the series ended and, for the player at the table, the one
+    under way, as three-cushion's average counts the inning under way
+    ('Match.average')."""
+    under = self.phase == 'play' and player == self.current
+    played = self.series[player] + (1 if under else 0)
     return self.scores[player] / played if played else 0.0
 
   def lagged(self, ball: str) -> KegleMatch:
     """The 'lagged' method returns the match after a lag won by 'ball',
-    white the first player's, yellow the second's: the winner chooses
-    who lays out; no ball, and the lag is played again."""
+    white the first player's, yellow, the marked white, the second's:
+    the winner chooses who lays out; no ball, and the lag is played
+    again; any other ball raises."""
+    if ball and ball not in ('white', 'yellow'):
+      raise ValueError("a lag is won by 'white', by 'yellow' or by no "
+                       "ball, not by %r" % (ball,))
     if self.phase != 'lag' or not ball:
       return self
     winner = 0 if ball == 'white' else 1
@@ -122,6 +133,17 @@ class KegleMatch(NamedTuple):
     if call.points and not call.foul and not reached:
       return match
     return match._seriesEnded(call, reached)
+
+  def laidAnew(self, ) -> KegleMatch:
+    """The 'laidAnew' method returns the match after the player at the
+    table asked for a new layout, as red frozen to a ball (7.3) or red
+    lying on the spot of a white gone into a pocket (9.1) lets him: his
+    next shot is from the layout, red in hand, his series going on as
+    it stands, its points and its streak kept. Whether he may ask is
+    'KegleGame.layoutRight's to tell; outside play nothing changes."""
+    if self.phase != 'play':
+      return self
+    return self._with(('layout', True), ('inHand', True))
 
   def said(self, book: Phrasebook = ENGLISH) -> str:
     """The 'said' method returns how the match stands, in words, in

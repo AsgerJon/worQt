@@ -34,8 +34,10 @@ TABLE = CaromTable()
 def koreanBreak() -> tuple[Recording, object]:
   """The break as the Korean guide draws it, recorded, and its call:
   white on spot 5, 3/5 of the red on its left as the player sees it,
-  the tip two thirds of the miscue limit out at 2 o'clock, leaving at
-  4.848 m/s, the speed the constants were fitted with."""
+  the tip a third of the radius out at 2 o'clock (two thirds of the
+  half-radius limit the constants were fitted with; the cue's own
+  limit is 0.6 now), leaving at 4.848 m/s, the speed they were fitted
+  with."""
   balls = TABLE.openingFor('white', 5)
   white, yellow, red = balls
   radius = TABLE.radius

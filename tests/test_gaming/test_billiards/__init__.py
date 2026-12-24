@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from ._billiards_test import BilliardsTest, BilliardsWidgetTest
 from ._billiards_test import BREAK_AIM, aroundContact, ballAt, breakAim
-from ._billiards_test import firstBreak, rolledOn
+from ._billiards_test import firstBreak, rolledOn, throughThePins
 
 __all__ = (
   'BilliardsTest',
@@ -21,4 +21,5 @@ __all__ = (
   'ballAt',
   'firstBreak',
   'rolledOn',
+  'throughThePins',
 )

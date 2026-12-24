@@ -9,17 +9,13 @@ from __future__ import annotations
 
 import sys
 
-from .gui import BilliardsApp, savedLanguage
+from ._runs import billiardsShow
 
 
 def main() -> int:
-  """The 'main' function opens the billiard room, walking, and returns
-  its exit code."""
-  with BilliardsApp(*sys.argv) as app:
-    app.window.show()
-    app.window.setLanguage(savedLanguage())
-    app.window.enterRoom()
-  return app.returnCode
+  """The 'main' function opens the billiard room, walking, as
+  'billiardsShow' opens it, and returns its exit code."""
+  return billiardsShow()
 
 
 if __name__ == '__main__':

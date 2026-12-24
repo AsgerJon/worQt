@@ -34,7 +34,10 @@ class Match(NamedTuple):
   run, are kept. When the first to break ends the last inning, at the
   distance or the innings limit, the other, an inning short, plays an
   'equalizing' last inning from the starting position (2.1.09): 'final'
-  says the inning is the last. A set ends there, its winner given two
+  says the inning is the last. With no equalizing inning in the 'rules',
+  a set ends the moment a player reaches the distance (2.1.10); at the
+  innings limit, short of the distance, the other still plays his last
+  inning, the balls as they lie. A set ended, its winner is given two
   set points, a draw one each (2.1.10); the next set is broken by the
   other player (2.1.03); played to a single distance, the match ends
   with the set. 'winner' is the winning player, 2 for a draw, -1 while
@@ -89,7 +92,11 @@ class Match(NamedTuple):
   def lagged(self, ball: str) -> Match:
     """The 'lagged' method returns the match after a lag won by 'ball',
     white the first player's, yellow the second's: the winner chooses
-    who breaks; no ball, and the lag is played again."""
+    who breaks; no ball, and the lag is played again; any other ball
+    raises."""
+    if ball and ball not in ('white', 'yellow'):
+      raise ValueError("a lag is won by 'white', by 'yellow' or by no "
+                       "ball, not by %r" % (ball,))
     if self.phase != 'lag' or not ball:
       return self
     winner = 0 if ball == 'white' else 1
@@ -183,12 +190,16 @@ class Match(NamedTuple):
                       ('inningsTotal', _added(self.inningsTotal, other, 1)))
 
   def _inningEnded(self, reached: bool) -> Match:
-    """Returns the match with the current inning ended, at the distance
-    or not: the turn passes, the other plays an equalizing last inning,
-    or the set ends."""
+    """Returns the match with the current inning ended, at the distance,
+    'reached', or not: the turn passes, the other plays a last inning,
+    equalizing from the start or, the rules having none, on from the
+    innings limit as the balls lie, or the set ends, as it does at once
+    at the distance with no equalizing inning (2.1.10)."""
     rules, player = self.rules, self.current
     other = 1 - player
     if self.final:
+      return self._setEnded()
+    if reached and not rules.equalizing:
       return self._setEnded()
     limited = rules.innings and self.innings[player] >= rules.innings
     if reached or limited:

@@ -8,8 +8,10 @@ top spin speeds a ball up and draw slows or returns it, to (5 v + 2
 roll) / 7; side spin dies steadily and never bends the path, a ball
 spinning in place spinning down until it is still; a slip
 across the path bends it until the ball rolls; the motion is the same
-in pieces as at once; its energy never rises; the dots turn by the
-distance over the radius.
+in pieces as at once, to rest, through every change of its motion, and
+when a piece ends on a roll's end or a hair before it; its energy never
+rises; the dots turn by the distance over the radius; a cloth with no
+spin cut-off or no gravity plays on.
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen
@@ -18,6 +20,7 @@ from __future__ import annotations
 import math
 
 from worQt.gaming.billiards import STILL, Ball, CaromTable, Cloth
+from worQt.gaming.billiards._cloth import STILL_SPEED
 
 from . import BilliardsTest
 
@@ -170,6 +173,114 @@ class TestCloth(BilliardsTest):
       self.assertAlmostEqual(getattr(once, name), getattr(piece, name), 6)
     for a, b in zip(once.turn, piece.turn):
       self.assertAlmostEqual(a, b, 4)
+
+  def test_pieces_to_rest(self) -> None:
+    """Moved to rest in uneven pieces, through the slide's end, the
+    roll's end, the felt's push back and the spin in place, a ball ends
+    exactly as moved at once, pushed back once either way."""
+    cloth = Cloth()
+    spans = (0.013, 0.31, 0.0007, 1.9, 0.05, 2.6, 0.4, 0.0031, 3.3, 0.9)
+    for ball in (struck(120.0, -700.0, 3.0, -9.0, 40.0),
+                 struck(0.0, -300.0, -30.0, 0.0, 90.0),
+                 rolling(200.0, 100.0)):
+      once = cloth.advanced(ball, 40.0, RADIUS)
+      piece, passed, k = ball, 0.0, 0
+      while passed < 40.0:
+        span = min(spans[k % len(spans)], 40.0 - passed)
+        piece = cloth.advanced(piece, span, RADIUS)
+        passed, k = passed + span, k + 1
+      self.assertEqual(cloth.phaseOf(once, RADIUS), 'still')
+      self.assertEqual(cloth.phaseOf(piece, RADIUS), 'still')
+      self.assertTrue(once.settling)
+      self.assertTrue(piece.settling)
+      for name in ('x', 'y', 'vx', 'vy', 'wx', 'wy', 'wz'):
+        self.assertAlmostEqual(getattr(once, name), getattr(piece, name),
+                               9)
+      for a, b in zip(once.turn, piece.turn):
+        self.assertAlmostEqual(a, b, 4)
+
+  def test_roll_end_cut(self) -> None:
+    """A piece ending on a roll's end, or so near before it that the
+    ball is left slower than counts as moving, ends the roll all the
+    same: the felt pushes the ball back as when moved at once; so too a
+    ball moved in a great many small pieces through its roll's end."""
+    cloth = Cloth()
+    slow = cloth.rollingDecay()
+    for speed in (5.0, 37.0, 300.0, 512.3, 2999.0):
+      ball = rolling(0.0, -speed)
+      end = cloth.phaseTime(ball, 'rolling', RADIUS)
+      once = cloth.advanced(ball, end + 5.0, RADIUS)
+      self.assertTrue(once.settling)
+      for early in (0.0, 1e-12, 1e-9, 1e-8, 0.9 * STILL_SPEED / slow,
+                    1e-7, 1e-3):
+        cut = cloth.advanced(ball, end - early, RADIUS)
+        rest = cloth.advanced(cut, 5.0 + early, RADIUS)
+        self.assertTrue(rest.settling)
+        self.assertAlmostEqual(rest.y, once.y, 6)
+        self.assertEqual(cloth.phaseOf(rest, RADIUS), 'still')
+    for left in (2.13e-5, 3.7e-5, 5.55e-5, 7.9e-5):
+      ball = rolling(0.0, -slow * left)
+      once = cloth.advanced(ball, 5.0, RADIUS)
+      piece = ball
+      for _ in range(100):
+        piece = cloth.advanced(piece, 1e-6, RADIUS)
+      piece = cloth.advanced(piece, 5.0 - 1e-4, RADIUS)
+      self.assertTrue(piece.settling)
+      self.assertAlmostEqual(piece.y, once.y, 6)
+
+  def test_degenerate(self) -> None:
+    """A cloth with no cut-off for the spin in place, 'spinStop'
+    nought, plays on, that spin fading for ever; with no tail either it
+    dies steadily; a cloth with no gravity plays on, nothing slowing or
+    spinning down. On the cloth as it comes a spin in place lasts the
+    longer the faster it is, with no jump at the knee where the steady
+    dying turns to fading, not at all once under the cut-off, 3 s from
+    2 rad/s and 8.7 s from 40 (the user: no less than about 3 s); and
+    it is as long as the spin itself takes to die."""
+    spinning = struck(0.0, 0.0, 0.0, 0.0, 5.0)
+    endless = Cloth(*Cloth()[:6], 0.0)
+    self.assertEqual(endless.spinningTime(5.0, RADIUS), math.inf)
+    later = endless.advanced(spinning, 2.0, RADIUS)
+    self.assertGreater(later.wz, 0.0)
+    self.assertLess(later.wz, 5.0)
+    self.assertAlmostEqual(later.wz, Cloth().advanced(spinning, 2.0,
+                                                      RADIUS).wz, 12)
+    steady = Cloth(*Cloth()[:5], 0.0, 0.0)
+    decay = steady.spinDecay(RADIUS)
+    self.assertAlmostEqual(steady.spinningTime(5.0, RADIUS), 5.0 / decay,
+                           12)
+    gone = steady.advanced(spinning, 5.0 / decay + 1.0, RADIUS)
+    self.assertEqual(steady.phaseOf(gone, RADIUS), 'still')
+    weightless = Cloth(*Cloth()[:3], 0.0)
+    for ball in (struck(0.0, -700.0, 0.0, 0.0, 30.0), rolling(0.0, -300.0),
+                 spinning):
+      phase = weightless.phaseOf(ball, RADIUS)
+      self.assertEqual(weightless.phaseTime(ball, phase, RADIUS), math.inf)
+      later = weightless.advanced(ball, 3.0, RADIUS)
+      self.assertEqual((later.vx, later.vy, later.wz),
+                       (ball.vx, ball.vy, ball.wz))
+      self.assertAlmostEqual(later.y, ball.y + 3.0 * ball.vy, 9)
+    default = Cloth()
+    stop = default.spinStop
+    knee = default.spinDecay(RADIUS) * default.spinTail
+    self.assertGreater(knee, stop)
+    self.assertEqual(default.spinningTime(0.5 * stop, RADIUS), 0.0)
+    self.assertEqual(default.spinningTime(stop, RADIUS), 0.0)
+    spins = (1.01 * stop, 0.5, 2.0, 0.999 * knee, knee, 1.001 * knee,
+             20.0, 40.0)
+    times = [default.spinningTime(spin, RADIUS) for spin in spins]
+    self.assertGreater(times[0], 0.0)
+    self.assertEqual(times, sorted(times))
+    self.assertEqual(len(set(times)), len(times))
+    self.assertLess(times[5] - times[3], 0.01)
+    self.assertAlmostEqual(times[2], 3.05, 2)
+    self.assertAlmostEqual(times[7], 8.71, 2)
+    for spin, lasts in zip(spins, times):
+      turning = struck(0.0, 0.0, 0.0, 0.0, -spin)
+      self.assertLess(default.spinningAt(turning, 0.999 * lasts, RADIUS),
+                      -stop)
+      self.assertEqual(default.spinningAt(turning, 1.001 * lasts, RADIUS),
+                       0.0)
 
   def test_energy(self) -> None:
     """The energy of motion never rises, and is gone in the end, on a

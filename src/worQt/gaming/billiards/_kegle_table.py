@@ -18,7 +18,9 @@ from ._motion import Pockets
 HOLE_NAMES = ('foot left', 'foot right', 'head left', 'head right',
               'left middle', 'right middle')
 PARKED = -20000.0  # mm: where pocketed balls are kept, far off the table
-PARKED_APART = 1000.0  # mm between the places of balls in different holes
+#  mm between the places of pocketed balls: across for another hole, along
+#  for another ball, so no two are ever kept in one place.
+PARKED_APART = 1000.0
 
 
 class KegleTable(NamedTuple):
@@ -29,10 +31,11 @@ class KegleTable(NamedTuple):
   with six pockets ('huller') 'pocket' across, one in each corner and
   one in the middle of each long cushion (bilag G), the cushions cut
   away over them in straight slots ('pockets'); a ball gone into one is
-  kept far off the table while the shot goes on ('parkedAt',
-  'pocketOf'), the holes named as 'HOLE_NAMES'. The player stands at
-  the head, the 'bottom cushion' ('bundbande') at his feet, and plays
-  towards the foot, the 'top cushion' ('øverste bande').
+  kept far off the table while the shot goes on, each ball in a place
+  of its own ('parkedAt', 'pocketOf'), the holes named as 'HOLE_NAMES'.
+  The player stands at the head, the 'bottom cushion' ('bundbande') at
+  his feet, and plays towards the foot, the 'top cushion' ('øverste
+  bande').
 
   Five pins ('kegler'), all alike, of wood, 'pinHeight' tall, 'pinFoot'
   across the foot, 'pinMass' grams, stand on white spots in a cross in
@@ -46,16 +49,15 @@ class KegleTable(NamedTuple):
 
   The two layout spots ('udlægspletter') lie on the long middle line a
   quarter of the length from either short cushion, the foot's first.
-  The baulk line ('salvolinien') runs across the table 'salvo', a
-  quarter of the length, from the bottom cushion, through the layout
-  spot nearer it (bilag I). Red is put down by hand within a quarter of
-  the length of
-  either short cushion, past the baulk line or past its twin at the
-  foot, after it went into a pocket (the user; 9.4), and at the start as
-  if it just had (the user; 3.1 has it behind the baulk line only),
-  'inHand'. A pin is set up only where it stands
-  clear of every ball (8.3, the user): 'pinBody' is its widest, the
-  body.
+  The baulk line ('salvolinien') runs across the table a quarter of the
+  length from the bottom cushion, through the layout spot nearer it
+  (bilag I; the user), on a table of any length ('salvoLine'). Red is
+  put down by hand within a quarter of the length of either short
+  cushion, past the baulk line or past its twin at the foot, after it
+  went into a pocket (the user; 9.4), and at the start as if it just had
+  (the user; 3.1 has it behind the baulk line only), 'inHand'. A pin is
+  set up only where it stands clear of every ball (8.3, the user):
+  'pinBody' is its widest, the body.
   """
 
   table: CaromTable = CaromTable()
@@ -64,7 +66,6 @@ class KegleTable(NamedTuple):
   pinHeight: float = 120.0
   pinFoot: float = 14.0
   pinMass: float = 10.5
-  salvo: float = 710.0
   ring: float = 18.0
   pinBody: float = 20.0
   holeIn: float = 29.0
@@ -101,11 +102,14 @@ class KegleTable(NamedTuple):
     corner = self.mouth * 2.0 * self.table.radius / math.sqrt(2.0)
     return Pockets(max(corner, half - back), half, self.holes(), radius)
 
-  def parkedAt(self, hole: int) -> tuple[float, float]:
+  def parkedAt(self, hole: int, index: int = 0) -> tuple[float, float]:
     """The 'parkedAt' method returns where a ball gone into hole 'hole',
     by its place in 'holes', is kept while the shot goes on: far off the
-    table, where nothing meets it."""
-    return PARKED - PARKED_APART * hole, PARKED
+    table, where nothing meets it, the ball that is 'index' among the
+    shot's balls in a place of its own, so two gone into one hole never
+    lie on each other; across tells the hole ('pocketOf'), along the
+    ball."""
+    return PARKED - PARKED_APART * hole, PARKED - PARKED_APART * index
 
   def pocketOf(self, ball: Ball) -> int:
     """The 'pocketOf' method returns the hole 'ball' went into, by its
@@ -147,8 +151,9 @@ class KegleTable(NamedTuple):
 
   def salvoLine(self, ) -> float:
     """The 'salvoLine' method returns where the baulk line runs across
-    the table, 'y'."""
-    return self.table.length - self.salvo
+    the table, 'y': a quarter of the length from the bottom cushion,
+    through the head's layout spot ('spots')."""
+    return 0.75 * self.table.length
 
   def inHand(self, x: float, y: float) -> bool:
     """The 'inHand' method tells whether red may be put down by hand
@@ -161,14 +166,15 @@ class KegleTable(NamedTuple):
     """The 'inHandEnd' method returns the end of the table a ball with
     its middle at 'x', 'y', on the cloth, lies within a quarter of the
     length of, its middle on the quarter line or past it (9.4: the field
-    the bottom cushion and the layout line bound): 1 the head, the
+    the bottom cushion and the layout line bound), the lines those
+    through the layout spots ('spots', 'salvoLine'): 1 the head, the
     bottom cushion's, -1 the foot, the top cushion's; 0 for neither."""
     radius, table = self.table.radius, self.table
     if not radius <= x <= table.width - radius:
       return 0
     if self.salvoLine() <= y <= table.length - radius:
       return 1
-    if radius <= y <= table.length - self.salvoLine():
+    if radius <= y <= 0.25 * table.length:
       return -1
     return 0
 
@@ -181,11 +187,6 @@ class KegleTable(NamedTuple):
     return tuple(k for k, (x, y) in enumerate(self.pinSpots())
                  if all(math.hypot(ball.x - x, ball.y - y) > reach
                         for ball in balls))
-
-  def farHalf(self, y: float) -> bool:
-    """The 'farHalf' method tells whether 'y' lies on the half of the
-    table away from the player, past the middle."""
-    return y < 0.5 * self.table.length
 
   def opening(self, redX: float = None, redY: float = None) -> tuple:
     """The 'opening' method returns the balls laid out as a game
@@ -220,12 +221,3 @@ class KegleTable(NamedTuple):
       spot = head if other.y < middle else foot
     return tuple(Ball(name, *spot) if ball.name == name else ball
                  for ball in balls)
-
-  def spotTaken(self, balls: tuple, name: str) -> bool:
-    """The 'spotTaken' method tells whether red lies where the white
-    'name' would be respotted, so the player may ask for a new layout
-    (9.1)."""
-    placed = {ball.name: ball for ball in self.respotted(balls, name)}
-    white, red = placed[name], placed['red']
-    apart = math.hypot(white.x - red.x, white.y - red.y)
-    return apart < 2.0 * self.table.radius

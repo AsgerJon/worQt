@@ -8,7 +8,8 @@ Its functions: 'ballAt' makes a ball moving and spinning so;
 'aroundContact' finds the balls just before their first hit and just
 after they are clear of it; 'rolledOn' runs them on until the first is
 rolling; 'firstBreak' strikes the user's first break, 'breakAim'
-aiming it.
+aiming it; 'throughThePins' strikes keglebillard's red through the
+cross.
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen
@@ -18,7 +19,8 @@ import math
 
 from worktoy.work_test import BaseTest
 
-from worQt.gaming.billiards import STILL, Ball, CaromTable, Cue, Motion
+from worQt.gaming.billiards import STILL, Ball, CaromTable, Cue
+from worQt.gaming.billiards import KegleTable, Motion
 from worQt.qtest import WidgetTest
 
 
@@ -85,6 +87,23 @@ def firstBreak() -> tuple[Ball, Ball, Ball]:
   aimX, aimY = breakAim(white, red, radius)
   struck = Cue().sent(white, aimX, aimY, 4000.0, 0.38, -0.26, radius)
   return struck, yellow, red
+
+
+def throughThePins() -> tuple[Ball, ...]:
+  """The 'throughThePins' function returns keglebillard's balls as
+  they lie, red struck from near the foot at the cross, 15 mm beside
+  the middle pin, 3.5 m/s, a little follow and right side: it is among
+  the pins a quarter of a second on and fells all five."""
+  table = KegleTable()
+  white = Ball('white', *table.spots()[0])
+  yellow = Ball('yellow', *table.spots()[1])
+  red = Ball('red', table.middle()[0] + 100.0, 600.0)
+  x, y = table.pinSpots()[0]
+  dx, dy = x - red.x + 15.0, y - red.y
+  size = math.hypot(dx, dy)
+  struck = Cue().sent(red, dx / size, dy / size, 3500.0, 0.2, 0.1,
+                      table.table.radius)
+  return white, yellow, struck
 
 
 class BilliardsTest(BaseTest):

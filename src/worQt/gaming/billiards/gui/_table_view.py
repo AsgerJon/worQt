@@ -7,16 +7,19 @@ its balls in 3D, drawn by Qt Quick 3D from 'carom.qml'.
 from __future__ import annotations
 
 import math
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy
-from PySide6.QtCore import QDir, QMetaObject, QPoint, QPointF, QSize
-from PySide6.QtCore import QUrl, Q_ARG, Qt, Signal
-from PySide6.QtGui import QColor, QCursor, QQuaternion, QVector3D
+from PySide6.QtCore import QBuffer, QByteArray, QEvent, QIODevice
+from PySide6.QtCore import QMetaObject, QPoint, QPointF, QSize
+from PySide6.QtCore import QStandardPaths, QUrl, Q_ARG, Qt, Signal
+from PySide6.QtGui import QColor, QCursor, QFocusEvent, QGuiApplication
+from PySide6.QtGui import QQuaternion, QVector3D
 from PySide6.QtQml import QQmlComponent
 from PySide6.QtQuickWidgets import QQuickWidget
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QApplication, QWidget
 from worktoy.desc import AttriBox, Field
 from worktoy.dispatch import overload
 
@@ -40,7 +43,7 @@ QML_WORDS = ('room.look', 'room.click', 'room.fling', 'room.kegler',
              'room.empty')
 
 if TYPE_CHECKING:  # pragma: no cover, no mutate
-  from PySide6.QtGui import QMouseEvent, QShowEvent
+  from PySide6.QtGui import QImage, QMouseEvent, QShowEvent, QWindow
 
 
 class TableView(QQuickWidget, WidgetMixin):
@@ -53,7 +56,8 @@ class TableView(QQuickWidget, WidgetMixin):
   turns round the table, the wheel comes nearer. The scene,
   'carom.qml', starts loading when the view is first shown; once it is
   in, 'loaded' is 'True' and 'sceneLoaded' is emitted. 'problems' are
-  the errors met loading it, none when all is well.
+  the errors met loading it, none when all is well; a scene that cannot
+  be made raises, 'loaded' staying 'False'.
 
   The scene is in mm with y up: the cloth's middle at the origin, its
   top at nought, the table's 'x' across and its 'y' along, the head end
@@ -81,6 +85,21 @@ class TableView(QQuickWidget, WidgetMixin):
   the cue behind each ball struck, while 'setHandShown' wants it;
   'clearTrails' takes them away. A way is as wide in mm as it is, but
   never narrower than a few pixels of the view showing it.
+
+  Round the table lies the billiard room, 'setRoom': the other game's
+  table, and over each table the club boards, 'setBoards'. 'setKegler'
+  says which game's table is the one played at. 'setWalking' shows the
+  room as a walker sees it, first person: the language's keys
+  ('setWords', 'walkKeys') walk, and while 'setLooking' the mouse turns
+  the head, its pointer hidden ('lookBy', 'turnAtEdge'); a press takes
+  the mouse back, Esc asks to let it go, 'escapeAsked'. 'walkTo' stands
+  the walker somewhere, 'nearTable' tells the table stood by.
+  'setInventory' shows what the walker carries, on the hotbar or laid
+  open over the view, a click on a slot telling 'itemChosen'.
+
+  The room's light and the pictures of the hand and the cue are files
+  the scene reads: 'roomFile', 'handFile' and 'cueFile' write them to
+  'pictureFolder', the user's own.
   """
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
@@ -89,6 +108,9 @@ class TableView(QQuickWidget, WidgetMixin):
 
   #  Class Variables
   __scene_file__ = Path(__file__).with_name('carom.qml')
+  #  The folder, among the user's cached files, of the files the scene
+  #  reads, and their names in it.
+  __picture_folder__ = 'worQt'
   __room_name__ = 'worQt-carom-room.hdr'
   __room_size__ = 512, 256  # the room light's columns and rows
   __hand_name__ = 'worQt-carom-hand.png'
@@ -130,6 +152,27 @@ class TableView(QQuickWidget, WidgetMixin):
   __look_warps__: bool = False
   __look_last__: QPointF | None = None
   __look_pending__: QPointF | None = None
+  __look_from__: QPointF | None = None
+  __look_waited__: float = 0.0
+  #  Looking round. Each time the mouse is taken the system must first
+  #  show that it moves the pointer ('_putBack'); two values rule the
+  #  time until it has. Neither is the user's own: both are first
+  #  guesses of 2026-12-24, the user's to change.
+  #  Seconds the system gets to put the pointer back before a pointer
+  #  resting near a side turns the head ('turnAtEdge'). Shorter, a click
+  #  near a side turns the head before the system has answered; longer,
+  #  the head waits that long at a side where the system moves no
+  #  pointer. Where it does move it, nobody feels this value.
+  __look_patience__ = 0.25
+  #  Share of the way to the middle a move landing there must come, at
+  #  the least, to be the system's: the way the pointer was from the
+  #  middle as the put-back was asked. Lower, where the system moves no
+  #  pointer, a long step of the hand's own landing there passes for the
+  #  system's, and the sides turn no head until the mouse is taken anew.
+  #  Higher, a system slow with its first answer is taken for the hand
+  #  sooner: at a half, once the hand came over half the way back before
+  #  the answer, which then throws the head back.
+  __look_jump__ = 0.5
   __look_stray__ = 0.25  # share of the view the pointer strays to
   __look_edge__ = 0.06  # share of the view at each side that turns it
   __look_turn__ = 900.0  # pixels a second turned at the very edge
@@ -214,19 +257,12 @@ class TableView(QQuickWidget, WidgetMixin):
     QQuickWidget.showEvent(self, event)
 
   def mousePressEvent(self, event: QMouseEvent) -> None:
-    """A left press while the right button is held, a stroke under way,
-    calls the stroke off ('strokeCancelled'), the scene never seeing it;
-    walking, a click takes the mouse back to look round; any other
-    press goes to the scene."""
-    if self.__view_walking__ and not self.__look_on__:
-      if not self.sceneValue('inventoryOpen'):
-        self.setLooking(True)
-        event.accept()
-        return
-    if self.__look_on__:
-      event.accept()
-      return
-    if self._cancels(event):
+    """Walking, the inventory shut, a press is the walker's, the scene
+    never seeing it: it takes the mouse back to look round
+    ('_walkerTakes'); a left press while the right button is held, a
+    stroke under way, calls the stroke off ('strokeCancelled'), the
+    scene never seeing it either; any other press goes to the scene."""
+    if self._walkerTakes(event) or self._cancels(event):
       return
     QQuickWidget.mousePressEvent(self, event)
 
@@ -238,20 +274,19 @@ class TableView(QQuickWidget, WidgetMixin):
       QQuickWidget.mouseMoveEvent(self, event)
       return
     event.accept()
-    at = event.globalPosition()
-    pending = self.__look_pending__
-    if pending is not None and abs(at.x() - pending.x()) <= 1.5 \
-        and abs(at.y() - pending.y()) <= 1.5:
+    at, last = event.globalPosition(), self.__look_last__
+    self.__look_last__ = at
+    if self._putBack(at, last):
       #  The pointer put back in the middle: not the player's move.
       self.__look_pending__ = None
       self.__look_warps__ = True
-      self.__look_last__ = at
       return
-    last = self.__look_last__ if self.__look_last__ is not None else at
-    dx, dy = at.x() - last.x(), at.y() - last.y()
-    self.__look_last__ = at
-    if dx or dy:
-      self.lookBy(dx, dy)
+    if self.__look_from__ is None:
+      self.__look_from__ = at
+    if last is not None:
+      dx, dy = at.x() - last.x(), at.y() - last.y()
+      if dx or dy:
+        self.lookBy(dx, dy)
     stray, local = self.__look_stray__, event.position()
     if abs(local.x() - 0.5 * self.width()) > stray * self.width() \
         or abs(local.y() - 0.5 * self.height()) > stray * self.height():
@@ -267,15 +302,21 @@ class TableView(QQuickWidget, WidgetMixin):
     QQuickWidget.keyPressEvent(self, event)
 
   def focusOutEvent(self, event: object) -> None:
-    """Leaving the window lets the mouse go, its pointer shown again."""
+    """Leaving the window, or a menu taking the keys, lets the mouse go,
+    its pointer shown again; the scene, losing the keys with the view,
+    lets every key the walker walks by go ('carom.qml', 'letKeysGo'):
+    no key let go elsewhere stays down. The scene gets the keys back as
+    the view does, or, a menu's own window having had them, as the
+    view's window does ('_keysBack')."""
     if self.__look_on__:
       self.setLooking(False)
     QQuickWidget.focusOutEvent(self, event)
 
   def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
-    """A left double click while the right button is held calls the
-    stroke off, as a press does."""
-    if self._cancels(event):
+    """The second press of a double click is taken as a press is: the
+    walker's while walking, the stroke called off while the right button
+    is held, the scene's else."""
+    if self._walkerTakes(event) or self._cancels(event):
       return
     QQuickWidget.mouseDoubleClickEvent(self, event)
 
@@ -303,11 +344,13 @@ class TableView(QQuickWidget, WidgetMixin):
   def __init__(self, parent: QWidget) -> None:
     QQuickWidget.__init__(self, parent)
     self.setResizeMode(QQuickWidget.ResizeMode.SizeRootObjectToView)
+    QGuiApplication.instance().focusWindowChanged.connect(self._keysBack)
 
   @overload()
   def __init__(self, ) -> None:
     QQuickWidget.__init__(self, )
     self.setResizeMode(QQuickWidget.ResizeMode.SizeRootObjectToView)
+    QGuiApplication.instance().focusWindowChanged.connect(self._keysBack)
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   #  PUBLIC METHODS   # # # # # # # # # # # # # # # # # # # # # # # # # # # #
@@ -390,8 +433,14 @@ class TableView(QQuickWidget, WidgetMixin):
   def setKegler(self, kegler: bool) -> None:
     """The 'setKegler' method lays the table out for keglebillard, the
     second game, or for three-cushion again: the cloth more cyan, the
-    six holes milled in, the pins standing on their spots."""
-    self.__view_kegler__ = True if kegler else False
+    six holes milled in, the pins standing on their spots. As the game
+    changes, the pins 'setPins' last showed are forgotten: they are
+    another game's, and one of them flown over a cushion then would be
+    off the table laid out now, and evaporate again."""
+    kegler = True if kegler else False
+    if kegler != self.__view_kegler__:
+      self.__pin_rows__ = None
+    self.__view_kegler__ = kegler
     root = self.rootObject()
     if root is not None:
       self._pushKegler(root)
@@ -657,13 +706,20 @@ class TableView(QQuickWidget, WidgetMixin):
     pointer is put back in the middle as it strays a quarter of the view
     from it, where the system lets an application move it; where it does
     not, the hidden pointer is followed as it is, and held near either
-    side of the view it keeps turning the head ('turnAtEdge')."""
+    side of the view it keeps turning the head ('turnAtEdge'). Whether
+    the system moves it is found out anew each time the mouse is taken:
+    a move once mistaken for the system's stops that turning no longer
+    than until then; once it has shown that it does, every move landing
+    on the middle asked for is its own until then ('_putBack')."""
     looking = True if looking and self.__view_walking__ else False
     self.__look_on__ = looking
     self.__look_last__ = None
     self.__look_pending__ = None
+    self.__look_from__ = None
+    self.__look_waited__ = 0.0
     self.setMouseTracking(True)
     if looking:
+      self.__look_warps__ = False
       self.setCursor(Qt.CursorShape.BlankCursor)
       self.setFocus()
       self._recentre()
@@ -689,9 +745,15 @@ class TableView(QQuickWidget, WidgetMixin):
   def turnAtEdge(self, seconds: float) -> None:
     """The 'turnAtEdge' method turns the walker's head for 'seconds' while
     the hidden pointer, not put back in the middle, rests near either
-    side of the view: the nearer the side, the faster."""
+    side of the view: the nearer the side, the faster. Each time the
+    mouse is taken, the system first gets '__look_patience__' seconds of
+    this to put the pointer back: a click near a side, the hand still
+    moving, turns no head before the system has answered."""
     last = self.__look_last__
     if not self.__look_on__ or self.__look_warps__ or last is None:
+      return
+    self.__look_waited__ += seconds
+    if self.__look_waited__ < self.__look_patience__:
       return
     at = self.mapFromGlobal(last)
     width = max(float(self.width()), 1.0)
@@ -840,17 +902,84 @@ class TableView(QQuickWidget, WidgetMixin):
   #  PRIVATE METHODS  # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 
+  def _keysBack(self, window: QWindow | None) -> None:
+    """Hands the scene the keys again as the application's keys come to
+    'window', if that is the view's own, the view is the widget that
+    has them, and the scene was left without. Qt lets the scene of a
+    'QQuickWidget' take the keys only if its window is the one the
+    application's keys go to as the view is told it has them. A menu
+    closing tells the view so at once; where the menu's own window had
+    the keys meanwhile, that is too soon, and nobody tells the view
+    again once its window has them back: E's menu gone by Esc or 'Walk
+    on', the walker heard no key. Measured without a display, where
+    every window shown is given the keys; by reading, a menu opened by
+    a real key on Wayland takes them too. So the view tells itself
+    then, as the menu's closing did."""
+    if window is None or not self.hasFocus():
+      return
+    if window != self.window().windowHandle():
+      return
+    if self.quickWindow().activeFocusItem() is not None:
+      return
+    reason = Qt.FocusReason.PopupFocusReason
+    QApplication.sendEvent(self, QFocusEvent(QEvent.Type.FocusIn, reason))
+
   def _recentre(self, ) -> None:
     """Puts the hidden pointer back in the middle of the view, where the
     system lets an application move it; the move it makes is known by
     where it lands and not taken for the player's ('mouseMoveEvent').
     Whether it happened shows only by that move coming: the pointer's
     place as the system reports it at once may be the old one (it was,
-    on the user's Wayland, and every look was turned straight back)."""
+    on the user's Wayland, and every look was turned straight back).
+    Where the pointer was last heard of as this is asked is kept, to
+    tell that move from the player's own ('_putBack')."""
     target = self.mapToGlobal(QPoint(self.width() // 2,
                                      self.height() // 2))
     self.__look_pending__ = QPointF(target)
+    self.__look_from__ = self.__look_last__
     QCursor.setPos(target)
+
+  def _putBack(self, at: QPointF, last: QPointF | None) -> bool:
+    """Tells whether the hidden pointer's move from 'last' to 'at', on
+    the screen, is the system putting it back in the middle as
+    '_recentre' asked, not the player's. It lands on the middle while a
+    put-back is asked for, and one of three holds. The system has shown
+    already, since the mouse was taken, that it moves the pointer
+    ('__look_warps__'): then it is believed however short the move,
+    for its answer may come late, the hand's own moves heard first,
+    and a hand come most of the way back leaves it little to move
+    (taken for a look, that answer threw the head back by as much). Or
+    it is the first move heard since the mouse was taken (where the
+    pointer was then is not known). Or it comes at least
+    '__look_jump__' of the way the pointer was from the middle when
+    that was asked: where the system moves no pointer the player's own
+    moves cross the middle too, a few pixels at a time, and those are
+    looks; taken for the system's, the first of them stopped the head
+    turning at the sides ('turnAtEdge')."""
+    pending = self.__look_pending__
+    if pending is None:
+      return False
+    if abs(at.x() - pending.x()) > 1.5 or abs(at.y() - pending.y()) > 1.5:
+      return False
+    asked = self.__look_from__
+    if asked is None or self.__look_warps__:
+      return True
+    way = math.hypot(asked.x() - pending.x(), asked.y() - pending.y())
+    jump = math.hypot(at.x() - last.x(), at.y() - last.y())
+    return jump >= self.__look_jump__ * way
+
+  def _walkerTakes(self, event: QMouseEvent) -> bool:
+    """Tells whether the press 'event' is the walker's: if so it is
+    taken, kept from the scene. Looking round, every press is, the mouse
+    being the walker's head; the mouse let go, a press takes it back to
+    look round, but not while the inventory is open, whose clicks are
+    the scene's."""
+    if not self.__look_on__:
+      if not self.__view_walking__ or self.sceneValue('inventoryOpen'):
+        return False
+      self.setLooking(True)
+    event.accept()
+    return True
 
   def _cancels(self, event: QMouseEvent) -> bool:
     """Tells whether 'event' is the left button pressed while the right
@@ -866,27 +995,35 @@ class TableView(QQuickWidget, WidgetMixin):
 
   def _compiled(self, *_) -> None:
     """Once the scene is compiled, sets it as the view's source, shows
-    the table and balls in it, and emits 'sceneLoaded'."""
+    the table and balls in it, and only then is 'loaded' 'True' and
+    'sceneLoaded' emitted. A scene that could not be made (a module it
+    asks for missing, an error in it) raises, naming its file and what
+    Qt met, 'problems': a black view must not pass for a room. So does
+    whatever fails while the table is shown in it; 'loaded' then stays
+    'False' and nothing is emitted."""
     component = self.__view_component__
     if component is None or component.isLoading():
       return
     self.setSource(component.url())
-    self.loaded = True
     root = self.rootObject()
-    if root is not None:
-      root.clothPressed.connect(self._pressed)
-      root.clothDragged.connect(self._dragged)
-      root.clothReleased.connect(self.clothReleased.emit)
-      root.tableTapped.connect(self._tapped)
-      root.pinTapped.connect(self.pinTapped.emit)
-      root.strokePressed.connect(self.strokePressed.emit)
-      root.strokeMoved.connect(self.strokeMoved.emit)
-      root.strokeReleased.connect(self.strokeReleased.emit)
-      root.aimTouched.connect(self.aimTouched.emit)
-      root.minimapMenuAsked.connect(self.minimapMenuAsked.emit)
-      root.itemChosen.connect(self.itemChosen.emit)
-      root.overheadRescaled.connect(self._pushTrails)
+    if root is None:
+      problems = '; '.join(self.problems) or component.errorString()
+      raise RuntimeError("the scene '%s' could not be made: %s" % (
+        self.__scene_file__, problems))
+    root.clothPressed.connect(self._pressed)
+    root.clothDragged.connect(self._dragged)
+    root.clothReleased.connect(self.clothReleased.emit)
+    root.tableTapped.connect(self._tapped)
+    root.pinTapped.connect(self.pinTapped.emit)
+    root.strokePressed.connect(self.strokePressed.emit)
+    root.strokeMoved.connect(self.strokeMoved.emit)
+    root.strokeReleased.connect(self.strokeReleased.emit)
+    root.aimTouched.connect(self.aimTouched.emit)
+    root.minimapMenuAsked.connect(self.minimapMenuAsked.emit)
+    root.itemChosen.connect(self.itemChosen.emit)
+    root.overheadRescaled.connect(self._pushTrails)
     self._push()
+    self.loaded = True
     self.sceneLoaded.emit()
 
   def _pressed(self, x: float, z: float) -> None:
@@ -1093,6 +1230,21 @@ class TableView(QQuickWidget, WidgetMixin):
       root.setProperty('trenchShapes', self.__trench_shapes__)
     return self.__trench_shapes__
 
+  def _kept(self, name: str, data: bytes) -> Path:
+    """Writes 'data' as the file 'name' in 'pictureFolder' and returns
+    where. It is written whole beside its place under a name of this
+    process's own and then put in its place at once, so that another
+    game starting meanwhile never reads half a file; a file that cannot
+    be written raises, naming it."""
+    path = self.pictureFolder() / name
+    spare = path.with_name('%s.%d' % (name, os.getpid()))
+    try:
+      spare.write_bytes(data)
+      os.replace(spare, path)
+    finally:
+      spare.unlink(True)
+    return path
+
   def _changed(self, name: str, value: object) -> bool:
     """Tells whether 'value' differs from what was last handed to the
     scene as 'name', remembering it; the scene's lists are only set anew
@@ -1109,21 +1261,32 @@ class TableView(QQuickWidget, WidgetMixin):
   #  DOMAIN SPECIFIC  # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 
+  def pictureFolder(self, ) -> Path:
+    """The 'pictureFolder' method returns the folder the files the
+    scene reads are written to, made if missing: the room's light and
+    the pictures of the hand and the cue. It is the user's own, among
+    his cached files, the files' names fixed in it: nothing piles up,
+    and no two users of one machine write the same files (in the
+    temporary folder they share, the second could not, and his game
+    never opened)."""
+    cache = QStandardPaths.StandardLocation.GenericCacheLocation
+    home = QStandardPaths.writableLocation(cache)
+    if not home:
+      raise RuntimeError("the system names no folder for cached files, "
+                         "to keep '%s' in" % (self.__picture_folder__,))
+    folder = Path(home) / self.__picture_folder__
+    os.makedirs(folder, 0o700, True)
+    return folder
+
   def handFile(self, ) -> Path:
     """The 'handFile' method paints the gloved bridge hand,
-    'handPicture', as a PNG in the temporary folder, and returns
-    where."""
-    path = Path(QDir.tempPath()) / self.__hand_name__
-    handPicture().save(str(path))
-    return path
+    'handPicture', as a PNG in 'pictureFolder', and returns where."""
+    return self._kept(self.__hand_name__, _pngBytes(handPicture()))
 
   def cueFile(self, ) -> Path:
     """The 'cueFile' method paints the cue resting in the bridge,
-    'cuePicture', as a PNG in the temporary folder, and returns
-    where."""
-    path = Path(QDir.tempPath()) / self.__cue_name__
-    cuePicture().save(str(path))
-    return path
+    'cuePicture', as a PNG in 'pictureFolder', and returns where."""
+    return self._kept(self.__cue_name__, _pngBytes(cuePicture()))
 
   def setCueBack(self, back: float) -> None:
     """The 'setCueBack' method slides the cue in each hand drawn
@@ -1135,14 +1298,27 @@ class TableView(QQuickWidget, WidgetMixin):
 
   def roomFile(self, ) -> Path:
     """The 'roomFile' method writes the light of the room round the
-    table, 'roomLight', as a Radiance '.hdr' image in the temporary
-    folder, and returns where."""
-    path = Path(QDir.tempPath()) / self.__room_name__
+    table, 'roomLight', as a Radiance '.hdr' image in 'pictureFolder',
+    and returns where."""
     width, height = self.__room_size__
-    path.write_bytes(radianceBytes(roomLight(width, height)))
-    return path
+    return self._kept(self.__room_name__,
+                      radianceBytes(roomLight(width, height)))
 
 
 def _keyOf(letter: str) -> int:
   """Returns Qt's key code for the key 'letter', a capital."""
   return int(getattr(Qt.Key, 'Key_%s' % letter).value)
+
+
+def _pngBytes(image: QImage) -> bytes:
+  """Returns 'image' as the bytes of a PNG file; one that cannot be
+  written so raises."""
+  data = QByteArray()
+  buffer = QBuffer(data)
+  buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+  saved = image.save(buffer, 'PNG')
+  buffer.close()
+  if not saved:
+    raise RuntimeError('a picture of %d by %d pixels could not be '
+                       'written as a PNG' % (image.width(), image.height()))
+  return bytes(data.data())

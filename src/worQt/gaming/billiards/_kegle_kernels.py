@@ -1,11 +1,12 @@
 """
-The Warp kernel 'KegleHits' steps keglebillard's balls and pins with,
-together: the balls through their hits on the cushions and each other,
-as 'Hits' has them ('_hits_kernels'), on the pins, and on the cloth;
-the pins on the balls, on each other, on the cloth and the cushions, as
-'PinField.step' has them, the plain Python they are checked against.
-One thread, many steps a launch, compiled, so five pins cost next to
-nothing.
+The Warp kernel 'kegleRun', which 'KegleHits' steps keglebillard's
+balls and pins together with: the balls through their hits on the
+cushions and each other, as 'Hits' has them ('_hits_kernels'), on the
+pins, and on the cloth; the pins on the balls, on each other, on the
+cloth and the cushions, as 'PinField.step' has them, the plain Python
+they are checked against, step for step, but for the turn: first order
+and made a unit here, exact there ('_kegle_pins._turned'). One thread,
+many steps a launch, compiled, so five pins cost next to nothing.
 
 Units are mm, s and g; z is up; float64 throughout, every number named
 so ('ZERO', 'ONE'...), as Warp keeps float64 and float32 apart, and
@@ -16,8 +17,9 @@ from __future__ import annotations
 
 import warp as wp
 
-from ._hits_kernels import (HitRules, loggedOf, pairPushed, sidePushed,
-                            slated, turned)
+from ._hits_kernels import (CLOSING, PRESS, TOUCH, HitRules, loggedOf,
+                            pairPushed, sidePushed, slated, turned)
+from ._kegle_pins import _FOOT_POINTS, _LYING, _STANDS, _TWIST, _UPRIGHT
 
 wp.config.log_level = wp.LOG_WARNING
 wp.set_module_options({'enable_backward': False})
@@ -31,19 +33,26 @@ LEAN = wp.constant(wp.float64(0.4))  # cos of the lean the body meets at
 BALL_GIVE = wp.constant(wp.float64(3.5))  # 1 + R²/I of a ball, a share
 INERTIA = wp.constant(wp.float64(0.4))  # a ball's I over m R²
 TURN = wp.constant(wp.float64(6.283185307179586))
-UPRIGHT = wp.constant(wp.float64(0.03490658503988659))  # 2 degrees
-LYING = wp.constant(wp.float64(1.3962634015954636))  # 80 degrees
-POINTS = wp.constant(wp.float64(8.0))  # the foot's points, a number
+TWIST = wp.constant(wp.float64(_TWIST))  # a patch's grip on a twist
+UPRIGHT = wp.constant(wp.float64(_UPRIGHT))  # 2 degrees
+LYING = wp.constant(wp.float64(_LYING))  # 80 degrees
+#  Leaning less than this, 3 degrees, a pin may count as standing
+#  ('PinField.stands').
+STANDS = wp.constant(wp.float64(_STANDS))
+FOOT = wp.constant(_FOOT_POINTS)  # the foot's points, as 'PinField' has
+POINTS = wp.constant(wp.float64(_FOOT_POINTS))  # the same, a number
 ZONE = wp.constant(wp.float64(1.0))  # mm: a ball this near is stepped
 #  Past this lean, 20 degrees, a pin moving is down for good: past its
 #  tipping angle, 8.8, and falling; nearer upright it may stand again.
 DECIDED = wp.constant(wp.float64(0.3490658503988659))
-TOUCH = wp.constant(wp.float64(1e-6))  # mm: nearer than this touches
 
 
 @wp.struct
 class PinRules:
-  """The pins' shape and the numbers their contacts keep to."""
+  """The pins' shape and the numbers their contacts keep to; and the
+  cloth the balls are moved on, the motion's own: 'sliding',
+  'ballGravity', 'rollingDecay', 'spinDecay', 'spinTail', 'spinStop'.
+  'gravity' is the pins', the same whatever the cloth."""
   mass: wp.float64
   centre: wp.float64
   height: wp.float64
@@ -57,13 +66,15 @@ class PinRules:
   clothDamping: wp.float64
   clothFriction: wp.float64
   rolling: wp.float64
+  patch: wp.float64
+  creep: wp.float64
+  poise: wp.float64
   slowest: wp.float64
   ballStiff: wp.float64
   ballDamp: wp.float64
   ballFriction: wp.float64
   pinStiff: wp.float64
   pinDamp: wp.float64
-  pinFriction: wp.float64
   wallStiff: wp.float64
   wallDamp: wp.float64
   fine: wp.float64
@@ -71,9 +82,11 @@ class PinRules:
   closeBy: wp.float64
   still: wp.float64
   settle: wp.float64
+  slack: wp.float64
   radius: wp.float64
   ballMass: wp.float64
   sliding: wp.float64
+  ballGravity: wp.float64
   rollingDecay: wp.float64
   spinDecay: wp.float64
   spinTail: wp.float64
@@ -88,7 +101,9 @@ class PinRules:
 class PocketRules:
   """The pockets as 'Motion' has them ('Pockets'): the corners' slots
   'corner' along each cushion, the middles' 'half' either side, the
-  holes 'radius' round; and where pocketed balls are kept, 'parked'."""
+  holes 'radius' round; and where pocketed balls are kept, 'parked',
+  'apart' from each other, across by the hole and along by the ball
+  ('KegleTable.parkedAt')."""
   corner: wp.float64
   half: wp.float64
   radius: wp.float64
@@ -133,9 +148,12 @@ def kegleContactsOf(hits: HitRules, pockets: PocketRules,
                     jaws: wp.array(dtype=wp.vec3d),
                     place: wp.array(dtype=wp.vec2d),
                     speed: wp.array(dtype=wp.vec2d), k: int) -> int:
-  """Ball 'k's contacts now, as 'contactsOf' finds them, the cushions
-  open over the pockets' slots, a slot's jaw counting as its cushion."""
+  """Ball 'k's contacts now, as 'contactsOf' finds them, pressing past
+  'PRESS' or touching within 'TOUCH' moving in, closing faster than
+  'CLOSING', the cushions open over the pockets' slots, a slot's jaw
+  counting as its cushion."""
   count = place.shape[0]
+  reach = TWO * hits.radius
   x = place[k][0]
   y = place[k][1]
   vx = speed[k][0]
@@ -166,18 +184,19 @@ def kegleContactsOf(hits: HitRules, pockets: PocketRules,
     if away >= hits.radius + TOUCH:
       continue
     given = hits.radius - wp.sqrt(away * away + hits.drop * hits.drop)
-    if given > ZERO or (given > -TOUCH and ix * vx + iy * vy < ZERO):
+    if given > PRESS or (given > -TOUCH and
+                         ix * vx + iy * vy < -CLOSING):
       bits = bits | (1 << owner)
   for j in range(count):
     if j == k:
       continue
     dx = place[j][0] - x
     dy = place[j][1] - y
-    pressed = TWO * hits.radius - wp.sqrt(dx * dx + dy * dy)
+    pressed = reach - wp.sqrt(dx * dx + dy * dy)
     if pressed <= -TOUCH:
       continue
-    if pressed > ZERO or dx * (speed[j][0] - vx) + \
-        dy * (speed[j][1] - vy) < ZERO:
+    if pressed > PRESS or dx * (speed[j][0] - vx) + \
+        dy * (speed[j][1] - vy) < -CLOSING * reach:
       bits = bits | (1 << (4 + j))
   return bits
 
@@ -474,12 +493,17 @@ def pinOnCloth(rules: PinRules, spheres: wp.array(dtype=wp.vec2d),
                quiet: wp.array(dtype=wp.float64), i: int, dt: wp.float64):
   """Moves pin 'i', moving, on for 'dt': pulled down, pushed up off the
   cloth where its foot's edge or its surface presses into it, with
-  friction, meeting the cushions and rails, blocks it may fly over; its
-  middle over a cushion, past the noses' line, off the table, evaporated
-  where it is (the user: as in Portal), out of play; moved and turned,
-  put to
-  sleep once still a while, upright, lying, or leaning on a cushion, a
-  ball or a pin ('held'), as 'PinField' does."""
+  friction, the felt slowing its turning across it and gripping its
+  twisting on it (the user: the felt should damp the pin), meeting the
+  cushions and rails, blocks it may fly over; its middle over a
+  cushion, past the noses' line, off the table, evaporated where it is
+  (the user: as in Portal), out of play; moved and turned (to the
+  first order, then made a unit: 'PinField' turns it exactly), put to
+  sleep once still a while, 'settle': upright, lying, or 'held',
+  leaning on a cushion, a ball or a pin; or once it has stood balanced
+  on its foot's edge 'poise' s, the felt holding it, not even
+  creeping, its turning under 'creep' over its height
+  ('PinContacts'); as 'PinField' does."""
   count = spheres.shape[0]
   pinV[i] = pinV[i] - wp.vec3d(ZERO, ZERO, rules.gravity * dt)
   q = pinQ[i]
@@ -488,18 +512,18 @@ def pinOnCloth(rules: PinRules, spheres: wp.array(dtype=wp.vec2d),
   e2 = wp.quat_rotate(q, wp.vec3d(ZERO, ONE, ZERO))
   touching = int(0)
   pressed = ZERO
-  total = int(8)
+  total = int(FOOT)
   if axis[2] < LEAN:
-    total = int(8) + count
+    total = int(FOOT) + count
   for k in range(total):
     arm = wp.vec3d(ZERO, ZERO, ZERO)
     size = ZERO
-    if k < 8:
+    if k < FOOT:
       angle = TURN * wp.float64(k) / POINTS
       arm = rules.foot * wp.cos(angle) * e1 + \
         rules.foot * wp.sin(angle) * e2 - rules.centre * axis
     else:
-      sphere = spheres[k - 8]
+      sphere = spheres[k - FOOT]
       arm = sphere[0] * axis
       size = sphere[1]
     depth = size - (pinP[i] + arm)[2]
@@ -524,7 +548,10 @@ def pinOnCloth(rules: PinRules, spheres: wp.array(dtype=wp.vec2d),
       grip = -gripped * along
       pinV[i] = pinV[i] + grip / rules.mass
       pinW[i] = pinW[i] + _invTimes(rules, axis, wp.cross(arm, grip))
-  #  The felt pushing back 'rolling' ahead slows its turning across it.
+  #  The felt pushing back 'rolling' ahead slows its turning across it,
+  #  never turning it the other way: with its centre of mass over its
+  #  foot's edge within the felt's reach it takes nearly all of it, and
+  #  the pin is balanced there, creeping at most.
   if touching != 0:
     across = wp.vec3d(pinW[i][0], pinW[i][1], ZERO)
     turning = wp.length(across)
@@ -532,11 +559,29 @@ def pinOnCloth(rules: PinRules, spheres: wp.array(dtype=wp.vec2d),
       resist = _invTimes(rules, axis,
                          (-rules.rolling * pressed / turning) * across)
       lost = -wp.dot(resist, across) / turning
-      if lost > turning:
+      if lost >= turning:
         resist = resist * (turning / lost)
       pinW[i] = pinW[i] + resist
+    #  The felt's patch under it grips its twisting on the cloth, about
+    #  the upright, as it does a ball spinning in place
+    #  ('Cloth.spinDecay'): a torque of two thirds of the grip times the
+    #  patch times the cloth's push, never twisting it the other way.
+    twist = pinW[i][2]
+    if twist != ZERO:
+      sense = ONE
+      if twist < ZERO:
+        sense = ZERO - ONE
+      drill = TWIST * rules.clothFriction * rules.patch * pressed
+      brake = _invTimes(rules, axis,
+                        wp.vec3d(ZERO, ZERO, (ZERO - sense) * drill))
+      slowed = (ZERO - sense) * brake[2]
+      if slowed > wp.abs(twist):
+        brake = brake * (wp.abs(twist) / slowed)
+      pinW[i] = pinW[i] + brake
   #  The cushions and rails, blocks 'top' high reaching 'out' past the
   #  noses' lines: a pin meets their faces and tops, and flies over.
+  #  ('out' is never reached: a pin is off the table as its centre of
+  #  mass passes the noses' line, no sphere 'out' beyond it.)
   for k in range(count):
     arm = spheres[k][0] * axis
     size = spheres[k][1]
@@ -582,7 +627,7 @@ def pinOnCloth(rules: PinRules, spheres: wp.array(dtype=wp.vec2d),
       impulse = push * way
       pinV[i] = pinV[i] + impulse / rules.mass
       pinW[i] = pinW[i] + _invTimes(rules, axis, wp.cross(reach, impulse))
-  #  Moved on, then asleep once still a while, upright or lying.
+  #  Moved on and turned, to the first order.
   pinP[i] = pinP[i] + pinV[i] * dt
   spinNow = pinW[i]
   spinQ = wp.quatd(spinNow[0], spinNow[1], spinNow[2], ZERO)
@@ -597,17 +642,32 @@ def pinOnCloth(rules: PinRules, spheres: wp.array(dtype=wp.vec2d),
     quiet[i] = ZERO
     awake[i] = int(2)
     return
-  #  Leaning free a pin is falling, or balanced on its foot's edge for a
-  #  moment: never asleep so; leaning on something, held, it may sleep.
+  #  Asleep once still a while: upright, lying, or held, leaning on
+  #  something, for 'settle'; or balanced on the felt, bearing on it
+  #  and not even creeping, its turning under 'creep' over its height,
+  #  for 'poise': one creeping yet is on its way to stand again or to
+  #  fall, and stays awake to; leaning free it is falling, never asleep.
+  #  ('touching' there is a guard play does not reach, so that no pin
+  #  sleeps hanging in the air: whatever lifts a pin holds it, and
+  #  bearing on nothing it falls past 'still' within a millisecond.
+  #  Only a pin laid by hand meets it: in the air, already still for
+  #  'poise', it stays awake; flush on the cloth, not yet pressing it,
+  #  it sleeps a step later. 'PinField._settled' has it alike.)
   tilt = wp.acos(wp.clamp(_axis(pinQ[i])[2], -ONE, ONE))
   pace = wp.length(pinV[i])
   spinning = wp.length(pinW[i]) * rules.height
-  if (tilt < UPRIGHT or tilt > LYING or held[i] != 0) and \
-      pace < rules.still and spinning < rules.still:
+  due = rules.settle
+  resting = int(0)
+  if tilt < UPRIGHT or tilt > LYING or held[i] != 0:
+    resting = int(1)
+  elif touching != 0 and spinning < rules.creep:
+    resting = int(1)
+    due = rules.poise
+  if resting != 0 and pace < rules.still and spinning < rules.still:
     quiet[i] = quiet[i] + dt
   else:
     quiet[i] = ZERO
-  if quiet[i] >= rules.settle:
+  if quiet[i] >= due:
     awake[i] = int(0)
     pinV[i] = wp.vec3d(ZERO, ZERO, ZERO)
     pinW[i] = wp.vec3d(ZERO, ZERO, ZERO)
@@ -623,7 +683,7 @@ def lowestOf(rules: PinRules, spheres: wp.array(dtype=wp.vec2d),
   e1 = wp.quat_rotate(q, wp.vec3d(ONE, ZERO, ZERO))
   e2 = wp.quat_rotate(q, wp.vec3d(ZERO, ONE, ZERO))
   low = p[2]
-  for k in range(8):
+  for k in range(FOOT):
     angle = TURN * wp.float64(k) / POINTS
     arm = rules.foot * wp.cos(angle) * e1 + \
       rules.foot * wp.sin(angle) * e2 - rules.centre * axis
@@ -634,29 +694,121 @@ def lowestOf(rules: PinRules, spheres: wp.array(dtype=wp.vec2d),
 
 
 @wp.func
+def blockGap(rules: PinRules, spheres: wp.array(dtype=wp.vec2d),
+             p: wp.vec3d, q: wp.quatd) -> wp.float64:
+  """Returns how far the surface of a pin, its centre of mass at 'p',
+  turned 'q', is from the nearest cushion's block, as 'pinOnCloth'
+  meets them, in mm: below nought where it presses into one. As
+  'PinField._blockGap' has it."""
+  axis = _axis(q)
+  gap = rules.width + rules.length
+  for k in range(spheres.shape[0]):
+    spot = p + spheres[k][0] * axis
+    for wall in range(4):
+      beyond = -spot[0]
+      if wall == 1:
+        beyond = spot[0] - rules.width
+      if wall == 2:
+        beyond = -spot[1]
+      if wall == 3:
+        beyond = spot[1] - rules.length
+      du = beyond - wp.clamp(beyond, ZERO, rules.out)
+      dz = spot[2] - wp.min(spot[2], rules.top)
+      gap = wp.min(gap, wp.sqrt(du * du + dz * dz) - spheres[k][1])
+  return gap
+
+
+@wp.func
+def leaning(rules: PinRules, spheres: wp.array(dtype=wp.vec2d),
+            place: wp.array(dtype=wp.vec2d),
+            pinP: wp.array(dtype=wp.vec3d),
+            pinQ: wp.array(dtype=wp.quatd),
+            awake: wp.array(dtype=wp.int32), i: int) -> int:
+  """Returns 1 if pin 'i', not upright as 'pinOnCloth' lets a free
+  pin sleep, leans or lies on a ball or a pin on the table, or leans
+  on a cushion's block: one within 'slack' of its surface; 0 if not.
+  Lying, it may lie across a ball or a pin, its end in the air once
+  that is gone; a block it lies beside holds nothing of it. As
+  'PinField._leaning' has it."""
+  axis = _axis(pinQ[i])
+  tilt = wp.acos(wp.clamp(axis[2], -ONE, ONE))
+  if tilt < UPRIGHT:
+    return 0
+  count = spheres.shape[0]
+  foot = _footOf(rules, pinP[i], axis)
+  top = _topOf(rules, pinP[i], axis)
+  out = int(0)
+  for b in range(place.shape[0]):
+    centre = wp.vec3d(place[b][0], place[b][1], rules.radius)
+    if _toSegment(centre, foot, top) > \
+        rules.radius + rules.widest + rules.slack:
+      continue
+    for k in range(count):
+      gap = wp.length(pinP[i] + spheres[k][0] * axis - centre)
+      if gap < rules.radius + spheres[k][1] + rules.slack:
+        out = int(1)
+  for j in range(pinP.shape[0]):
+    if j == i or awake[j] == 2 or out != 0:
+      continue
+    axisJ = _axis(pinQ[j])
+    if _segments(foot, top, _footOf(rules, pinP[j], axisJ),
+                 _topOf(rules, pinP[j], axisJ)) > \
+        TWO * rules.widest + rules.slack:
+      continue
+    for k in range(count):
+      spot = pinP[i] + spheres[k][0] * axis
+      for m in range(count):
+        gap = wp.length(pinP[j] + spheres[m][0] * axisJ - spot)
+        if gap < spheres[k][1] + spheres[m][1] + rules.slack:
+          out = int(1)
+  #  The cushions' blocks, as 'pinOnCloth' meets them: leaning only.
+  if tilt <= LYING:
+    if blockGap(rules, spheres, pinP[i], pinQ[i]) < rules.slack:
+      out = int(1)
+  return out
+
+
+@wp.func
 def stirring(rules: PinRules, spheres: wp.array(dtype=wp.vec2d),
              place: wp.array(dtype=wp.vec2d),
              pinP: wp.array(dtype=wp.vec3d),
              pinV: wp.array(dtype=wp.vec3d),
-             pinQ: wp.array(dtype=wp.quatd), i: int) -> int:
-  """Returns 1 if pin 'i', moving, may yet stand again or move a ball:
-  leaning less than 'DECIDED', in the air, or near enough a ball to
-  reach it, falling over its height or rolling on as far as the felt
-  lets it ('slowest'); 0 if it may not, down for good, its count
-  known."""
+             pinQ: wp.array(dtype=wp.quatd),
+             pinW: wp.array(dtype=wp.vec3d),
+             awake: wp.array(dtype=wp.int32), i: int) -> int:
+  """Returns 1 if pin 'i', moving, may yet stand again, move a ball or
+  knock a pin still standing: leaning less than 'DECIDED', in the air,
+  or near enough a ball, or a pin asleep and upright enough to count as
+  standing ('STANDS'), to reach it, falling over its height or rolling
+  on as far as the felt lets it ('slowest') from the speed it has and
+  the speed its spin about its axis would roll it at, a log on its
+  widest; 0 if it may not, down for good, its count known and no other
+  pin's open."""
   out = int(0)
-  if wp.acos(wp.clamp(_axis(pinQ[i])[2], -ONE, ONE)) < DECIDED:
+  axis = _axis(pinQ[i])
+  if wp.acos(wp.clamp(axis[2], -ONE, ONE)) < DECIDED:
     out = int(1)
   if lowestOf(rules, spheres, pinP[i], pinQ[i]) > ZONE:
     out = int(1)
-  v = pinV[i]
-  far = rules.height + rules.radius + rules.widest + ZONE + \
-    wp.dot(v, v) / (TWO * rules.slowest)
+  rolled = rules.widest * wp.abs(wp.dot(pinW[i], axis)) / (
+    ONE + rules.mass * rules.widest * rules.widest * rules.invAlong)
+  pace = wp.length(pinV[i]) + rolled
+  run = pace * pace / (TWO * rules.slowest)
+  far = rules.height + rules.radius + rules.widest + ZONE + run
   for b in range(place.shape[0]):
     dx = place[b][0] - pinP[i][0]
     dy = place[b][1] - pinP[i][1]
     if dx * dx + dy * dy < far * far:
       out = int(1)
+  #  A pin still standing in its way: its count is open too.
+  span = rules.height + TWO * rules.widest + ZONE + run
+  for j in range(pinP.shape[0]):
+    if j != i and awake[j] == 0:
+      lean = wp.acos(wp.clamp(_axis(pinQ[j])[2], -ONE, ONE))
+      ex = pinP[j][0] - pinP[i][0]
+      ey = pinP[j][1] - pinP[i][1]
+      if lean < STANDS and ex * ex + ey * ey < span * span:
+        out = int(1)
   return out
 
 
@@ -666,8 +818,8 @@ def ballOnCloth(rules: PinRules, place: wp.array(dtype=wp.vec2d),
                 speed: wp.array(dtype=wp.vec2d),
                 spin: wp.array(dtype=wp.vec3d), k: int, dt: wp.float64):
   """Moves ball 'k', touching no cushion and no ball, on the cloth for
-  'dt': sliding until it rolls, rolling slowing, its side spin dying;
-  moved and turned."""
+  'dt', the motion's own cloth ('PinRules'): sliding until it rolls,
+  rolling slowing, its side spin dying; moved and turned."""
   unitInertia = INERTIA * rules.radius * rules.radius
   vx = speed[k][0]
   vy = speed[k][1]
@@ -678,7 +830,7 @@ def ballOnCloth(rules: PinRules, place: wp.array(dtype=wp.vec2d),
   sy = vy + rules.radius * wx
   skid = wp.sqrt(sx * sx + sy * sy)
   if skid > TINY:
-    share = wp.min(rules.sliding * rules.gravity * dt,
+    share = wp.min(rules.sliding * rules.ballGravity * dt,
                    skid / BALL_GIVE) / skid
     jx = -sx * share
     jy = -sy * share
@@ -695,9 +847,10 @@ def ballOnCloth(rules: PinRules, place: wp.array(dtype=wp.vec2d),
       wx = -vy / rules.radius
       wy = vx / rules.radius
   side = wp.max(wp.abs(wz) - rules.spinDecay * dt, ZERO)
-  if vx == ZERO and vy == ZERO:
+  if vx == ZERO and vy == ZERO and rules.spinDecay > ZERO:
     #  Spinning in place: steadily to the knee, then fading, as
-    #  'Cloth.spinningAt' has it (the user: dies in no less than ~3 s).
+    #  'Cloth.spinningAt' has it (the user: dies in no less than ~3 s);
+    #  on a cloth that brakes no spin, for ever, as there.
     knee = wp.max(rules.spinDecay * rules.spinTail, rules.spinStop)
     side = wp.abs(wz)
     left = dt
@@ -743,7 +896,8 @@ def kegleRun(hits: HitRules, rules: PinRules, pockets: PocketRules,
              credit: wp.array(dtype=wp.int32),
              mover: wp.array(dtype=wp.int32),
              quiet: wp.array(dtype=wp.float64),
-             held: wp.array(dtype=wp.int32), red: wp.int32,
+             held: wp.array(dtype=wp.int32),
+             propped: wp.array(dtype=wp.int32), red: wp.int32,
              begun: wp.float64, start: wp.float64, seconds: wp.float64,
              whole: wp.int32, most: wp.int32, settles: wp.int32,
              events: wp.array(dtype=wp.vec4i),
@@ -757,20 +911,25 @@ def kegleRun(hits: HitRules, rules: PinRules, pockets: PocketRules,
   balls' contacts as 'hitsRun' has them, 'pinGoing' the pins each ball
   presses into, a bit each; 'awake' 1 a pin moving, 2 one off the table,
   evaporated over a cushion, out of play; 'held' marks, each step anew,
-  the pins leaning on a cushion, a ball or a pin. Asked to, 'settles' (a
-  shot recorded), it hands back too once every ball rests, still and
+  the pins leaning on a cushion, a ball or a pin; 'propped' those that
+  fell asleep leaning on a cushion, a ball or a pin, or lying on a
+  ball or a pin ('leaning'): asleep, such a pin wakes as what it
+  leaned on is gone, to fall as it would. Asked to, 'settles'
+  (a shot recorded), it hands back too once every ball rests, still and
   spinning not at all, though pins move on, if none of them may stand
-  again, is in the air or may reach a ball ('stirring'; the user: only
-  the balls must settle), 'out' [2] two. Each contact beginning is
-  written to 'events', (step, kind, first, second), kind 0 a cushion,
-  1 a pair, 2 a pin, 3
-  a ball into a hole of 'holes' ('pockets', 'jaws': 'Motion' has them),
-  kept far off the table after, where nothing meets it;
-  a pin is credited to the first ball to set it going, red when red
-  is among them ('red', its index, -1 for none). Time is kept from
-  'start', the run begun at 'begun', each step added on, so a run cut
-  anywhere goes on the same. 'out': the time now, the steps, whether
-  all are clear (one) or the balls rest so (two), how many events."""
+  again, is in the air or may reach a ball or a pin still standing
+  ('stirring'; the user: only the balls must settle), 'out' [2] two.
+  No step is longer than lets a ball or a pin about to meet a pin, or
+  a pin about to knock a cushion's block, close 'closeBy' in it. Each
+  contact beginning is written to 'events', (step, kind, first,
+  second), kind 0 a cushion, 1 a pair, 2 a pin, 3 a ball into a hole of
+  'holes' ('pockets', 'jaws': 'Motion' has them), kept far off the
+  table after, in a place of its own, where nothing meets it; a pin is
+  credited to the first ball to set it going, red when red is among
+  them ('red', its index, -1 for none). Time is kept from 'start', the
+  run begun at 'begun', each step added on, so a run cut anywhere goes
+  on the same. 'out': the time now, the steps, whether all are clear
+  (one) or the balls rest so (two), how many events."""
   count = place.shape[0]
   pins = pinP.shape[0]
   room = events.shape[0]
@@ -787,8 +946,12 @@ def kegleRun(hits: HitRules, rules: PinRules, pockets: PocketRules,
         dx = place[k][0] - holes[h][0]
         dy = place[k][1] - holes[h][1]
         if dx * dx + dy * dy <= pockets.radius * pockets.radius:
-          place[k] = wp.vec2d(pockets.parked - pockets.apart *
-                              wp.float64(h), pockets.parked)
+          #  Across tells the hole, along the ball: a place of its own,
+          #  as 'KegleTable.parkedAt' has it, so two in one hole never
+          #  lie on each other, touching for ever.
+          place[k] = wp.vec2d(
+            pockets.parked - pockets.apart * wp.float64(h),
+            pockets.parked - pockets.apart * wp.float64(k))
           speed[k] = wp.vec2d(ZERO, ZERO)
           spin[k] = wp.vec3d(ZERO, ZERO, ZERO)
           settling[k] = int(0)
@@ -798,6 +961,15 @@ def kegleRun(hits: HitRules, rules: PinRules, pockets: PocketRules,
             events[logged] = wp.vec4i(steps, 3, k, h)
             logged += 1
           break
+    #  A pin asleep leaning on a ball, a pin or a cushion, or lying on a
+    #  ball or a pin, wakes as that is gone: it falls as it would, never
+    #  left hanging.
+    for i in range(pins):
+      if awake[i] == 0 and propped[i] != 0:
+        if leaning(rules, spheres, place, pinP, pinQ, awake, i) == 0:
+          awake[i] = int(1)
+          propped[i] = int(0)
+          quiet[i] = ZERO
     #  The balls' contacts now, as 'hitsRun' finds them, the cushions
     #  open over the pockets.
     anyContact = int(0)
@@ -852,12 +1024,22 @@ def kegleRun(hits: HitRules, rules: PinRules, pockets: PocketRules,
               TWO * rules.widest
             if apart < TWO * pace * rules.coarse + ONE:
               fastest = wp.max(fastest, wp.max(TWO * pace, ONE))
+        #  A cushion's block it is about to knock is met in steps as
+        #  fine: at a coarse one its stiff spring, a sphere each, gave
+        #  energy. Only within its reach of the noses' lines can it.
+        soon = pace * rules.coarse + ONE
+        inside = wp.min(wp.min(pinP[i][0], rules.width - pinP[i][0]),
+                        wp.min(pinP[i][1], rules.length - pinP[i][1]))
+        if inside - rules.reach < soon:
+          if blockGap(rules, spheres, pinP[i], pinQ[i]) < soon:
+            fastest = wp.max(fastest, wp.max(pace, ONE))
     if anyContact == 0 and moving == 0 and near == 0:
       clear = int(1)
       break
     #  Only the balls must settle (the user): resting, they are done with
     #  the pins still moving, unless one may stand again, is in the air
-    #  or may reach one; asked so ('settles', a shot recorded).
+    #  or may reach one, or a pin still standing; asked so ('settles', a
+    #  shot recorded).
     if settles != 0 and anyContact == 0 and near == 0:
       calm = int(1)
       for k in range(count):
@@ -867,7 +1049,8 @@ def kegleRun(hits: HitRules, rules: PinRules, pockets: PocketRules,
           calm = int(0)
       for i in range(pins):
         if calm != 0 and awake[i] == 1:
-          if stirring(rules, spheres, place, pinP, pinV, pinQ, i) != 0:
+          if stirring(rules, spheres, place, pinP, pinV, pinQ, pinW,
+                      awake, i) != 0:
             calm = int(0)
       if calm != 0:
         clear = int(2)
@@ -939,6 +1122,8 @@ def kegleRun(hits: HitRules, rules: PinRules, pockets: PocketRules,
       if awake[i] == 1:
         pinOnCloth(rules, spheres, pinP, pinV, pinQ, pinW, awake, held,
                    quiet, i, dt)
+        if awake[i] == 0:
+          propped[i] = leaning(rules, spheres, place, pinP, pinQ, awake, i)
     #  The balls moved on: on the slate through a hit, else on the cloth.
     for k in range(count):
       if going[k] != 0:

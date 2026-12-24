@@ -47,7 +47,8 @@ Rectangle {
   }
 
   //  Segment digits, right-aligned into 'cells' places; a '.' lights the
-  //  point of the digit before it.
+  //  point of the digit before it. More digits than places lose their
+  //  first ones: whoever shows a figure gives it the places it needs.
   component SevenSeg: Canvas {
     id: seven
     property string text: ""
@@ -55,6 +56,7 @@ Rectangle {
     property color lit: "#f6f0e4"
     width: cells * height * 0.58
     onTextChanged: requestPaint()
+    onCellsChanged: requestPaint()
     onLitChanged: requestPaint()
     onHeightChanged: requestPaint()
     onPaint: {
@@ -114,7 +116,9 @@ Rectangle {
   }
 
   //  One player's side: ball, name, points counting up, the three
-  //  figures, the run in beads, the way to the distance.
+  //  figures, the run in beads, the way to the distance. The figures
+  //  have two, four and two places, and one more for each digit past
+  //  them: a best series of 204, an average of 133.33.
   component Side: Item {
     id: side
     property int index: 0
@@ -196,7 +200,8 @@ Rectangle {
           }
           SevenSeg {
             height: 40
-            cells: index === 1 ? 4 : 2
+            cells: Math.max(index === 1 ? 4 : 2,
+                            text.replace(/\./g, "").length)
             lit: "#f6f0e4"
             text: (board.stats[side.index] || [])[index] || ""
           }
@@ -254,7 +259,11 @@ Rectangle {
   //  The line saying what just happened: a dot-matrix strip, typed on,
   //  scrolled when too long, its colour the call's. Its 'text' drawn in
   //  the 5 by 7 glyphs, or, given, its 'dots', a column each, 'rows'
-  //  high, as a font draws letters the glyphs have not.
+  //  high, as a font draws letters the glyphs have not. Only the dots
+  //  lit are painted here, and only as they change: the clock runs
+  //  while the line is typed on ('typing'), scrolls ('scrolling') or
+  //  cycles its colours (the rainbow, tone 'best'), and a line at rest
+  //  is left alone. The dots not lit lie under them, painted once.
   component DotMatrix: Canvas {
     id: matrix
     property string text: ""
@@ -266,6 +275,12 @@ Rectangle {
     property int hue: 0
     readonly property int visibleColumns: Math.round(132 * (rows + 2) / 9)
     property var columns: []
+    readonly property bool scrolling: columns.length > visibleColumns
+    readonly property bool typing: !scrolling && reveal < columns.length
+    readonly property real pitch: Math.min(width / visibleColumns,
+                                           height / (rows + 2))
+    readonly property real dotRadius: 0.36 * pitch
+    readonly property real dotsTop: (height - pitch * (rows + 2)) / 2
     readonly property var glyphs: ({
       "A": ["01110","10001","10001","11111","10001","10001","10001"],
       "B": ["11110","10001","10001","11110","10001","10001","11110"],
@@ -353,56 +368,97 @@ Rectangle {
       }
       return out
     }
+    //  Adds the dot of column 'c' and row 'row' to the path of 'ctx'.
+    function dotOn(ctx, c, row) {
+      const x = c * pitch + pitch / 2
+      const y = dotsTop + (row + 1) * pitch + pitch / 2
+      ctx.moveTo(x + dotRadius, y)
+      ctx.arc(x, y, dotRadius, 0, 2 * Math.PI)
+    }
+    //  Whether the columns 'one' and 'other' are the same line.
+    function sameColumns(one, other) {
+      if (one.length !== other.length)
+        return false
+      for (let k = 0; k < one.length; ++k)
+        if (one[k] !== other[k])
+          return false
+      return true
+    }
+    //  Takes the line in: another line is typed on from nothing; the
+    //  line there already, pushed again as some other figure of the
+    //  board changed, goes on as it is.
     function restart() {
-      columns = dots.length ? dots : columnsOf(text.toUpperCase())
+      const next = dots.length ? dots : columnsOf(text.toUpperCase())
+      if (sameColumns(next, columns))
+        return
+      columns = next
       reveal = 0
       offset = 0
       requestPaint()
     }
     onTextChanged: restart()
     onDotsChanged: restart()
+    onToneChanged: requestPaint()
+    onPitchChanged: {
+      unlit.requestPaint()
+      requestPaint()
+    }
     Timer {
       interval: 45
-      running: true
+      running: matrix.scrolling || matrix.typing || matrix.tone === "best"
       repeat: true
       onTriggered: {
-        if (matrix.columns.length > matrix.visibleColumns)
+        if (matrix.scrolling)
           matrix.offset += 1
-        if (matrix.reveal < matrix.visibleColumns)
+        else if (matrix.typing)
           matrix.reveal += 3
-        matrix.hue = (matrix.hue + 6) % 360
+        if (matrix.tone === "best")
+          matrix.hue = (matrix.hue + 6) % 360
         matrix.requestPaint()
+      }
+    }
+    //  The dots not lit, every one, faint: under the lit ones. A path
+    //  a column, here as for the lit ones: a single path of them all
+    //  takes several times as long to fill.
+    Canvas {
+      id: unlit
+      anchors.fill: parent
+      z: -1
+      onPaint: {
+        const ctx = getContext("2d")
+        ctx.reset()
+        ctx.fillStyle = Qt.rgba(1, 0.96, 0.88, 0.05)
+        for (let c = 0; c < matrix.visibleColumns; ++c) {
+          ctx.beginPath()
+          for (let row = 0; row < matrix.rows; ++row)
+            matrix.dotOn(ctx, c, row)
+          ctx.fill()
+        }
       }
     }
     onPaint: {
       const ctx = getContext("2d")
       ctx.reset()
-      const pitch = Math.min(width / visibleColumns, height / (rows + 2))
-      const top = (height - pitch * (rows + 2)) / 2
-      const r = pitch * 0.36
-      const long = columns.length > visibleColumns
       const colors = { neutral: "#f6f0e4", point: "#ffad2a",
                        foul: "#ff4134", best: "" }
       const base = colors[tone] === undefined ? "#f6f0e4" : colors[tone]
-      for (let c = 0; c < visibleColumns; ++c) {
-        let source = 0
-        if (long) {
-          const span = columns.length + 24
-          const k = (c + offset) % span
-          source = k < columns.length ? columns[k] : 0
-        } else if (c < Math.min(reveal, columns.length)) {
-          source = columns[c]
-        }
-        for (let row = 0; row < rows; ++row) {
-          const lit = (source >> row) & 1
-          ctx.fillStyle = lit
-            ? (base || Qt.hsla(((hue + c * 4) % 360) / 360, 0.95, 0.62, 1))
-            : Qt.rgba(1, 0.96, 0.88, 0.05)
-          ctx.beginPath()
-          ctx.arc(c * pitch + pitch / 2, top + (row + 1) * pitch + pitch / 2,
-                  r, 0, 2 * Math.PI)
-          ctx.fill()
-        }
+      const span = columns.length + 24
+      const shown = scrolling ? visibleColumns
+                              : Math.min(reveal, columns.length)
+      if (base)
+        ctx.fillStyle = base
+      for (let c = 0; c < shown; ++c) {
+        const k = scrolling ? (c + offset) % span : c
+        const source = k < columns.length ? columns[k] : 0
+        if (!source)
+          continue
+        if (!base)
+          ctx.fillStyle = Qt.hsla(((hue + c * 4) % 360) / 360, 0.95, 0.62, 1)
+        ctx.beginPath()
+        for (let row = 0; row < rows; ++row)
+          if ((source >> row) & 1)
+            dotOn(ctx, c, row)
+        ctx.fill()
       }
     }
   }

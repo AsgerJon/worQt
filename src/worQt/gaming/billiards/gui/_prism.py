@@ -37,11 +37,12 @@ class Prism(QQuick3DGeometry):
     instead."""
     rows = numpy.ascontiguousarray(mesh, numpy.float32).reshape(-1, 6)
     self.setVertexData(rows.tobytes())
+    #  The box round them, each of 'x', 'y' and 'z' by itself: over all
+    #  three at once numpy goes row by row, which for a ball's trail,
+    #  given anew every frame of a shot, took as long as making it.
+    low, high = [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]
     if len(rows):
-      low, high = rows[:, :3].min(0), rows[:, :3].max(0)
-    else:
-      low = high = numpy.zeros(3, numpy.float32)
-    self.setBounds(QVector3D(float(low[0]), float(low[1]), float(low[2])),
-                   QVector3D(float(high[0]), float(high[1]),
-                             float(high[2])))
+      low = [float(rows[:, k].min()) for k in range(3)]
+      high = [float(rows[:, k].max()) for k in range(3)]
+    self.setBounds(QVector3D(*low), QVector3D(*high))
     self.update()

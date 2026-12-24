@@ -32,6 +32,8 @@ State = tuple[float, float]
 #  place on the table unfolded, 'x' and 'y', and its 'State' then.
 Way = tuple[tuple[float, float, float, float], ...]
 
+_HAIR = 1e-6  # mm: a place this near a cushion's line is on it
+
 
 class Crossing(NamedTuple):
   """
@@ -85,9 +87,9 @@ class Run(NamedTuple):
   """
   Run is a shot as the engine played it, every ball's way unfolded:
   'rate' samples a second; 'cue', the ball struck; 'ways', each ball's
-  name and its 'Way', a sample each, the same count for all; and
-  'meets', the times the cue ball met each other ball first, and which,
-  in order.
+  name and its 'Way', a sample each, the same count for all, a ball a
+  pocket took held where its way ended; and 'meets', the times the cue
+  ball met each other ball first, and which, in order.
   """
 
   rate: float
@@ -120,16 +122,17 @@ class Unfolded(NamedTuple):
   which we then straighten between the cushions") runs straight on the
   cloth, as the shot is sent, and turns only at the cushions' lines, as
   the engine's cushions turn a ball ('kicked'): the part of its way
-  across the line kept as 'flatten' of it (a mirror at one), less the
-  faster it comes ('flattenSpeed' a m/s) and the more it rolls
-  ('flattenRoll' times its roll's share: draw comes off steeper), and
-  its English pushing it along the cushion to its right, right English,
-  as 'sidePush' times the side times the part across. Mirrored copies
-  turn the push round. Fitted 2026-11-10 to 135 single balls the engine
-  played (1.5 to 4.5 m/s, 20 to 80 degrees, draw to follow, left to
-  right English): the first three cushions met within 32 mm in half the
-  shots, 410 in nine of ten; a mirror was 91 and 1090. It is followed
-  'step' mm at a time, until it leaves the map or stops.
+  across the line kept as 'flatten' of it (a mirror at one), more the
+  faster it comes ('flattenSpeed' a m/s) and less the more it rolls
+  ('flattenRoll' times its roll's share: draw comes off steeper),
+  never more than a mirror keeps, and its English pushing it along the
+  cushion to its right, right English, as 'sidePush' times the side
+  times the part across. Mirrored copies turn the push round. Fitted
+  2026-11-10 to 135 single balls the engine played (1.5 to 4.5 m/s, 20
+  to 80 degrees, draw to follow, left to right English): the first
+  three cushions met within 32 mm in half the shots, 410 in nine of
+  ten; a mirror was 91 and 1090. It is followed 'step' mm at a time,
+  until it leaves the map or stops.
 
   Where the arc first meets a ball, 'hitOf', the shot is a fan, 'fanOf':
   the aim is off by 'spread' degrees as one standard deviation, so the
@@ -141,7 +144,10 @@ class Unfolded(NamedTuple):
   back by its roll until it rolls, as Alciatore has it: (5/7) of the way
   square to the line plus (2/7) of its roll's way, the roll its share of
   rolling as it meets the ball; a miss goes on past. The cue ball's
-  ways turn at the cushions as the arc does.
+  ways turn at the cushions as the arc does, the English pushing as the
+  copy each way sets off in has it, mirrored or not: a way one standard
+  deviation off sets off across a cushion's line from the hit as aimed
+  now and then.
 
   How far a ball rolls, table by table (the user: a cushion met with
   draw turns the draw to follow, which speeds the ball up after): its
@@ -233,10 +239,11 @@ class Unfolded(NamedTuple):
     """The 'kicked' method returns the way 'hx', 'hy' on the table
     unfolded as a ball in 'state', struck 'side' to the right, leaves a
     cushion's line, a long cushion's if 'long': the part across kept as
-    'flatten' of it, less the faster and the more it rolls, never more
-    than a mirror keeps; the English pushing it along the cushion to its
-    right, right English, by 'sidePush' times the side times the part
-    across, the other way in a 'mirrored' copy."""
+    'flatten' of it, more the faster it comes and less the more it
+    rolls, a fifth at least and never more than a mirror keeps; the
+    English pushing it along the cushion to its right, right English,
+    by 'sidePush' times the side times the part across, the other way
+    in a 'mirrored' copy."""
     speed, spin = state
     roll = spin / speed if speed > 0.0 else 0.0
     keep = (self.flatten + self.flattenSpeed * speed / 1000.0
@@ -269,86 +276,30 @@ class Unfolded(NamedTuple):
     return self._bentPath(x, y, aimX, aimY, side, speed, longest, True,
                           state)
 
-  def wayOf(self, recording: Recording, name: str) -> Way:
-    """The 'wayOf' method returns the ball 'name' of 'recording' as the
-    engine played it, unfolded: at each sample its place on the table
-    unfolded, 'x' and 'y', how fast it went and how fast its spin alone
-    rolled it its way; from each cushion it met on, the rest of its way
-    mirrored onto the next copy, as a shot runs on through them."""
-    reach = self.reach()
-    width, length = self.table.width, self.table.length
-    radius = self.table.radius
-    met = [(time, touch.second) for time, touch in recording.touches
-           if touch.kind == 'cushion' and touch.first == name]
-    index = recording.names.index(name)
-    fx, ox, fy, oy = 1.0, 0.0, 1.0, 0.0
-    taken, out = 0, []
-    for k in range(recording.count()):
-      time = k / recording.rate
-      while taken < len(met) and met[taken][0] <= time:
-        fx, ox, fy, oy = _mirrored((fx, ox, fy, oy), met[taken][1], reach,
-                                   width, length)
-        taken += 1
-      ball = recording.ballsAt(time)[index]
-      if isParked(ball.x, ball.y):
-        break
-      speed = math.hypot(ball.vx, ball.vy)
-      spin = 0.0
-      if speed > 0.0:
-        spin = radius * (ball.wy * ball.vx - ball.wx * ball.vy) / speed
-      out.append((fx * ball.x + ox, fy * ball.y + oy, speed, spin))
-    return tuple(out)
-
   def runOf(self, recording: Recording) -> Run:
     """The 'runOf' method returns the shot of 'recording' as a 'Run',
-    every ball's way unfolded: the ball struck sets off on the table
-    itself; a ball set moving by another goes on from the copy it was
-    met in, as an image of it there is what was met; each cushion a
-    ball meets mirrors the rest of its own way onto the next copy."""
-    reach = self.reach()
-    width, length = self.table.width, self.table.length
-    radius = self.table.radius
+    every ball's way unfolded, at each sample its place on the table
+    unfolded, 'x' and 'y', how fast it went and how fast its spin alone
+    rolled it its way: the ball struck sets off on the table itself; a
+    ball set moving by another goes on from the copy it was met in, as
+    an image of it there is what was met; each cushion a ball meets
+    mirrors the rest of its own way onto the next copy, as a shot runs
+    on through them; a ball a pocket takes ends its way there, held,
+    still, at the last place its middle lay on its copy. The samples
+    are taken as arrays, each ball's between two of its contacts at
+    once."""
     names = recording.names
     struck = [ball.name for ball in recording.struck()]
     cue = struck[0] if struck else names[0]
-    frames = {name: (1.0, 0.0, 1.0, 0.0) for name in names}
-    placed = set(struck or names[:1])
-    events = list(recording.touches)
-    taken, meets, ways = 0, [], {name: [] for name in names}
-    for k in range(recording.count()):
-      time = k / recording.rate
-      while taken < len(events) and events[taken][0] <= time:
-        when, touch = events[taken]
-        taken += 1
-        if touch.kind == 'cushion':
-          frames[touch.first] = _mirrored(frames[touch.first],
-                                          touch.second, reach, width,
-                                          length)
-          continue
-        if touch.kind != 'ball':
-          continue
-        one, other = touch.first, touch.second
-        if one in placed and other not in placed:
-          frames[other] = frames[one]
-          placed.add(other)
-        elif other in placed and one not in placed:
-          frames[one] = frames[other]
-          placed.add(one)
-        if cue in (one, other):
-          met = other if one == cue else one
-          if met not in [name for _, name in meets]:
-            meets.append((when, met))
-      for ball in recording.ballsAt(time):
-        fx, ox, fy, oy = frames[ball.name]
-        speed = math.hypot(ball.vx, ball.vy)
-        spin = 0.0
-        if speed > 0.0:
-          spin = radius * (ball.wy * ball.vx - ball.wx * ball.vy) / speed
-        ways[ball.name].append((fx * ball.x + ox, fy * ball.y + oy,
-                                speed, spin))
+    frames, meets = self._framesOf(recording, cue,
+                                   set(struck or names[:1]))
+    ways = {name: () for name in names}
+    if recording.count():
+      samples = numpy.concatenate(recording.parts)
+      for index, name in enumerate(names):
+        ways[name] = self._wayFrom(samples[:, index], frames[name])
     return Run(recording.rate, cue,
-               tuple((name, tuple(ways[name])) for name in names),
-               tuple(meets))
+               tuple((name, ways[name]) for name in names), tuple(meets))
 
   def stateOf(self, top: float, side: float, speed: float) -> State:
     """The 'stateOf' method returns the cue ball sent at 'speed' mm/s,
@@ -428,7 +379,10 @@ class Unfolded(NamedTuple):
 
   def crossingsOf(self, points: tuple[Place, ...]) -> tuple[Crossing, ...]:
     """The 'crossingsOf' method returns where the path through 'points'
-    crosses a cushion's line, in order: each a cushion the shot meets."""
+    crosses a cushion's line, in order: each a cushion the shot meets.
+    A line the path sets off on, its first point within a hair of it,
+    is none it crosses: a ball lying on a cushion's line has not met
+    that cushion by leaving it."""
     reach = self.reach()
     across, along = self.tile()
     out = []
@@ -441,6 +395,8 @@ class Unfolded(NamedTuple):
         if first == last:
           continue
         line = reach + max(first, last) * size
+        if (x0, y0) == points[0] and abs(line - start) <= _HAIR:
+          continue
         share = (line - start) / (end - start)
         found.append((share, long))
       for share, long in sorted(found):
@@ -514,16 +470,16 @@ class Unfolded(NamedTuple):
 
   def rayOf(self, x: float, y: float, aimX: float, aimY: float,
             side: float, speed: float, length: float,
-            state: State = None) -> Path:
+            state: State = None, met: int = 0) -> Path:
     """The 'rayOf' method returns the way from 'x', 'y' along 'aimX',
-    'aimY' for 'side' at 'speed', as 'arcOf' has it, 'length' mm long or
-    until it would turn more than half round, the map's edge no end, as
-    '__ray_points__' points evenly apart along it whatever its length:
-    the fans' ways, drawn between; set off in 'state', ending where the
-    ball stops."""
+    'aimY' for 'side' at 'speed', as 'arcOf' has it, 'length' mm long,
+    the map's edge no end, as '__ray_points__' points evenly apart along
+    it whatever its length: the fans' ways, drawn between; set off in
+    'state', ending where the ball stops; having crossed 'met' cushions'
+    lines before it sets off, so in a mirrored copy if that is odd."""
     path = numpy.asarray(self._bentPath(x, y, aimX, aimY, side, speed,
-                                        max(length, 0.0), False, state),
-                         float)
+                                        max(length, 0.0), False, state,
+                                        met), float)
     steps = numpy.hypot(*numpy.diff(path, axis=0).T)
     runs = numpy.concatenate(([0.0], numpy.cumsum(steps)))
     wanted = numpy.linspace(0.0, runs[-1], self.__ray_points__)
@@ -533,14 +489,16 @@ class Unfolded(NamedTuple):
 
   def _bentPath(self, x: float, y: float, aimX: float, aimY: float,
                 side: float, speed: float, length: float, bounded: bool,
-                state: State = None) -> Path:
+                state: State = None, met: int = 0) -> Path:
     """Returns the way 'arcOf' describes, 'length' mm at most, ending
     past the map's edge if 'bounded', and, set off in 'state', where the
-    ball stops."""
+    ball stops; 'met' is how many cushions' lines the ball crossed
+    before it sets off: odd, it is in a mirrored copy, where the
+    English pushes the other way."""
     hx, hy = _unit(aimX, aimY)
     low = self.bounds()
     moving = (speed, speed) if state is None else state
-    points, done, met = [(x, y)], 0.0, 0
+    points, done = [(x, y)], 0.0
     while done < length:
       ahead, crossed = self._toLine(x, y, hx, hy)
       run = min(ahead, length - done)
@@ -608,7 +566,10 @@ class Unfolded(NamedTuple):
     """Returns the cue ball's way and the ball met's after 'hit' were
     the ball met 'offset' left of the cue ball's way, the cue ball in
     'state' as it meets it: past it on a miss, the ball met then cut its
-    thinnest; each ending where its ball stops."""
+    thinnest; each ending where its ball stops. The cue ball's English
+    goes on pushing as the copy its way sets off in has it: the copy of
+    its own middle as it meets the ball so, or passes it, which is not
+    always that of the hit as aimed."""
     met, spin = state
     share = spin / met if met > 0.0 else 0.0
     reach = 2.0 * self.table.radius
@@ -623,8 +584,9 @@ class Unfolded(NamedTuple):
                         length, (met * cosine, 0.0))
     if abs(offset) >= reach:
       shift = hit.offset - offset
-      cue = self.rayOf(hit.x + shift * lx, hit.y + shift * ly, hit.dx,
-                       hit.dy, side, speed, length, state)
+      cx, cy = hit.x + shift * lx, hit.y + shift * ly
+      cue = self.rayOf(cx, cy, hit.dx, hit.dy, side, speed, length, state,
+                       self._linesTo(cx, cy))
       return cue, struck
     cx, cy = hit.bx - reach * nx, hit.by - reach * ny
     tx, ty = hit.dx - cosine * nx, hit.dy - cosine * ny
@@ -634,8 +596,97 @@ class Unfolded(NamedTuple):
     if size <= 1e-9:
       return ((cx, cy),) * self.__ray_points__, struck
     cue = self.rayOf(cx, cy, fx, fy, side, speed, length,
-                     (met * size, met * size))
+                     (met * size, met * size), self._linesTo(cx, cy))
     return cue, struck
+
+  def _copyOf(self, x: float, y: float) -> tuple[int, int]:
+    """Returns the copy the place 'x', 'y' on the table unfolded lies
+    in, its 'i' across and 'j' along: as many cushions' lines from the
+    table itself."""
+    reach = self.reach()
+    across, along = self.tile()
+    return (math.floor((x - reach) / across),
+            math.floor((y - reach) / along))
+
+  def _linesTo(self, x: float, y: float) -> int:
+    """Returns how many cushions' lines lie between the table itself
+    and the place 'x', 'y' on the table unfolded: odd, the place is in a
+    mirrored copy."""
+    across, along = self._copyOf(x, y)
+    return abs(across) + abs(along)
+
+  def _framesOf(self, recording: Recording, cue: str,
+                placed: set) -> tuple[dict, list]:
+    """Returns for each ball of 'recording' its unfolding frames in
+    order, each (fx, ox, fy, oy) with the sample it holds from, and the
+    times the ball 'cue' first met each other ball, and which: 'placed'
+    are the balls whose copy is known as the shot begins; a contact
+    holds from the first sample at or after it, none before one logged
+    ahead of it."""
+    reach = self.reach()
+    width, length = self.table.width, self.table.length
+    count = recording.count()
+    times = numpy.arange(count) / recording.rate
+    frames = {name: [(0, (1.0, 0.0, 1.0, 0.0))] for name in recording.names}
+    meets, first = [], 0
+    for when, touch in recording.touches:
+      first = max(first, int(numpy.searchsorted(times, when)))
+      if first >= count:
+        break
+      if touch.kind == 'cushion':
+        frame = _mirrored(frames[touch.first][-1][1], touch.second, reach,
+                          width, length)
+        frames[touch.first].append((first, frame))
+        continue
+      if touch.kind != 'ball':
+        continue
+      one, other = touch.first, touch.second
+      if one in placed and other not in placed:
+        frames[other].append((first, frames[one][-1][1]))
+        placed.add(other)
+      elif other in placed and one not in placed:
+        frames[one].append((first, frames[other][-1][1]))
+        placed.add(one)
+      if cue in (one, other):
+        met = other if one == cue else one
+        if met not in [name for _, name in meets]:
+          meets.append((when, met))
+    return frames, meets
+
+  def _wayFrom(self, rows: numpy.ndarray, frames: list) -> Way:
+    """Returns a ball's way unfolded from its samples 'rows', a sample a
+    row as a 'Recording' holds it (its place in columns 0 and 1, its
+    speed in 6 and 7, its spin across and along in 8 and 9), through
+    'frames', each with the sample it holds from. A ball a pocket takes
+    is held, still, from the last sample its middle lay on its copy,
+    within a hair, as it was unfolded then (failing one, the last
+    before the pocket); a ball in a pocket from the first sample is
+    left where it is kept."""
+    count = len(rows)
+    xs, ys = rows[:, 0], rows[:, 1]
+    fx, ox, fy, oy = (numpy.empty(count) for _ in range(4))
+    for first, frame in frames:
+      fx[first:], ox[first:], fy[first:], oy[first:] = frame
+    x, y = fx * xs + ox, fy * ys + oy
+    vx, vy, wx, wy = rows[:, 6], rows[:, 7], rows[:, 8], rows[:, 9]
+    speed = numpy.hypot(vx, vy)
+    moving = speed > 0.0
+    spin = numpy.zeros(count)
+    spin[moving] = (self.table.radius * (wy * vx - wx * vy)[moving]
+                    / speed[moving])
+    gone = numpy.flatnonzero(isParked(xs, ys))
+    if len(gone):
+      low = self.corners(0, 0)
+      on = numpy.flatnonzero((low[0] - _HAIR <= xs[:gone[0]])
+                             & (xs[:gone[0]] <= low[2] + _HAIR)
+                             & (low[1] - _HAIR <= ys[:gone[0]])
+                             & (ys[:gone[0]] <= low[3] + _HAIR))
+      last = on[-1] if len(on) else gone[0] - 1
+      if last >= 0:
+        x[last + 1:], y[last + 1:] = x[last], y[last]
+      speed[last + 1:], spin[last + 1:] = 0.0, 0.0
+    return tuple(zip(x.tolist(), y.tolist(), speed.tolist(),
+                     spin.tolist()))
 
 
 def _mirrored(frame: tuple, cushion: str, reach: float, width: float,
@@ -656,11 +707,10 @@ def _linesMet(start: float, end: float, reach: float,
   """Returns how many cushions' lines, at 'reach' and every 'size' on,
   a step from 'start' to 'end' meets: one it sets off on left out, one
   it ends on counted, as the ball meets it arriving; within a hair."""
-  hair = 1e-6
   if end > start:
-    low, high = start + hair, end + hair
+    low, high = start + _HAIR, end + _HAIR
   else:
-    low, high = end - hair, start - hair
+    low, high = end - _HAIR, start - _HAIR
   first = math.ceil((low - reach) / size)
   last = math.floor((high - reach) / size)
   if end > start and (low - reach) / size == first:

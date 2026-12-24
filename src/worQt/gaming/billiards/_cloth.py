@@ -48,7 +48,14 @@ class Cloth(NamedTuple):
   moments the phases change are found exactly ('settled'), so the ball
   can neither tremble nor creep at rest. Only its 'turn', which the
   physics need not know, is stepped, finely, for the dots ('moved').
+  A ball moved in pieces ends as one moved at once wherever the pieces
+  are cut, on a roll's end or a hair before it too ('phaseEnded').
   The cloth knows no cushions and no other balls; 'Motion' adds them.
+
+  A cloth without friction, or with no 'gravity', slows nothing: its
+  phases never end. With 'spinStop' nought the spin in place has no
+  cut-off and fades for ever; with 'spinTail' nought it has no tail
+  and dies steadily.
   """
 
   #  Fitted 2026-11-07 to the break as a Korean guide draws it (japong.com).
@@ -103,10 +110,10 @@ class Cloth(NamedTuple):
     """The 'phaseTime' method returns how long 'ball' stays in 'phase':
     sliding until its slip is gone, rolling until it rests, spinning in
     place until its side spin dies; still, for ever."""
-    if phase == 'sliding' and self.sliding > 0.0:
+    if phase == 'sliding' and self.sliding * self.gravity > 0.0:
       slip = math.hypot(*self.slipOf(ball, radius))
       return 2.0 * slip / (7.0 * self.sliding * self.gravity)
-    if phase == 'rolling' and self.rolling > 0.0:
+    if phase == 'rolling' and self.rollingDecay() > 0.0:
       return math.hypot(ball.vx, ball.vy) / self.rollingDecay()
     if phase == 'spinning':
       return self.spinningTime(abs(ball.wz), radius)
@@ -152,13 +159,19 @@ class Cloth(NamedTuple):
   def spinningTime(self, spin: float, radius: float) -> float:
     """The 'spinningTime' method returns how long a ball spinning in
     place at 'spin' rad/s keeps spinning: steadily down to the knee, as
-    the patch has it, then fading till under 'spinStop'."""
+    the patch has it, then fading till under 'spinStop'; with no
+    'spinTail', steadily to the end; else, with no 'spinStop', for
+    ever, as 'spinningAt' has it."""
     decay = self.spinDecay(radius)
     if decay <= 0.0:
       return math.inf
     if spin <= self.spinStop:
       return 0.0
     knee = max(decay * self.spinTail, self.spinStop)
+    if self.spinTail <= 0.0:
+      return max(spin - knee, 0.0) / decay
+    if self.spinStop <= 0.0:
+      return math.inf
     if spin <= knee:
       return self.spinTail * math.log(spin / self.spinStop)
     return (spin - knee) / decay + self.spinTail * math.log(
@@ -237,6 +250,20 @@ class Cloth(NamedTuple):
     return Ball(rested.name, rested.x, rested.y, rested.turn, vx, vy,
                 -vy / radius, vx / radius, rested.wz, True)
 
+  def phaseEnded(self, moved: Ball, phase: str, end: float,
+                 span: float) -> bool:
+    """The 'phaseEnded' method tells whether 'phase', lasting 'end'
+    seconds, is over for the ball 'moved' 'span' seconds on in it: its
+    time is out, or, rolling, the ball is left slower than
+    'STILL_SPEED', which is still. So a cut falling on a roll's end, or
+    a hair before it, ends the roll too, and the felt pushes the ball
+    back as when it is moved at once."""
+    if end <= span:
+      return True
+    if phase != 'rolling':
+      return False
+    return math.hypot(moved.vx, moved.vy) <= STILL_SPEED
+
   def advanced(self, ball: Ball, seconds: float, radius: float) -> Ball:
     """The 'advanced' method returns 'ball', of 'radius', as it is
     'seconds' later on the cloth: sliding, rolling, spinning in place
@@ -245,9 +272,10 @@ class Cloth(NamedTuple):
     while passed < seconds:
       phase = self.phaseOf(ball, radius)
       left = seconds - passed
-      span = min(left, self.phaseTime(ball, phase, radius))
+      end = self.phaseTime(ball, phase, radius)
+      span = min(left, end)
       moved = self.moved(ball, phase, span, radius)
-      if span < left:
+      if self.phaseEnded(moved, phase, end, span):
         moved = self.settled(moved, phase, radius)
         if phase == 'rolling':
           moved = self.rolledBack(ball, moved, radius)

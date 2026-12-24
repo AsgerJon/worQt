@@ -12,7 +12,8 @@ from typing import TYPE_CHECKING
 
 import numpy
 from PySide6.QtCore import Qt, QPointF, QRectF, QSize, Signal
-from PySide6.QtGui import QBrush, QPainter, QPen, QPixmap, QPolygonF
+from PySide6.QtGui import QBrush, QFontMetricsF, QPainter, QPen, QPixmap
+from PySide6.QtGui import QPolygonF
 from PySide6.QtWidgets import QWidget
 from worktoy.desc import AttriBox, Field
 from worktoy.dispatch import overload
@@ -22,20 +23,22 @@ from ....utils import Color, WFont
 from ....utils.font_nums import FontWeightNum, GenericFamilyNum
 from ....utils.geom import InSets, Size
 from ....widgets import PaintedWidget
-from .. import Ball, Hit, Run, Unfolded
+from .. import Hit, Unfolded
 from .._phrasebook import ENGLISH, Phrasebook
 
 if TYPE_CHECKING:  # pragma: no cover, no mutate
   from PySide6.QtGui import QMouseEvent, QPaintEvent
 
-  from .. import Crossing, Fan
+  from .. import Ball, Crossing, Fan, Run
   from .._unfolded import Way
   from ....utils import WPainter
   from ....utils.geom import Rect
 
 _CENTRE = Qt.AlignmentFlag.AlignCenter
+_WRAPPED = Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap
 _MARGIN = 14  # pixels round the map
-_CAPTION = 22  # pixels the words under the map take
+_CAPTION = 22  # pixels the words under the map take, a line of them
+_BELOW = 4  # pixels under the words
 _GLYPH = 8.0  # pixels across a crossing's number, half of it
 _STRIDE = 3.0  # pixels at least between the arc's points as drawn
 
@@ -48,7 +51,8 @@ class PaintUnfoldedMap(AbstractPaintOp):
   balls in every copy, mirrored as the copy is, the cue ball on the table
   itself ringed; on a fanned map, the fans of where the balls may go
   after the arc meets a ball, and a ghost of the cue ball there; the
-  arc, each cushion it crosses numbered; and a line of words under it.
+  arc, each cushion it crosses numbered; and the words under it, wrapped
+  where a line does not hold them.
   """
 
   #  Annotations
@@ -67,20 +71,38 @@ class PaintUnfoldedMap(AbstractPaintOp):
     self._paintArc(painter)
     painter.setFont(widget.font)
     painter.setPen(widget.font.color.Q)
-    bottom = widget.height() - _CAPTION - 4.0
-    painter.drawText(QRectF(0.0, bottom, float(widget.width()),
-                            float(_CAPTION)), _CENTRE, widget.caption())
+    painter.drawText(widget.captionRect(), _WRAPPED, widget.caption())
     return rect
 
   def _backdrop(self, ) -> QPixmap:
-    """Returns the copies, the diamonds and the balls painted once, as
-    long as neither they nor the widget's size change: aiming paints
-    only the arc and the fans over them."""
+    """Returns the copies, the diamonds and the balls: the balls painted
+    over the copies and the diamonds once, for as long as the balls lie
+    as they do and are coloured so: aiming paints only the arc and the
+    fans over them, and a shot playing only the balls anew."""
+    widget = self.widget
+    still = self._still()
+    key = (widget.balls, widget.cueName, widget.__map_kegler__)
+    kept = widget.__map_backdrop__
+    if kept is not None and kept[0] is still and kept[1] == key:
+      return kept[2]
+    pixmap = QPixmap(still)
+    painter = QPainter(pixmap)
+    try:
+      painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+      self._paintBalls(painter)
+    finally:
+      painter.end()
+    widget.__map_backdrop__ = (still, key, pixmap)
+    return pixmap
+
+  def _still(self, ) -> QPixmap:
+    """Returns the copies and the diamonds painted once, for as long as
+    neither the map nor where it lies on the widget changes."""
     widget = self.widget
     ratio = widget.devicePixelRatioF()
     key = (widget.unfolded, widget.width(), widget.height(), ratio,
-           widget.balls, widget.cueName)
-    kept = widget.__map_backdrop__
+           widget.rectOf(*widget.unfolded.bounds()).getRect())
+    kept = widget.__map_still__
     if kept is not None and kept[0] == key:
       return kept[1]
     pixmap = QPixmap(max(int(widget.width() * ratio), 1),
@@ -92,10 +114,9 @@ class PaintUnfoldedMap(AbstractPaintOp):
       painter.setRenderHint(QPainter.RenderHint.Antialiasing)
       self._paintCopies(painter)
       self._paintDiamonds(painter)
-      self._paintBalls(painter)
     finally:
       painter.end()
-    widget.__map_backdrop__ = (key, pixmap)
+    widget.__map_still__ = (key, pixmap)
     return pixmap
 
   def _paintCopies(self, painter: WPainter) -> None:
@@ -134,20 +155,24 @@ class PaintUnfoldedMap(AbstractPaintOp):
     ringed."""
     widget = self.widget
     unfolded = widget.unfolded
+    copies = unfolded.copies()
     size = max(unfolded.table.radius * widget.scale(), 3.5)
+    ring = QPen(widget.rimColor.Q, 1.5)
+    edge = QPen(widget.ballEdgeColor.Q, 0.8)
+    cueNameCache = widget.cueName
     for ball in widget.balls:
       color = widget.colorOf(ball.name)
-      for i, j in unfolded.copies():
+      faint = color.Q
+      faint.setAlphaF(0.7)
+      bright, faint = QBrush(color.Q), QBrush(faint)
+      images = widget.pointsOf(numpy.array([
+        unfolded.imageOf(ball.x, ball.y, i, j) for i, j in copies]))
+      for (i, j), (x, y) in zip(copies, images.tolist()):
         real = (i, j) == (0, 0)
-        brush = color.Q
-        if not real:
-          brush.setAlphaF(0.7)
-        painter.setBrush(QBrush(brush))
-        ringed = real and ball.name == widget.cueName
-        edge = widget.rimColor if ringed else widget.ballEdgeColor
-        painter.setPen(QPen(edge.Q, 1.5 if ringed else 0.8))
-        place = unfolded.imageOf(ball.x, ball.y, i, j)
-        painter.drawEllipse(widget.pointOf(*place), size, size)
+        painter.setBrush(bright if real else faint)
+        ringed = real and ball.name == cueNameCache
+        painter.setPen(ring if ringed else edge)
+        painter.drawEllipse(QPointF(x, y), size, size)
 
   def _paintRuns(self, painter: WPainter) -> None:
     """Paints the shot as the engine played it: on a fanned map, with
@@ -206,8 +231,8 @@ class PaintUnfoldedMap(AbstractPaintOp):
     way = way[first:]
     count = widget.__run_points__
     picks = numpy.linspace(0, len(way) - 1, count).round().astype(int)
-    return numpy.array([widget.pointOf(way[k][0], way[k][1]).toTuple()
-                        for k in picks])
+    return widget.pointsOf(numpy.array([way[k][:2]
+                                        for k in picks.tolist()]))
 
   def _paintFans(self, painter: WPainter) -> None:
     """Paints, where the arc meets a ball, a ghost of the cue ball, and
@@ -223,8 +248,7 @@ class PaintUnfoldedMap(AbstractPaintOp):
     painter.save()
     painter.setClipRect(widget.rectOf(*widget.unfolded.bounds()))
     for paths, name in ((fan.struck, hit.name), (fan.cue, widget.cueName)):
-      one, aimed, other = (numpy.array([widget.pointOf(*place).toTuple()
-                                        for place in path])
+      one, aimed, other = (widget.pointsOf(numpy.array(path))
                            for path in paths)
       color = widget.colorOf(name)
       fill = color.Q
@@ -269,8 +293,7 @@ class PaintUnfoldedMap(AbstractPaintOp):
     painter.setBrush(Qt.BrushStyle.NoBrush)
     painter.setPen(QPen(widget.arcColor.Q, 2.2, Qt.PenStyle.SolidLine,
                         Qt.PenCapStyle.RoundCap))
-    painter.drawPolyline(QPolygonF([widget.pointOf(*place)
-                                    for place in kept]))
+    painter.drawPolyline(_polygonOf(widget.pointsOf(numpy.array(kept))))
     end = points[-1]
     if (widget.hit() is None or widget.runs()) and _inside(
         widget.unfolded.bounds(), *end):
@@ -288,16 +311,15 @@ class PaintUnfoldedMap(AbstractPaintOp):
                        str(number))
 
 
-def _onMap(low: tuple, way: Way) -> tuple[tuple, tuple]:
-  """Returns the places of 'way' and the states there, as far as the
-  map 'low' holds them, the first past its edge kept."""
-  places, states = [], []
-  for x, y, speed, spin in way:
+def _onMap(low: tuple, way: Way) -> tuple:
+  """Returns the places of 'way' as far as the map 'low' holds them,
+  the first past its edge kept."""
+  places = []
+  for x, y, _, _ in way:
     places.append((x, y))
-    states.append((speed, spin))
     if not (low[0] <= x <= low[2] and low[1] <= y <= low[3]):
       break
-  return tuple(places), tuple(states)
+  return tuple(places)
 
 
 def _inside(low: tuple, x: float, y: float) -> bool:
@@ -307,7 +329,7 @@ def _inside(low: tuple, x: float, y: float) -> bool:
 
 def _polygonOf(points: numpy.ndarray) -> QPolygonF:
   """Returns the places 'points', a row each, as a polygon."""
-  return QPolygonF([QPointF(float(x), float(y)) for x, y in points])
+  return QPolygonF([QPointF(x, y) for x, y in points.tolist()])
 
 
 def _shares(span: float, count: int) -> list[float]:
@@ -324,24 +346,32 @@ class UnfoldedMap(PaintedWidget):
   where the shot meets that cushion; the copies beyond show every ball
   mirrored as the copy is. How many copies it shows is its 'unfolded's;
   a full map shows 7 by 7. 'showShot' tells it the balls, the cue ball,
-  and the aim, the
-  side and the speed of the shot being set up: while there is an aim,
-  the arc of the English leaves the cue ball along it, straight without
-  side, bending the way of the English, each cushion it crosses
-  numbered; each way ends where its ball would stop, a ring where the
-  cue ball's does. The cue ball's way, up to the first ball it meets,
-  is the engine's ('showWay': the shot played on the table, unfolded;
-  the user: "just calculate the main expected path"), once it comes;
-  till then the estimate 'Unfolded' makes, table by table, the caption
-  saying so, or, once the engine is at it ('showWorking'), that the
-  shot is being worked out. A drag on the map turns the aim about the
-  cue ball by as much as the pointer turns about it from where it was
-  pressed, told by 'aimDragged'; a press alone changes nothing. A
-  'fanned' map, the full one, ends the arc where it first meets a ball,
-  a ghost of the cue ball there, and fans out where the two may go, as
-  'Unfolded.fanOf' has it, filled from the ways one standard deviation
-  off to the way as aimed, that drawn bright; the cue ball's roll as
-  it meets the ball from how it was struck, 'top'.
+  and the aim, the point struck and the speed of the shot being set
+  up: while there is an aim, the arc of the English leaves the cue ball
+  along it, straight between the cushions' lines and turning at each
+  the way of the English, each cushion it crosses numbered; each way
+  ends where its ball would stop, a ring where the cue ball's does.
+  Every ball's way is the engine's ('showRuns': the whole shot played
+  on the table, unfolded, as aimed and with the aim off to either side;
+  the user: "just calculate the main expected path", then "the fun
+  comes from those paths on the full map to be accurate"), once it
+  comes: the cue ball's the arc, its cushions numbered up to the second
+  ball it meets, the other balls' in their colours, a ring where each
+  stops. Till then the map shows the estimate 'Unfolded' makes, table
+  by table, the caption saying so, or, once the engine is at it
+  ('showWorking'), that the shot is being worked out. A drag on the map
+  turns the aim about the cue ball by as much as the pointer turns
+  about it from where it was pressed, told by 'aimDragged'; a press
+  alone changes nothing. A 'fanned' map, the full one, shows where the
+  balls may go after the first meeting, a ghost of the cue ball there:
+  of the estimate, the arc ended at the ball it meets and the two balls'
+  fans as 'Unfolded.fanOf' has them, filled from the ways one standard
+  deviation off to the way as aimed, that drawn bright, the cue ball's
+  roll as it meets the ball from how it was struck, 'top'; of the
+  engine's runs, each moving ball filled from its ways with the aim off
+  to either side to its way as aimed. The words under the map wrap
+  where a line does not hold them, upwards into the room under the map,
+  the map making room only where there is none.
   """
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
@@ -382,6 +412,8 @@ class UnfoldedMap(PaintedWidget):
   __map_runs__: tuple | None = None
   __map_working__: tuple | None = None
   __map_frame__: tuple | None = None
+  __map_room__: tuple | None = None
+  __map_still__: tuple | None = None
   __map_backdrop__: tuple | None = None
   __map_speed__: float = 3000.0
   #  While dragging: the pointer's and the aim's angles as pressed.
@@ -514,14 +546,14 @@ class UnfoldedMap(PaintedWidget):
     """The 'unfolded' setter has the map show 'unfolded', as many
     copies each way as it has."""
     self.__map_unfolded__ = unfolded
-    self.update()
+    self._changed()
 
   @fanned.SET
   def _setFanned(self, fanned: bool) -> None:
     """The 'fanned' setter has the map show, or not, where the balls
     may go after the arc meets a ball."""
     self.__map_fanned__ = True if fanned else False
-    self.update()
+    self._changed()
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   #  PySide6 API  # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
@@ -580,7 +612,7 @@ class UnfoldedMap(PaintedWidget):
       return
     (self.__map_balls__, self.__map_cue__, self.__map_aim__,
      self.__map_top__, self.__map_side__, self.__map_speed__) = shot
-    self.update()
+    self._changed()
 
   def shotKey(self, ) -> tuple:
     """The 'shotKey' method returns what the shot shown is: the balls,
@@ -596,20 +628,13 @@ class UnfoldedMap(PaintedWidget):
     'spread' to the one side and to the other; 'words', the referee's
     call on the shot as aimed. Shown while the shot stays that."""
     self.__map_runs__ = (key, tuple(runs), words)
-    self.update()
-
-  def showWay(self, key: tuple, way: Way) -> None:
-    """The 'showWay' method has the map draw the cue ball's way as the
-    engine played it, 'way', as 'Unfolded.wayOf' gives it, the cue ball
-    alone, for the shot 'key'."""
-    run = Run(1.0, self.cueName, ((self.cueName, tuple(way)),), ())
-    self.showRuns(key, (run,), '')
+    self._changed()
 
   def showWorking(self, key: tuple) -> None:
     """The 'showWorking' method tells the map the engine is playing the
     shot 'key', as 'shotKey' has it: the caption says so meanwhile."""
     self.__map_working__ = key
-    self.update()
+    self._changed()
 
   def working(self, ) -> bool:
     """The 'working' method tells whether the engine is playing the
@@ -642,22 +667,29 @@ class UnfoldedMap(PaintedWidget):
 
   def figure(self, ) -> tuple[tuple, Hit | None, Fan | None, tuple]:
     """The 'figure' method returns what the map draws of the shot: the
-    arc, ended where it meets a ball on a fanned map; that hit; the fan
-    from it; and where the arc crosses a cushion's line inside the map;
-    reckoned again only when the shot or the map changed."""
+    arc; on a fanned map, where it first meets a ball; the fan from
+    there; and where the arc crosses a cushion's line inside the map.
+    Of the estimate the arc ends at the ball it meets on a fanned map;
+    of the shot as the engine played it the arc is the cue ball's whole
+    way, there is no fan, and the cushions are those up to the second
+    ball it meets. Reckoned again only when the shot, the map or the
+    run shown of the shot as aimed changed: another run shown for the
+    same shot is figured anew, the same one shown again is not."""
     key = (self.unfolded, self.balls, self.cueName, self.aim, self.top,
-           self.side, self.speed, self.fanned, self.engineWay() is None)
-    if self.__map_figure__ is not None and self.__map_figure__[0] == key:
-      return self.__map_figure__[1]
+           self.side, self.speed, self.fanned)
+    run = next(iter(self.runs()), None)
+    kept = self.__map_figure__
+    if kept is not None and kept[0] == key and kept[1] is run:
+      return kept[2]
     figure = self._figured()
-    self.__map_figure__ = (key, figure)
+    self.__map_figure__ = (key, run, figure)
     return figure
 
   def arc(self, ) -> tuple[tuple[float, float], ...]:
-    """The 'arc' method returns the arc of the English from the cue ball
-    along the aim, as 'Unfolded.arcOf' has it, on a fanned map ended
-    where it meets a ball; empty while there is no aim or no cue
-    ball."""
+    """The 'arc' method returns the cue ball's way along the aim: as
+    the engine played it once that is known, till then the arc of the
+    English as 'Unfolded.arcOf' has it, on a fanned map ended where it
+    meets a ball; empty while there is no aim or no cue ball."""
     return self.figure()[0]
 
   def hit(self, ) -> Hit | None:
@@ -667,7 +699,8 @@ class UnfoldedMap(PaintedWidget):
 
   def fan(self, ) -> Fan | None:
     """The 'fan' method returns where the balls may go after the hit,
-    on a fanned map; 'None' without a hit."""
+    on a fanned map showing the estimate; 'None' without a hit, and
+    once the shot as the engine played it is shown instead."""
     return self.figure()[2]
 
   def crossings(self, ) -> tuple[Crossing, ...]:
@@ -679,10 +712,11 @@ class UnfoldedMap(PaintedWidget):
     """The 'setWords' method has the caption speak 'book's
     language."""
     self.__map_book__ = book
-    self.update()
+    self._changed()
 
   def caption(self, ) -> str:
-    """The 'caption' method returns the words under the map."""
+    """The 'caption' method returns the words under the map, their
+    numbers written as the language writes them."""
     book = self.__map_book__
     if self.__map_kegler__:
       book = book.kegler()
@@ -700,14 +734,42 @@ class UnfoldedMap(PaintedWidget):
     hit = self.hit()
     if hit is not None:
       return book.said('map.meets', book.theBall(hit.name), cushions,
-                       '%.2f' % self.unfolded.spread)
+                       book.number(self.unfolded.spread, 2))
     side = self.side
     if abs(side) < 1e-9:
       english = book.said('map.straight')
     else:
       way = 'map.right' if side > 0.0 else 'map.left'
-      english = book.said(way, '%.2f' % abs(side))
+      english = book.said(way, book.number(abs(side), 2))
     return book.said('map.guide', english, cushions)
+
+  def captionRoom(self, ) -> float:
+    """The 'captionRoom' method returns how many pixels down the words
+    under the map take, wrapped across the widget less its margins: a
+    line's, and as much more as the lines past the first take; reckoned
+    again only when the map was told something or its width changed."""
+    kept = self.__map_room__
+    if kept is not None and kept[0] == self.width():
+      return kept[1]
+    metrics, words = QFontMetricsF(self.font), self.caption()
+    wide = max(self.width() - 2.0 * _MARGIN, 1.0)
+    line = metrics.boundingRect(QRectF(0.0, 0.0, 1.0e5, 1.0e5), _CENTRE,
+                                words)
+    room = float(_CAPTION)
+    if line.width() > wide:
+      box = metrics.boundingRect(QRectF(0.0, 0.0, wide, 1.0e5), _WRAPPED,
+                                 words)
+      room += max(math.ceil(box.height() - line.height()), 0.0)
+    self.__map_room__ = (self.width(), room)
+    return room
+
+  def captionRect(self, ) -> QRectF:
+    """The 'captionRect' method returns where on the widget the words
+    under the map are drawn, centred: as wide as the widget less its
+    margins, as tall as 'captionRoom', at the bottom."""
+    room = self.captionRoom()
+    return QRectF(float(_MARGIN), self.height() - _BELOW - room,
+                  max(self.width() - 2.0 * _MARGIN, 1.0), room)
 
   def colorOf(self, name: str) -> Color:
     """The 'colorOf' method returns the colour of the ball 'name': in
@@ -721,7 +783,7 @@ class UnfoldedMap(PaintedWidget):
     """The 'setKegler' method draws keglebillard's balls, the marked
     white pale grey, or three-cushion's."""
     self.__map_kegler__ = True if kegler else False
-    self.update()
+    self._changed()
 
   def scale(self, ) -> float:
     """The 'scale' method returns how many pixels a mm of the map takes,
@@ -734,6 +796,14 @@ class UnfoldedMap(PaintedWidget):
     across downwards, the map in the middle."""
     low, scale, left, top = self._frame()
     return QPointF(left + (y - low[1]) * scale, top + (x - low[0]) * scale)
+
+  def pointsOf(self, places: numpy.ndarray) -> numpy.ndarray:
+    """The 'pointsOf' method returns where on the widget the places in
+    'places' are, a row each, 'x' across and 'y' along the table
+    unfolded: as 'pointOf' has each, to the right and down."""
+    low, scale, left, top = self._frame()
+    return numpy.column_stack((left + (places[:, 1] - low[1]) * scale,
+                               top + (places[:, 0] - low[0]) * scale))
 
   def placeAt(self, point: QPointF) -> tuple[float, float]:
     """The 'placeAt' method returns the place on the table unfolded,
@@ -784,24 +854,42 @@ class UnfoldedMap(PaintedWidget):
       return None
     return math.atan2(y - ball.y, x - ball.x)
 
+  def _changed(self, ) -> None:
+    """Has the map painted again, the room its words take reckoned
+    anew: called whenever the map is told something."""
+    self.__map_room__ = None
+    self.update()
+
   def _frame(self, ) -> tuple[tuple, float, float, float]:
     """Returns the map's bounds, its pixels a mm, and where its top
-    left corner is on the widget; reckoned again only when the map or
-    the widget's size changed."""
-    key = (self.unfolded, self.width(), self.height())
+    left corner is on the widget: the map fitted over a line of words,
+    and, only where words wrapped onto more lines would come nearer its
+    bottom than the margin, over them; reckoned again only when the
+    map, the widget's size or the room the words take changed."""
+    room = self.captionRoom()
+    key = (self.__map_unfolded__, self.width(), self.height(), room)
     if self.__map_frame__ is not None and self.__map_frame__[0] == key:
       return self.__map_frame__[1]
+    frame = self._framed(float(_CAPTION))
+    low, scale, _, top = frame
+    bottom = top + (low[2] - low[0]) * scale
+    if room > _CAPTION and bottom > self.height() - _MARGIN - room:
+      frame = self._framed(room)
+    self.__map_frame__ = (key, frame)
+    return frame
+
+  def _framed(self, room: float) -> tuple[tuple, float, float, float]:
+    """Returns the map's bounds, its pixels a mm, and where its top
+    left corner is on the widget, the map in the middle of what the
+    margins and 'room' pixels of words under it leave."""
     low = self.unfolded.bounds()
     width = max(self.width() - 2.0 * _MARGIN, 1.0)
-    height = max(self.height() - 2.0 * _MARGIN - _CAPTION, 1.0)
+    height = max(self.height() - 2.0 * _MARGIN - room, 1.0)
     scale = min(width / (low[3] - low[1]), height / (low[2] - low[0]))
     across, along = (low[2] - low[0]) * scale, (low[3] - low[1]) * scale
     left = 0.5 * (self.width() - along)
-    top = _MARGIN + 0.5 * (self.height() - 2.0 * _MARGIN - _CAPTION
-                           - across)
-    frame = (low, scale, left, top)
-    self.__map_frame__ = (key, frame)
-    return frame
+    top = _MARGIN + 0.5 * (self.height() - 2.0 * _MARGIN - room - across)
+    return low, scale, left, top
 
   def _figuredRun(self, run: Run) -> tuple[tuple, Hit | None, None,
                                             tuple]:
@@ -810,7 +898,7 @@ class UnfoldedMap(PaintedWidget):
     played it."""
     unfolded = self.unfolded
     way = run.wayOf(run.cue)
-    points, _ = _onMap(unfolded.bounds(), way)
+    points = _onMap(unfolded.bounds(), way)
     upto = len(points)
     if len(run.meets) > 1:
       upto = min(upto, int(run.meets[1][0] * run.rate) + 1)
@@ -828,21 +916,17 @@ class UnfoldedMap(PaintedWidget):
 
   def _figured(self, ) -> tuple[tuple, Hit | None, Fan | None, tuple]:
     """Reckons the arc, the hit, the fan and the crossings, as 'figure'
-    returns them."""
+    returns them: from the shot as the engine played it once it is
+    known, till then the estimate."""
     ball, aim, unfolded = self.cueBall(), self.aim, self.unfolded
     if ball is None or aim is None:
       return (), None, None, ()
-    state = unfolded.stateOf(self.top, self.side, self.speed)
     runs = self.runs()
-    if runs and runs[0].meets is not None and len(runs[0].ways) > 1:
+    if runs:
       return self._figuredRun(runs[0])
-    way = self.engineWay()
-    states = None
-    if way is None:
-      points = unfolded.arcOf(ball.x, ball.y, aim[0], aim[1], self.side,
-                              self.speed, state)
-    else:
-      points, states = _onMap(unfolded.bounds(), way)
+    state = unfolded.stateOf(self.top, self.side, self.speed)
+    points = unfolded.arcOf(ball.x, ball.y, aim[0], aim[1], self.side,
+                            self.speed, state)
     hit, fan = None, None
     if self.fanned:
       hit = unfolded.hitOf(points, unfolded.imagesOf(self.balls,
@@ -851,10 +935,7 @@ class UnfoldedMap(PaintedWidget):
       points = points[:hit.index] + ((hit.x, hit.y),)
     crossings = unfolded.crossingsOf(points)
     if hit is not None:
-      if states is None:
-        met = unfolded.stateAfter(points, state)
-      else:
-        met = states[max(hit.index - 1, 0)]
+      met = unfolded.stateAfter(points, state)
       fan = unfolded.fanOf(hit, met, self.side, self.speed)
     low = unfolded.bounds()
     inside = tuple(crossing for crossing in crossings

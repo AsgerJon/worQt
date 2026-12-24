@@ -38,6 +38,21 @@
 //  cloth as a broadcast draws it: each ball's way in its colour, ball
 //  1's boldest, faint balls where those that moved set off, and, if
 //  wanted, a gloved hand with the cue behind ball 1.
+//
+//  Round the table lies the billiard room, 'roomPlan': floor and walls,
+//  the other game's table under its own lamp, and on each end wall over
+//  each table a club board ('ClubBoard.qml'), the table played at's
+//  showing 'liveBoard', the other's 'idleBoard'. The table played at
+//  stays at the origin, the room shifted round it. While 'walking' the
+//  view is the walker's, first person, cue in hand: the language's keys
+//  ('walkKeys') or the arrows walk, Shift hurries, the mouse turns the
+//  head while 'looking' ('lookBy'), the walker kept out of the walls and
+//  the tables; 'nearTable' is the game whose table it stands by, said
+//  over the view with what E does there. A hotbar along the bottom shows
+//  what is carried, 'inventory', the item 'held' lit; 'inventoryOpen'
+//  lays the whole inventory over the view, a click on a slot telling
+//  'itemChosen'. The table's camera, taps, strokes and corner are off
+//  meanwhile.
 
 import QtQuick
 import QtQuick3D
@@ -128,8 +143,10 @@ Item {
   property var liveBoard: ({})
   property var idleBoard: ({})
   readonly property real boardHeight: 950
-  readonly property real activeX: roomPlan.tables[kegler ? "kegler" : "carom"]
-  readonly property real otherX: roomPlan.tables[kegler ? "carom" : "kegler"]
+  readonly property real activeX:
+    roomPlan.tables[kegler ? "kegler" : "carom"]
+  readonly property real otherX:
+    roomPlan.tables[kegler ? "carom" : "kegler"]
   readonly property vector3d roomShift: Qt.vector3d(-activeX, 0, 0)
   //  The view's bob as the walker walks: 'stride' mm walked so far, a
   //  dip twice a stride, a sway once, eased in and out.
@@ -138,8 +155,8 @@ Item {
   property real bobWeight: 0
   property var lastWalk: Qt.vector2d(0, 0)
   readonly property real bobPhase: 2 * Math.PI * stride / 1400
-  readonly property real bobUp: -bobWeight * 22 * (1 - Math.cos(2 * bobPhase))
-                                / 2
+  readonly property real bobUp:
+    -bobWeight * 22 * (1 - Math.cos(2 * bobPhase)) / 2
   readonly property real bobAside: bobWeight * 14 * Math.sin(bobPhase)
   onStrollingChanged: bobWeight = strolling ? 1 : 0
   Behavior on bobWeight { NumberAnimation { duration: 260 } }
@@ -227,7 +244,6 @@ Item {
   readonly property vector3d cameraForward: camera.forward
   readonly property real overheadHeight: 12000
   readonly property vector3d overheadRight: overheadCamera.right
-  readonly property vector3d overheadUp: overheadCamera.up
   readonly property vector3d overheadForward: overheadCamera.forward
   readonly property real overheadView: overheadCamera.fieldOfView
   //  Whether the corner shows: only while the camera's view fills the
@@ -288,14 +304,10 @@ Item {
     return best
   }
 
-  //  Turns the camera round what it looks at, 'yaw' degrees to the left,
-  //  'pitch' up, kept above the cloth and short of straight down.
   //  The camera looks down on the ball at least 'lowestPitch' degrees
   //  (the user): any lower, the cue, held up but a few degrees, lies
   //  along the sight and hides the ball.
   property real lowestPitch: 10
-  //  A shot asked for before every ball rests is refused (the user): a
-  //  barrier over the ball aimed from, flashed and fading.
   //  Where 'x', 'z' in the room is moved the least way out of the walls
   //  and the tables, 'keep' clear of each ('Room.kept', the same sums).
   function keptInRoom(x, z) {
@@ -383,18 +395,38 @@ Item {
     else if (key === Qt.Key_Shift)
       down ? wasd.shiftPressed() : wasd.shiftReleased()
   }
-  //  Walks the room, or plays at the table: the keys go to the walker.
+  //  Lets every key the walker walks by go. The walker's controller
+  //  holds a key down until it is told the key was let go, and that may
+  //  never come: the keys are heard elsewhere meanwhile (a menu up,
+  //  another window, the player sat down at a table; the controller
+  //  calls this as it loses the keys), or the key means something else
+  //  since (another language's 'walkKeys').
+  function letKeysGo() {
+    wasd.forwardReleased()
+    wasd.backReleased()
+    wasd.leftReleased()
+    wasd.rightReleased()
+    wasd.shiftReleased()
+  }
+  onWalkKeysChanged: letKeysGo()
+  //  Walks the room, or plays at the table: the keys go to the walker
+  //  ('walking' first: its controller takes the keys only while it is
+  //  on, and gives them up, every key let go, as it is turned off).
   function setWalking(on) {
     walking = on
     if (on)
       wasd.forceActiveFocus()
   }
+  //  A shot asked for before every ball rests is refused (the user): a
+  //  barrier over the ball aimed from, flashed and fading.
   function flashBarrier() {
     barrierCount += 1
     barrier.place()
     barrierFlash.restart()
   }
 
+  //  Turns the camera round what it looks at, 'yaw' degrees to the left,
+  //  'pitch' up, kept above the cloth and short of straight down.
   function turnBy(yaw, pitch) {
     const now = origin.eulerRotation
     origin.eulerRotation = Qt.vector3d(
@@ -780,13 +812,17 @@ Item {
           //  Flown over a cushion, the pin evaporates where it crossed (the
           //  user: as in Portal's emancipation grid): a ghost of it left
           //  there darkens, glows white-blue, drifts up and fades, 'fizzle'
-          //  nought to one, on even as the pins are set up again.
+          //  nought to one, on even as the pins are set up again. Only a
+          //  pin going off while its place here is 'made' evaporates: one
+          //  off already as the table is laid out went long ago.
           readonly property bool off: body.gone[index] === true
+          property bool made: false
           property real fizzle: 1
           property vector3d ghostAt: Qt.vector3d(0, 0, 0)
           property quaternion ghostTurn: Qt.quaternion(1, 0, 0, 0)
+          Component.onCompleted: made = true
           onOffChanged: {
-            if (off) {
+            if (off && made) {
               ghostAt = standing.position
               ghostTurn = standing.rotation
               fizzling.restart()
@@ -1210,9 +1246,9 @@ Item {
         delegate: Node {
           readonly property bool live:
             (modelData[0] === "kegler") === root.kegler
-          position: Qt.vector3d(root.roomPlan.tables[modelData[0]],
-                                root.boardHeight,
-                                modelData[1] * (root.roomPlan.halfLength - 50))
+          position: Qt.vector3d(
+            root.roomPlan.tables[modelData[0]], root.boardHeight,
+            modelData[1] * (root.roomPlan.halfLength - 50))
           eulerRotation.y: modelData[1] < 0 ? 0 : 180
           Box {
             low: Qt.vector3d(-640, -300, -50)
@@ -1506,18 +1542,27 @@ Item {
     }
   }
 
+  //  The table's camera: a drag turns it round 'origin', the wheel comes
+  //  nearer. Off while walking: Qt's controller takes the keys at any
+  //  tap, whether its mouse is on or not, and the walker never got them
+  //  back. It never moves 'origin' itself (no Ctrl drag, no two finger
+  //  pan): that would write over the place 'origin' follows, 'aimFrom',
+  //  and the camera would follow no ball again.
   OrbitCameraController {
     anchors.fill: view
     origin: origin
     camera: camera
     automaticClipping: false
-    mouseEnabled: !root.moving && !root.walking
+    enabled: !root.walking
+    mouseEnabled: !root.moving
+    panEnabled: false
   }
 
   //  Walking: the language's keys, 'walkKeys', or the arrows, Shift to
   //  hurry (Qt's own controller, its own keys, fixed on W A S D, off:
   //  'walkKey' drives it); the mouse looks round, 'lookBy', the pointer
-  //  hidden.
+  //  hidden. It hears a key let go only while the keys are its own: as
+  //  it loses them, every key goes ('letKeysGo').
   WasdController {
     id: wasd
     anchors.fill: view
@@ -1531,6 +1576,10 @@ Item {
     Keys.onReleased: (event) => {
       if (!event.isAutoRepeat)
         root.walkKey(event.key, false)
+    }
+    onActiveFocusChanged: {
+      if (!activeFocus)
+        root.letKeysGo()
     }
     mouseEnabled: false
     forwardSpeed: 15
@@ -1604,12 +1653,16 @@ Item {
   }
 
   //  A tap on the table: on a ball, or where on the cloth from above.
+  //  Not one on the corner, which hears it itself: what the view shows
+  //  behind the corner, a ball or a pin, is not what was tapped.
   Item {
     anchors.fill: view
     enabled: !root.moving && !root.walking
     TapHandler {
       onTapped: function(point, button) {
         const at = point.position
+        if (root.inCorner(view, at))
+          return
         if (root.flinging && root.kegler) {
           const picked = view.pick(at.x, at.y).objectHit
           const name = picked ? picked.objectName : ""
@@ -1856,7 +1909,7 @@ Item {
   }
 
   //  Walking: a dot where the walker looks, how to walk, and, near a
-  //  table, what E does there.
+  //  table, what E does there, over the hotbar and clear of it.
   Rectangle {
     visible: root.walking
     anchors.centerIn: view
@@ -1893,8 +1946,8 @@ Item {
   Text {
     visible: root.walking && root.nearTable !== ""
     anchors.horizontalCenter: view.horizontalCenter
-    anchors.bottom: view.bottom
-    anchors.bottomMargin: 64
+    anchors.bottom: hotbar.top
+    anchors.bottomMargin: 10
     text: (root.nearTable === "kegler" ? root.words["room.kegler"]
                                        : root.words["room.carom"]) || ""
     color: "#f6f0e4"
@@ -1905,7 +1958,9 @@ Item {
   }
 
   //  A slot of the inventory: its item drawn, lit while held; a click
-  //  takes the item in hand, or puts it away.
+  //  takes the item in hand, or puts it away. The item is drawn anew as
+  //  it comes or changes: a slot is made empty, before the inventory is
+  //  known, and a picture is painted only when asked.
   component Slot: Rectangle {
     id: slot
     property var item: null
@@ -1916,7 +1971,9 @@ Item {
     color: chosen ? "#3a3326" : "#1e1c1a"
     border.width: 2
     border.color: chosen ? "#e5c07b" : "#4a4540"
+    onItemChanged: picture.requestPaint()
     Canvas {
+      id: picture
       anchors.fill: parent
       anchors.margins: 6
       visible: !!slot.item
@@ -1929,7 +1986,8 @@ Item {
         ctx.lineCap = "round"
         const parts = [[0.08, 0.30, "#1d1410", 5],
                        [0.30, 0.78, "#e3c58f", 3.4],
-                       [0.78, 0.86, "#f1ede2", 3], [0.86, 0.92, "#3a5f8f", 3]]
+                       [0.78, 0.86, "#f1ede2", 3],
+                       [0.86, 0.92, "#3a5f8f", 3]]
         for (const part of parts) {
           ctx.strokeStyle = part[2]
           ctx.lineWidth = part[3]
@@ -1948,6 +2006,7 @@ Item {
 
   //  The hotbar along the bottom while walking, the item held lit.
   Row {
+    id: hotbar
     visible: root.walking && !root.inventoryOpen
     anchors.horizontalCenter: view.horizontalCenter
     anchors.bottom: view.bottom

@@ -6,6 +6,8 @@ board's dot-matrix columns, for letters its 5 by 7 glyphs cannot draw.
 #  Copyright (c) 2026 Asger Jon Vistisen
 from __future__ import annotations
 
+import warnings
+
 import numpy
 from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetrics
@@ -16,6 +18,7 @@ from PySide6.QtGui import QImage, QPainter
 KOREAN_FONTS = ('Apple SD Gothic Neo', 'Noto Sans CJK KR', 'Noto Sans KR',
                 'NanumGothic', 'Malgun Gothic', 'D2Coding')
 DOT_ROWS = 13  # rows of dots a sampled line stands in
+LEAST_ROWS = 3  # the fewest rows a letter is drawn in at all
 
 
 def dotsOf(text: str, rows: int = DOT_ROWS) -> list[int]:
@@ -23,7 +26,11 @@ def dotsOf(text: str, rows: int = DOT_ROWS) -> list[int]:
   'rows' rows of dots: a column each pixel across, an int whose bit r
   is lit at row r from the top. The font is as large as lets every
   letter of 'text' fit, the letters' band set in the middle of the
-  rows. Needs a 'QGuiApplication'."""
+  rows. Fewer rows than 'LEAST_ROWS' raise. Needs a
+  'QGuiApplication'."""
+  if rows < LEAST_ROWS:
+    raise ValueError('a line of dots is drawn in %d rows at the least, '
+                     'not in %d' % (LEAST_ROWS, rows))
   if not text:
     return []
   for size in range(rows + 2, 4, -1):
@@ -47,17 +54,34 @@ def dotsOf(text: str, rows: int = DOT_ROWS) -> list[int]:
 
 
 def _fontOf(size: int) -> QFont:
-  """Returns a Korean font 'size' pixels high, unsmoothed: the first of
-  'KOREAN_FONTS' there is, else any Korean font, else Qt's own, which
-  finds the letters where it can."""
-  korean = sorted(QFontDatabase.families(
+  """Returns a Korean font 'size' pixels high, unsmoothed: the one
+  '_familyAmong' takes of those the system has for Korean, else Qt's
+  own, which finds the letters where it can."""
+  family = _familyAmong(QFontDatabase.families(
     QFontDatabase.WritingSystem.Korean))
-  chosen = [name for name in KOREAN_FONTS if name in korean] + korean
-  font = QFont(chosen[0]) if chosen else QFont()
+  font = QFont() if family is None else QFont(family)
   font.setPixelSize(size)
   font.setStyleStrategy(QFont.StyleStrategy.NoAntialias)
   font.setHintingPreference(QFont.HintingPreference.PreferFullHinting)
   return font
+
+
+def _familyAmong(families: list[str]) -> str | None:
+  """Returns the font to draw Korean in among 'families', those a
+  system has for it: the first of 'KOREAN_FONTS' there is, else the
+  first by name. With none it warns, once, that Korean words show as
+  empty boxes there, on the club board as in the menus, and returns
+  None: the font is then left to Qt."""
+  known = [name for name in KOREAN_FONTS if name in families]
+  if known:
+    return known[0]
+  if families:
+    return sorted(families)[0]
+  warnings.warn('no font on this system draws Korean: the club '
+                "board's line, as every Korean word, shows as empty "
+                'boxes; install one of %s' % ', '.join(KOREAN_FONTS),
+                RuntimeWarning, 2)
+  return None
 
 
 def _litOf(text: str, font: QFont) -> numpy.ndarray:

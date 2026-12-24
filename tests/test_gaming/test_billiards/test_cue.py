@@ -8,7 +8,9 @@ limit; struck at 'rollHeight' it rolls at once, a little above 2/5 of
 the radius; below, it draws; right of the middle it spins
 anticlockwise seen from above, left the mirror of it; 'sent' leaves
 along the line it is sent at the speed asked; the miscue limit is where
-the chalk can no longer hold the tip.
+the chalk can no longer hold the tip; a cue whose values a stroke
+cannot be followed with is refused by name, a cue of good values
+striking as before.
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen
@@ -149,3 +151,44 @@ class TestCue(BilliardsTest):
     self.assertAlmostEqual(math.hypot(top, side), cue.limit, 12)
     self.assertAlmostEqual(top / side, 0.75, 12)
     self.assertEqual(cue.hitOf(0.1, -0.2), (0.1, -0.2))
+
+  def test_bad_values(self) -> None:
+    """A cue a stroke cannot be followed with is refused, the value
+    named: no weight, no end, a liveliness of nought or past one, a
+    grip below nought, no contact time, and steps too coarse to follow
+    the contact, fewer than twenty; a cue of good values strikes as
+    before the refusals came (the cue of 2026-12, its values written
+    out, so the cue may be fitted anew: to twelve places, not to the
+    last bit of this machine's logarithm), and a coarser one still fine
+    enough strikes as it does within a hundredth."""
+    bad = {'weight': Cue(0.0), 'ballWeight': Cue(510.0, 0.0),
+           'endMass': Cue(510.0, 210.0, 0.0),
+           'liveliness': Cue(510.0, 210.0, 8.0, 0.0),
+           'contact': Cue(510.0, 210.0, 8.0, 0.75, 0.0),
+           'grip': Cue(510.0, 210.0, 8.0, 0.75, 0.001, -0.1),
+           'step': Cue(510.0, 210.0, 8.0, 0.75, 0.001, 0.75, 0.01)}
+    for name, cue in bad.items():
+      with self.assertRaises(ValueError) as caught:
+        cue.strokeOf(0.0, 0.3)
+      self.assertIn("'%s'" % name, str(caught.exception))
+      with self.assertRaises(ValueError):
+        cue.sent(Ball('white', 0.0, 0.0), 0.0, 1.0, 1000.0, 0.0, 0.0,
+                 RADIUS)
+    for cue in (Cue(510.0, 210.0, 8.0, 1.1),
+                Cue(510.0, 210.0, 8.0, 0.75, 0.001, 0.75, 0.0),
+                Cue(510.0, 210.0, 8.0, 0.75, 0.001, 0.75, 6e-5)):
+      with self.assertRaises(ValueError):
+        cue.strokeOf(0.0, 0.0)
+    fitted = Cue(510.0, 210.0, 8.0, 0.75, 0.001, 0.75, 1e-6)
+    strokes = (((0.0, 0.0), (0.0, 1.248678921224, 0.0, 0.0, 0.0)),
+               ((0.38, -0.26), (0.024439487792, 0.890233309553,
+                                -0.766452263292, 0.0, -0.524414706463)))
+    for (top, side), wanted in strokes:
+      for got, value in zip(fitted.strokeOf(top, side), wanted):
+        self.assertAlmostEqual(got, value, 12)
+    self.assertAlmostEqual(fitted.rollHeight(), 0.441820329283, 12)
+    coarse = Cue(510.0, 210.0, 8.0, 0.75, 0.001, 0.75, 4e-5)
+    self.assertLess(abs(coarse.centreShare() / fitted.centreShare() - 1.0),
+                    0.01)
+    self.assertGreater(Cue(510.0, 210.0, 8.0, 1.0).centreShare(),
+                       Cue().centreShare())

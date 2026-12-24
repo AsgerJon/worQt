@@ -151,12 +151,25 @@ class CaromTable(NamedTuple):
     three-cushion (article 2.2.07-E): the cue ball, of the player about to
     play, on spot 3; red on spot 1; the other ball on spot 2. A ball whose
     spot is taken goes on the spot of the ball taking it; failing that,
-    on the first free spot."""
+    on the first free spot. The balls concerned are all lifted before any
+    is put down, the cue ball first, then red, then the other, so a spot
+    is taken only by a ball that stays or one already put back, and the
+    order of 'concerned' changes nothing; a name in it that is no ball of
+    the table raises."""
     other = 'yellow' if cue == 'white' else 'white'
     spots = {cue: 3, 'red': 1, other: 2}
-    placed = {ball.name: ball for ball in balls}
-    for name in concerned:
-      ball = placed[name]
+    lying = {ball.name: ball for ball in balls}
+    strangers = [name for name in concerned
+                 if name not in lying or name not in spots]
+    if strangers:
+      raise ValueError('only the balls of the table are put back on '
+                       'their spots, not %s' % (strangers,))
+    placed = {name: ball for name, ball in lying.items()
+              if name not in concerned}
+    for name in (cue, 'red', other):
+      if name not in concerned:
+        continue
+      ball = lying[name]
       number = spots[name]
       taker = self._takerOf(placed, name, self.spot(number))
       if taker is not None:
@@ -170,10 +183,10 @@ class CaromTable(NamedTuple):
 
   def diamonds(self, ) -> tuple[tuple[float, float], ...]:
     """The 'diamonds' method returns the diamonds on the rails' tops,
-    each where it is, 'x' and 'y': on the middle of each rail, seven on
-    each long rail at every eighth of the length, three on each short
-    rail at every quarter of the width, lined up with the noses,
-    'diamondOut' out from them."""
+    each where it is, 'x' and 'y': seven on each long rail at every
+    eighth of the length, three on each short rail at every quarter of
+    the width, lined up with the noses, 'diamondOut' out from them, on
+    the wood."""
     out = self.diamondOut
     left, right = -out, self.width + out
     foot, head = -out, self.length + out

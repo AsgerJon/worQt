@@ -25,6 +25,8 @@ WORDS = {
   'button.ghost': 'Geest',
   'join.and': ' en ',
   'join.comma': ', ',
+  #  The mark before a number's decimals ('Phrasebook.number').
+  'decimal': ',',
   'player': 'Speler {0}',
   #  The cushions, the floor, and counting them.
   'cushion.left': 'de linkse lange band',
@@ -56,10 +58,14 @@ WORDS = {
   'call.missed': 'Geen punt: {0} gemist ({1})',
   'call.short': 'Geen punt: {0} voor {1} ({2})',
   'call.point': 'Punt: {0} voor {1} ({2})',
+  #  No call: a shot the engine could not play, let go.
+  'call.failed': ('Niet gespeeld: het programma faalde bij deze stoot. '
+                  'De ballen liggen zoals voor de stoot.'),
   #  The lag.
   'lag.touched': 'raakte {0}',
   'lag.near': 'ging naar de onderste band voor de bovenste',
   'lag.far': 'raakte de bovenste band {0} keer',
+  'lag.short': 'bereikte de bovenste band niet',
   'lag.both': 'Beide spelers fout bij het uitstoten: opnieuw ({0})',
   'lag.fault': '{0} wint het uitstoten: {1} {2} ({3})',
   'lag.tie': 'Het uitstoten is gelijk: opnieuw ({0})',
@@ -107,13 +113,20 @@ WORDS = {
   'heading.carom': 'Partij tot {0}',
   'heading.sets': 'Partij tot {0}, set {1}',
   'heading.kegler': 'Kegelbiljart tot {0}',
-  'status.lag': '{0}: {1} legt de stoot klaar.',
-  'status.hand': ('{0} Rood in de hand: Plaats rood, en sleep hem binnen '
-                  'een kwart van een van de korte banden.'),
+  'status.setting': '{0}. {1} legt de stoot klaar.',
+  'status.placing': ('{0}. Rood in de hand: Plaats rood, en sleep hem '
+                     'binnen een kwart van een van de korte banden.'),
+  'status.frozen': ('{0}. De rode ligt vast tegen een bal ({1}): Nieuwe '
+                    'opstelling, of Doorspelen zoals de ballen liggen.'),
+  'status.waiting': ('{0}. Een witte zit in een gat, de rode ligt op '
+                     'zijn stip ({1}): Nieuwe opstelling, of Doorspelen, '
+                     'en hij komt terug zodra de stip vrij is.'),
   'choose.break': 'Aanstoten',
   'choose.pass': 'De ander laten aanstoten',
   'choose.layout': 'Opstellen',
   'choose.give': 'De ander laten opstellen',
+  'choose.anew': 'Nieuwe opstelling',
+  'choose.lie': 'Doorspelen',
   'fling.gone': 'Debug: kegel {0} gegooid, verdampt boven de band.',
   'fling.stayed': 'Debug: kegel {0} gegooid, nog op de tafel.',
   'item.cue': 'Keu',

@@ -1,11 +1,13 @@
 """
-TestHandPicture covers the hand and the cue laid behind ball 1 in the
-view from above: the two pictures are one size, to lie one over the
-other, the cue's chalked tip at the right edge on the middle line, where
-the hand leaves the picture clear, the cue's back end faded out; and the
-cue's stroke, 'cueBackAt': still at the address, drawn back smoothly to
-the backswing, held, sent on ever faster to meet the ball at the wait,
-then on through to its share of the backswing past the ball, and held.
+TestHandPicture covers the pictures painted here for the scene, which
+need an application but no window. The hand and the cue laid behind
+ball 1 in the view from above: the two pictures are one size, to lie one
+over the other, the cue's chalked tip at the right edge on the middle
+line, where the hand leaves the picture clear, the cue's back end faded
+out; and the cue's stroke, 'cueBackAt': still at the address, drawn back
+smoothly to the backswing, held, sent on ever faster to meet the ball
+at the wait, then on through to its share of the backswing past the
+ball, and held.
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen

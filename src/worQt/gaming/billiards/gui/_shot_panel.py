@@ -1,7 +1,8 @@
 """
-ShotPanel subclasses 'PaintedWidget' and is where a shot is set up and
-the game is kept: the score, the referee's call, the choices the rules
-give, the cue ball, the point struck on it, the power, and the shot.
+ShotPanel subclasses 'PaintedWidget' and is where a shot is set up,
+beside the table: how the game stands, the choices the rules give, the
+cue ball, the ball looked from and, with the full map, the point struck
+and the power. The shot itself is taken by the stroke on the table.
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen
@@ -31,10 +32,10 @@ if TYPE_CHECKING:  # pragma: no cover, no mutate
   from ....utils.geom import Rect
 
 _LEFT = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
-_RIGHT = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
 _WRAP = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | (
   Qt.TextFlag.TextWordWrap)
 _MARGIN = 20  # pixels in from the panel's edges
+_TOP = 16  # pixels down the first part begins, and kept under the last
 _ROW = 22  # pixels a line of words takes
 _GAP = 10  # pixels between parts
 
@@ -72,8 +73,9 @@ class PaintShotPanel(AbstractPaintOp):
                        book.said(key))
     if widget.controlsLive():
       painter.setPen(widget.font.color.Q)
-      painter.drawText(QRectF(_MARGIN, places['hitWords'], width, _ROW),
-                       _LEFT, widget.hitWords())
+      painter.drawText(QRectF(_MARGIN, places['hitWords'], width,
+                              places['power'] - places['hitWords'] - 6),
+                       _LEFT | Qt.TextFlag.TextWordWrap, widget.hitWords())
     painter.setPen(widget.dimColor.Q)
     painter.drawText(QRectF(_MARGIN, places['aimWords'], width,
                             places['shoot'] - places['aimWords'] - _GAP),
@@ -83,41 +85,48 @@ class PaintShotPanel(AbstractPaintOp):
 
 class ShotPanel(PaintedWidget):
   """
-  ShotPanel subclasses 'PaintedWidget' and is where a shot is set up and
-  the game kept, beside the table, top to bottom: the 'heading', the
-  mode; in a game, the score, 'scoreRows', each a row of whether that
-  player is to play, his name and ball, points, innings, average and
-  best run; how the game stands, 'status'; the referee's last call,
-  'callWords'; the choices the rules give now, shown by 'showChoices':
-  'Break' or 'Let the other break' after a lag ('breakChosen'), 'Left
-  spot' or 'Right spot' while the balls lie as a game opens, the cue
-  ball on spot 4 or 5, on the left or the right of the head spot as the
-  player breaking sees it ('spotChosen', 4 or 5; 'showSpot' lights the
-  one it lies on), 'Respot' when the cue ball is frozen to another
-  ('respotAsked'); the cue ball, 'White' or
-  'Yellow', free in the sandbox ('cueFree'), 'cueChanged'; the ball the
-  camera turns round, 'Look from' 'White', 'Yellow' or 'Red', always
-  free, or the 'Ghost' while a mark is there ('setGhostAvailable'),
-  'lookName', 'lookChanged', the cue ball again whenever the cue ball
-  changes; the point struck, chosen on the ball's face, 'picker',
-  'Centre' taking the middle again; the 'power'; the point struck and
-  the power set here only while the full map shows ('setControlsLive',
-  the user: in the regular view they show what the keys and the
-  stroke's pull set, output only); 'ready' while a shot may be taken
-  (the stroke is the only way one is, the user); '▸▸ Fast', held down
-  to play the shot under way five times as fast ('fast'), greyed out
-  while none is ('setFastAvailable'); and, while a game is at its lag,
-  'Skip lag' ('skipAsked', 'setSkipAvailable'). The score, the
-  heading and the referee's call are kept ('scoreRows', 'heading',
-  'callWords') but shown on the club boards in the room, not here (the
-  user: the GUI too cluttered).
-  Looking from another ball than the cue ball, 'Mark' shows before
-  '▸▸ Fast', 'markAsked': a dry run on that ball, as a player lays the
-  cue on ball 2 to see the hit, greyed out unless 'ready'. In
-  keglebillard the choice is who lays out ('setChooseWords'); before
-  the lag 'To 400' steps the distance played to ('distanceAsked',
+  ShotPanel subclasses 'PaintedWidget' and is where a shot is set up,
+  beside the table, top to bottom: how the game stands, 'status'; the
+  choices the rules give now, shown by 'showChoices': 'Break' or 'Let
+  the other break' after a lag ('breakChosen'), 'Left spot' or 'Right
+  spot' while the balls lie as a game opens, the cue ball on spot 4 or
+  5, on the left or the right of the head spot as the player breaking
+  sees it ('spotChosen', 4 or 5; 'showSpot' lights the one it lies
+  on), 'Respot' when the cue ball is frozen to another
+  ('respotAsked'); the cue ball, 'White' or 'Yellow', free in the
+  sandbox ('cueFree'), 'cueChanged'; the ball the camera turns round,
+  'Look from' 'White', 'Yellow' or 'Red', always free, or the 'Ghost'
+  while a mark is there ('setGhostAvailable'), 'lookName',
+  'lookChanged', the cue ball again whenever the cue ball changes;
+  and, only while the full map shows ('setControlsLive'; the user: the
+  GUI too cluttered), the point struck, chosen on the ball's face,
+  'picker', said in words under it, 'Centre' taking the middle again,
+  and the 'power': in the regular view they are not on the panel, the
+  keys and the stroke's pull setting them. Then how the shot is
+  aimed, in words; and a last row of buttons: '▸▸ Fast', held down to
+  play the shot under way five times as fast ('fast'), greyed out
+  while none is ('setFastAvailable'); before it, looking from another
+  ball than the cue ball, 'Mark', 'markAsked': a dry run on that ball,
+  as a player lays the cue on ball 2 to see the hit, greyed out unless
+  'ready', a shot may be taken; and after it, while a game is at its
+  lag, 'Skip lag' ('skipAsked', 'setSkipAvailable'). No button takes
+  the shot: the stroke on the table is the only way one is taken (the
+  user). The heading, the score and the referee's call are kept as
+  data ('heading', 'scoreRows', 'callWords') and shown on the club
+  boards in the room, not here (the user: the GUI too cluttered).
+  In keglebillard the choice is who lays out ('setKegler' words it so;
+  'setChooseWords' words it as told), and the same two buttons, worded
+  'New layout' and 'Play on' by the window, are the right to a new
+  layout of the player at the table while he has it ('breakChosen'
+  True for the new layout; 'BilliardsWindow.layoutRight'); before the
+  lag 'To 400' steps the distance played to ('distanceAsked',
   'setDistance'); and with red in hand 'Place red' lets a drag put it
   down ('placeAsked', 'showPlacing').
+  Every row of buttons begins another line where the next button
+  would pass the panel's edge, as the longer languages' words make
+  them ('setWords'); and the panel is never allowed smaller than all
+  it shows needs ('neededHeight', which 'sizeHint' and
+  'minimumSizeHint' both keep to).
   """
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
@@ -131,8 +140,9 @@ class ShotPanel(PaintedWidget):
   __fallback_paddings_color__ = Color(37, 38, 42)
   __fallback_divider_color__ = Color(58, 61, 65)
   __fallback_dim_color__ = Color(140, 144, 152)
-  __fallback_call_color__ = Color(229, 192, 123)
   __fallback_width__ = 320  # pixels across
+  __fallback_height__ = 700  # pixels down, at the least
+  __fallback_tall__ = 800  # pixels down it asks for
   __fallback_power__ = 2.0  # m/s the panel opens at
   __ball_colors__ = {
     'white': Color(242, 236, 217),
@@ -152,6 +162,7 @@ class ShotPanel(PaintedWidget):
   __panel_kegler__: bool = False
   __panel_book__: Phrasebook = ENGLISH
   __panel_distance__: int = 400
+  __needed_height__: int = 0
 
   #  Public Variables
   boxModelOp = PaintBoxModel()
@@ -197,7 +208,6 @@ class ShotPanel(PaintedWidget):
   dividerColor: Field[Color] = Field()
   dimColor: Field[Color] = Field()
   fast: Field[bool] = Field()
-  callColor: Field[Color] = Field()
 
   #  Signals
   skipAsked = Signal()
@@ -251,18 +261,27 @@ class ShotPanel(PaintedWidget):
 
   @heading.GET
   def _getHeading(self, ) -> str:
+    """The 'heading' getter returns the game played and what it is
+    played to, as the window last told it: kept here, shown on the club
+    boards."""
     return self.__panel_heading__
 
   @status.GET
   def _getStatus(self, ) -> str:
+    """The 'status' getter returns how the game stands, the words at
+    the panel's top."""
     return self.__panel_status__
 
   @callWords.GET
   def _getCallWords(self, ) -> str:
+    """The 'callWords' getter returns the referee's last call: kept
+    here, shown on the club boards."""
     return self.__panel_call__
 
   @scoreRows.GET
   def _getScoreRows(self, ) -> tuple:
+    """The 'scoreRows' getter returns the score, a row each player:
+    kept here, shown on the club boards."""
     return self.__panel_rows__
 
   @dividerColor.GET
@@ -272,10 +291,6 @@ class ShotPanel(PaintedWidget):
   @dimColor.GET
   def _getDimColor(self, ) -> Color:
     return self.__fallback_dim_color__
-
-  @callColor.GET
-  def _getCallColor(self, ) -> Color:
-    return self.__fallback_call_color__
 
   @fast.GET
   def _getFast(self, ) -> bool:
@@ -341,11 +356,14 @@ class ShotPanel(PaintedWidget):
 
   @heading.SET
   def _setHeading(self, text: str) -> None:
+    """The 'heading' setter keeps the game played and what it is played
+    to; the panel paints none of it."""
     self.__panel_heading__ = text
-    self.update()
 
   @status.SET
   def _setStatus(self, text: str) -> None:
+    """The 'status' setter says how the game stands at the panel's top,
+    the parts below moving to make the room the words need."""
     if text == self.__panel_status__:
       return
     self.__panel_status__ = text
@@ -354,26 +372,32 @@ class ShotPanel(PaintedWidget):
 
   @callWords.SET
   def _setCallWords(self, text: str) -> None:
+    """The 'callWords' setter keeps the referee's last call; the panel
+    paints none of it."""
     self.__panel_call__ = text
-    self.update()
 
   @scoreRows.SET
   def _setScoreRows(self, rows: tuple) -> None:
-    """The 'scoreRows' setter shows the score so, none outside a game,
-    the parts below moving to make room."""
+    """The 'scoreRows' setter keeps the score, a row each player, none
+    outside a game; the panel paints none of it."""
     self.__panel_rows__ = tuple(rows)
-    self._place()
-    self.update()
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   #  PySide6 API  # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 
   def sizeHint(self, ) -> QSize:
-    return QSize(self.__fallback_width__, 800)
+    """The panel asks for its usual height, and for all it shows needs
+    ('neededHeight') where that is more: a layout takes this hint for
+    the least it may be given (the size policy of a 'PaintedWidget')."""
+    return QSize(self.__fallback_width__,
+                 max(self.__fallback_tall__, self.neededHeight()))
 
   def minimumSizeHint(self, ) -> QSize:
-    return QSize(self.__fallback_width__, 700)
+    """The panel is never smaller than all it shows needs
+    ('neededHeight'), nor than its least height."""
+    return QSize(self.__fallback_width__,
+                 max(self.__fallback_height__, self.neededHeight()))
 
   def resizeEvent(self, event: QResizeEvent) -> None:
     PaintedWidget.resizeEvent(self, event)
@@ -457,9 +481,10 @@ class ShotPanel(PaintedWidget):
 
   def showChoices(self, choices: tuple) -> None:
     """The 'showChoices' method shows the choices the rules give now,
-    any of 'choose', who breaks or lays out; 'spot', where; 'respot',
-    the cue ball frozen; 'distance', how far a keglebillard match is
-    played; 'red', red in hand put down; the others hidden."""
+    any of 'choose', who breaks or lays out, or in keglebillard a new
+    layout or playing on; 'spot', where; 'respot', the cue ball frozen;
+    'distance', how far a keglebillard match is played; 'red', red in
+    hand put down; the others hidden."""
     self.__panel_choices__ = tuple(choices)
     shown = {self.breakButton: 'choose' in choices,
              self.passButton: 'choose' in choices,
@@ -482,20 +507,27 @@ class ShotPanel(PaintedWidget):
 
   def setKegler(self, kegler: bool) -> None:
     """The 'setKegler' method has the panel speak of keglebillard's
-    balls, two whites, one marked, or of three-cushion's, white and
-    yellow."""
+    balls, two whites, one marked, and of who lays out after the lag,
+    or of three-cushion's, white and yellow, and of who breaks."""
     self.__panel_kegler__ = True if kegler else False
-    words = self.__panel_book__.said(
-      'button.marked' if kegler else 'button.yellow')
+    book = self.__panel_book__
+    words = book.said('button.marked' if kegler else 'button.yellow')
     self.yellowButton.text = words
     self.lookYellowButton.text = words
+    take, give = self._chooseKeys()
+    self.breakButton.text = book.said(take)
+    self.passButton.text = book.said(give)
     self.picker.ballColor = self.colourOf(self.__cue_name__)
     self._place()
     self.update()
 
   def setChooseWords(self, take: str, give: str) -> None:
-    """The 'setChooseWords' method words the lag winner's choice: to
-    'take' the first shot, or to 'give' it to the other."""
+    """The 'setChooseWords' method words the lag winner's choice as
+    told: to 'take' the first shot, or to 'give' it to the other; the
+    window words keglebillard's right to a new layout with it too, to
+    'take' the new layout or to 'give' it up and play on. The game
+    played and the language set word it anew ('setKegler',
+    'setWords')."""
     if (self.breakButton.text, self.passButton.text) == (take, give):
       return
     self.breakButton.text = take
@@ -527,25 +559,31 @@ class ShotPanel(PaintedWidget):
     self.spotFourButton.update()
     self.spotFiveButton.update()
 
-  def places(self, ) -> dict:
-    """The 'places' method returns how far down each painted part is:
-    the score, the status, the call, the cue ball's label, the point's
-    label, its words, and the aim's words."""
+  def places(self, across: int = None) -> dict:
+    """The 'places' method returns how far down each part of the panel
+    begins, in a panel 'across' pixels wide, as wide as it is if none
+    is given: the 'status'; the 'choices'; the cue ball's label and
+    buttons, 'cueLabel', 'cueButtons'; those of the ball looked from,
+    'lookLabel', 'lookButtons'; the point struck's label, face and
+    words and the power, 'hitLabel', 'picker', 'hitWords', 'power',
+    which take no room unless the full map shows; the aim's words,
+    'aimWords'; the last row of buttons, 'shoot'; and where it all
+    ends, 'end'."""
     out = {}
-    top = 16
+    top = _TOP
     out['status'] = float(top)
-    top += self._wordsHeight(self.__panel_status__, 2) + _GAP
+    top += self._wordsHeight(self.__panel_status__, 2, across) + _GAP
     out['choices'] = float(top)
     if self.__panel_choices__:
-      top += self._flowHeight(self._choiceButtons()) + _GAP
+      top += self._flowHeight(self._choiceButtons(), across) + _GAP
     out['cueLabel'] = float(top)
     top += _ROW
     out['cueButtons'] = float(top)
-    top += self._flowHeight(self._cueButtons()) + _GAP
+    top += self._flowHeight(self._cueButtons(), across) + _GAP
     out['lookLabel'] = float(top)
     top += _ROW
     out['lookButtons'] = float(top)
-    top += self._flowHeight(self._lookButtons()) + _GAP
+    top += self._flowHeight(self._lookButtons(), across) + _GAP
     out['hitLabel'] = float(top)
     if self.__controls_live__:
       top += _ROW
@@ -554,14 +592,22 @@ class ShotPanel(PaintedWidget):
       top += self.picker.sizeHint().height() + 6
     out['hitWords'] = float(top)
     if self.__controls_live__:
-      top += _ROW + 6
+      top += self._hitHeight(across) + 6
     out['power'] = float(top)
     if self.__controls_live__:
       top += self.powerSlider.sizeHint().height() + _GAP
     out['aimWords'] = float(top)
-    top += self._wordsHeight(self.aimWords(), 3) + _GAP
+    top += self._wordsHeight(self.aimWords(), 3, across) + _GAP
     out['shoot'] = float(top)
+    top += self._flowHeight(self._shootButtons(), across)
+    out['end'] = float(top)
     return out
+
+  def neededHeight(self, ) -> int:
+    """The 'neededHeight' method returns how many pixels down the
+    panel needs for all it shows now, at its least width: its last row
+    of buttons and a margin under it."""
+    return int(self.places(self.__fallback_width__)['end']) + _TOP
 
   def _choiceButtons(self, ) -> tuple:
     """Returns the choices' buttons shown now, left to right."""
@@ -579,11 +625,34 @@ class ShotPanel(PaintedWidget):
     return (self.lookWhiteButton, self.lookYellowButton,
             self.lookRedButton, self.lookGhostButton)
 
-  def _flow(self, buttons: tuple) -> list[tuple[int, int]]:
+  def _shootButtons(self, ) -> tuple:
+    """Returns the last row's buttons shown now, left to right: 'Mark'
+    while another ball than the cue ball is looked from, '▸▸ Fast',
+    and 'Skip lag' while a game is at its lag."""
+    return tuple(button for button in (
+      self.markButton, self.fastButton, self.skipButton)
+                 if not button.isHidden())
+
+  def _chooseKeys(self, ) -> tuple[str, str]:
+    """Returns the phrases wording the lag winner's choice in the game
+    played: who lays out in keglebillard, who breaks in
+    three-cushion."""
+    if self.__panel_kegler__:
+      return 'choose.layout', 'choose.give'
+    return 'choose.break', 'choose.pass'
+
+  def _across(self, across: int = None) -> int:
+    """Returns 'across', the pixels a panel measured is wide: the
+    panel's own width if none is given."""
+    return self.width() if across is None else across
+
+  def _flow(self, buttons: tuple,
+            across: int = None) -> list[tuple[int, int]]:
     """Returns where each of 'buttons' goes from the start of its row,
     ('left', 'down'), left to right, a new line begun where the next
-    would pass the panel's edge (the longer languages' words)."""
-    width = max(self.width() - 2 * _MARGIN, 120)
+    would pass the edge of a panel 'across' wide (the longer languages'
+    words)."""
+    width = max(self._across(across) - 2 * _MARGIN, 120)
     out, left, down, tall = [], 0, 0, 0
     for button in buttons:
       size = button.sizeHint()
@@ -594,21 +663,43 @@ class ShotPanel(PaintedWidget):
       tall = max(tall, size.height())
     return out
 
-  def _flowHeight(self, buttons: tuple) -> int:
+  def _flowHeight(self, buttons: tuple, across: int = None) -> int:
     """Returns how many pixels down 'buttons' take, as '_flow' lays
-    them."""
+    them in a panel 'across' wide."""
     if not buttons:
       return 0
+    flow = self._flow(buttons, across)
     return max(down + button.sizeHint().height()
-               for button, (_, down) in zip(buttons, self._flow(buttons)))
+               for button, (_, down) in zip(buttons, flow))
 
-  def _wordsHeight(self, text: str, rows: int) -> int:
-    """Returns how many pixels down 'text' takes, wrapped across the
-    panel, never fewer than 'rows' lines: the longer languages need
-    more."""
-    width = max(self.width() - 2 * _MARGIN, 1)
+  def _wordsHeight(self, text: str, rows: int, across: int = None) -> int:
+    """Returns how many pixels down 'text' takes, wrapped across a
+    panel 'across' wide, never fewer than 'rows' lines: the longer
+    languages need more."""
+    return max(rows * _ROW, self._wrappedHeight(text, across) + 4)
+
+  def _wrappedHeight(self, text: str, across: int = None) -> int:
+    """Returns how many pixels down the lines of 'text' are, wrapped
+    across a panel 'across' wide."""
+    width = max(self._across(across) - 2 * _MARGIN, 1)
     box = self.font.metrics.boundingRect(0, 0, width, 100000, _WRAP, text)
-    return max(rows * _ROW, box.height() + 4)
+    return box.height()
+
+  def _hitHeight(self, across: int = None) -> int:
+    """Returns how many pixels down the point struck takes in words in
+    a panel 'across' wide: the most any point takes, the middle's words
+    or those of a point off it both ways, so that nothing below, the
+    power least of all, moves as the point does; a row where one line
+    holds them, as in English."""
+    book = self.__panel_book__
+    share, comma = book.number(0.0, 2), book.said('join.comma')
+    texts = [book.said('hit.middle')]
+    for tall in ('hit.up', 'hit.down'):
+      for wide in ('hit.right', 'hit.left'):
+        texts.append(comma.join((book.said(tall, share),
+                                 book.said(wide, share))))
+    return max(_ROW, *(self._wrappedHeight(text, across)
+                       for text in texts))
 
   def setControlsLive(self, live: bool) -> None:
     """The 'setControlsLive' method shows the point struck, its words
@@ -639,8 +730,9 @@ class ShotPanel(PaintedWidget):
     button.update()
 
   def setSkipAvailable(self, available: bool) -> None:
-    """The 'setSkipAvailable' method shows 'Skip lag' beside '▸▸ Fast',
-    while a game is at its lag, or hides it."""
+    """The 'setSkipAvailable' method shows 'Skip lag' after '▸▸ Fast',
+    beside it where the row has the room, while a game is at its lag,
+    or hides it."""
     self.skipButton.setVisible(True if available else False)
     self._place()
 
@@ -652,11 +744,12 @@ class ShotPanel(PaintedWidget):
   def setWords(self, book: Phrasebook) -> None:
     """The 'setWords' method words the panel in 'book's language: its
     buttons, the power, the labels and the words painted between them;
-    the lag winner's choice is worded by 'setChooseWords'."""
+    the lag winner's choice as the game played has it ('setKegler')."""
     self.__panel_book__ = book
     yellow = 'button.marked' if self.__panel_kegler__ else 'button.yellow'
-    texts = ((self.breakButton, 'choose.break'),
-             (self.passButton, 'choose.pass'),
+    take, give = self._chooseKeys()
+    texts = ((self.breakButton, take),
+             (self.passButton, give),
              (self.spotFourButton, 'panel.left'),
              (self.spotFiveButton, 'panel.right'),
              (self.respotButton, 'panel.respot'),
@@ -684,17 +777,18 @@ class ShotPanel(PaintedWidget):
 
   def hitWords(self, ) -> str:
     """The 'hitWords' method says the point struck: how far up or down
-    and right or left of the middle, a share of the radius."""
+    and right or left of the middle, a share of the radius, written as
+    the language writes a number ('Phrasebook.number')."""
     top, side, book = self.top, self.side, self.__panel_book__
     if abs(top) < 0.005 and abs(side) < 0.005:
       return book.said('hit.middle')
     parts = []
     if abs(top) >= 0.005:
       way = 'hit.up' if top > 0.0 else 'hit.down'
-      parts.append(book.said(way, '%.2f' % abs(top)))
+      parts.append(book.said(way, book.number(abs(top), 2)))
     if abs(side) >= 0.005:
       way = 'hit.right' if side > 0.0 else 'hit.left'
-      parts.append(book.said(way, '%.2f' % abs(side)))
+      parts.append(book.said(way, book.number(abs(side), 2)))
     return book.said('join.comma').join(parts)
 
   def aimWords(self, ) -> str:
@@ -714,12 +808,15 @@ class ShotPanel(PaintedWidget):
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 
   def _place(self, ) -> None:
-    """Places the parts top to bottom, as 'places' says."""
+    """Places the parts top to bottom, as 'places' says, each row of
+    buttons as '_flow' lays it; and tells the layout the panel is in
+    when the height it needs has changed."""
     places = self.places()
     width = max(self.width() - 2 * _MARGIN, 120)
     for name, buttons in (('choices', self._choiceButtons()),
                           ('cueButtons', self._cueButtons()),
-                          ('lookButtons', self._lookButtons())):
+                          ('lookButtons', self._lookButtons()),
+                          ('shoot', self._shootButtons())):
       row = int(places[name])
       for button, (left, down) in zip(buttons, self._flow(buttons)):
         size = button.sizeHint()
@@ -734,15 +831,10 @@ class ShotPanel(PaintedWidget):
     height = self.powerSlider.sizeHint().height()
     self.powerSlider.setGeometry(_MARGIN, int(places['power']), width,
                                  height)
-    mark = self.markButton.sizeHint()
-    fast, skip = self.fastButton.sizeHint(), self.skipButton.sizeHint()
-    row, left = int(places['shoot']), _MARGIN
-    if not self.markButton.isHidden():
-      self.markButton.setGeometry(left, row, mark.width(), mark.height())
-      left += mark.width() + 8
-    self.fastButton.setGeometry(left, row, fast.width(), mark.height())
-    left += fast.width() + 8
-    self.skipButton.setGeometry(left, row, skip.width(), mark.height())
+    needed = self.neededHeight()
+    if needed != self.__needed_height__:
+      self.__needed_height__ = needed
+      self.updateGeometry()
 
   def _showMark(self, ) -> None:
     """Shows 'Mark' while another ball than the cue ball is looked from,

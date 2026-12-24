@@ -26,6 +26,8 @@ WORDS = {
   'button.ghost': 'Fantôme',
   'join.and': ' et ',
   'join.comma': ', ',
+  #  The mark before a number's decimals ('Phrasebook.number').
+  'decimal': ',',
   'player': 'Joueur {0}',
   #  The cushions, the floor, and counting them.
   'cushion.left': 'la grande bande gauche',
@@ -57,11 +59,15 @@ WORDS = {
   'call.missed': 'Pas de point : sans toucher {0} ({1})',
   'call.short': 'Pas de point : {0} avant {1} ({2})',
   'call.point': 'Point : {0} avant {1} ({2})',
+  #  No call: a shot the engine could not play, let go.
+  'call.failed': ('Non joué : le programme a échoué sur ce coup. Les '
+                  'billes sont comme avant le coup.'),
   #  The lag.
   'lag.touched': 'a touché {0}',
   'lag.near': ('est allée à la petite bande proche avant la plus '
                'éloignée'),
   'lag.far': 'a touché {0} fois la petite bande la plus éloignée',
+  'lag.short': "n'a pas atteint la petite bande la plus éloignée",
   'lag.both': 'Les deux tirages sont fautifs : tirage à refaire ({0})',
   'lag.fault': '{0} gagne le tirage à la bande : {1} {2} ({3})',
   'lag.tie': 'Tirage à égalité : tirage à refaire ({0})',
@@ -112,13 +118,23 @@ WORDS = {
   'heading.carom': 'Partie en {0}',
   'heading.sets': 'Partie en {0}, set {1}',
   'heading.kegler': 'Quilles en {0}',
-  'status.lag': '{0} : {1} prépare le coup.',
-  'status.hand': ("{0} Rouge en main : Placer la rouge, puis la glisser à "
-                  "moins d'un quart de l'une des petites bandes."),
+  'status.setting': '{0}. {1} prépare le coup.',
+  'status.placing': ("{0}. Rouge en main : Placer la rouge, puis la "
+                     "glisser à moins d'un quart de l'une des petites "
+                     "bandes."),
+  'status.frozen': ('{0}. La rouge est collée à une bille ({1}) : '
+                    'Nouvelle mise en place, ou Continuer avec les '
+                    'billes telles quelles.'),
+  'status.waiting': ('{0}. Une blanche est dans une blouse, la rouge sur '
+                     'sa mouche ({1}) : Nouvelle mise en place, ou '
+                     'Continuer, et elle revient dès que la mouche est '
+                     'libre.'),
   'choose.break': 'Commencer',
   'choose.pass': "Laisser l'autre commencer",
   'choose.layout': 'Mise en place',
   'choose.give': "Laisser l'autre la faire",
+  'choose.anew': 'Nouvelle mise en place',
+  'choose.lie': 'Continuer',
   'fling.gone': ('Débogage : quille {0} lancée, évaporée au-dessus de la '
                  'bande.'),
   'fling.stayed': 'Débogage : quille {0} lancée, toujours sur le billard.',

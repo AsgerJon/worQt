@@ -42,22 +42,26 @@ carambole first: the table and its balls, needing no Qt;
   pins moved together, through their hits stepped in one compiled
   kernel, and a shot of them played at once and sampled.
 - KegleTable, KegleShot, Streak, KegleCall, KegleReferee, KegleMatch,
-  DISTANCES: keglebillard, the second game, as Den Danske Billard
-  Union's rules have it: the table with pockets, pins and spots, the
-  referee's calls, and the match to a distance of 200 to 800.
+  DISTANCES, KEGLE_PHASES, PIN_POINTS, RED_POINTS: keglebillard, the
+  second game, as Den Danske Billard Union's rules have it: the table
+  with pockets, pins and spots, the referee's calls, 'PIN_POINTS' a pin
+  a white topples and 'RED_POINTS' for red meeting both whites, and the
+  match to a distance of 200 to 800, through its 'KEGLE_PHASES'.
 - Cue: the stick, just another cushion, one that moves: striking a ball
   at a point on its face, squirting it off the stick's line; 'sent'
   sends it along a line as a player aims.
-- Unfolded, Crossing, Hit, Fan: the table unfolded, every cushion a
+- Unfolded, Crossing, Hit, Fan, Run: the table unfolded, every cushion a
   mirror into a copy of it; English as an arc across the copies, where
-  it crosses a cushion's line; where it first meets a ball; and the fan
-  of where the two may go then.
+  it crosses a cushion's line; where it first meets a ball; the fan of
+  where the two may go then; and a 'Run', a shot as the engine played
+  it, every ball's way unfolded.
 - Rules, Shot, Call, Referee: three-cushion judged as the FFB's Code
   sportif carambole has it; 'FROZEN', how near is touching.
 - Match, PHASES: a match between two players, the lag, innings, runs,
   the equalizing inning, sets.
-- prismMesh, tableMeshes, diamondMesh: the table's cushions, woodwork
-  and diamonds as triangles, after the tables of Søren Søgaard.
+- prismMesh, tableMeshes, diamondMesh, latheMesh: the table's cushions,
+  woodwork and diamonds as triangles, after the tables of Søren
+  Søgaard, and a solid of revolution's, a pin's or the cue's.
 - Phrasebook, ENGLISH: the words the billiards speak, in English,
   Danish, French, Korean or Flemish; the referees and matches word
   their calls in the language of the book they are given.

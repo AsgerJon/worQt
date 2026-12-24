@@ -17,6 +17,8 @@ from ._carom_table import Ball
 #  about the right, the forward and the up axes.
 Stroke = tuple[float, float, float, float, float]
 
+_STEPS = 20  # the fewest steps a contact is followed in
+
 
 class Cue(NamedTuple):
   """
@@ -50,6 +52,12 @@ class Cue(NamedTuple):
   a stroke is followed. A stroke goes as the cue's speed, so it is
   followed once a point at a speed of one and scaled. None of the
   values is known well: they are to be balanced against real strokes.
+  A cue a stroke cannot be followed with is refused as it first
+  strikes, a 'ValueError' naming the value: the weights, the end and
+  the contact time are above nought, 'liveliness' above nought and at
+  most one, 'grip' not below nought, and 'step' fine enough to follow
+  the contact in twenty steps at least (five steps are 5 % off, two
+  double the speed).
   """
 
   weight: float = 510.0
@@ -69,7 +77,9 @@ class Cue(NamedTuple):
 
   def hitOf(self, top: float, side: float) -> tuple[float, float]:
     """The 'hitOf' method returns the point struck, 'top' and 'side', a
-    share of the radius each, drawn in to 'limit' if past it."""
+    share of the radius each, drawn in to 'limit' if past it; raises
+    for a cue no stroke can be followed with ('_refused')."""
+    _refused(self)
     off = math.hypot(top, side)
     if off <= self.limit:
       return top, side
@@ -183,7 +193,9 @@ def _strokeOf(cue: Cue, top: float, side: float) -> Stroke:
   """Returns the ball after 'cue' strikes it at 'top' and 'side' at a
   speed of one, followed step by step: the ball of radius one and
   weight one, in the shooter's axes, right, forward and up. The ball's
-  press into the slate, or its hop off it, is let go at the end."""
+  press into the slate, or its hop off it, is let go at the end. Raises
+  for a cue it cannot follow ('_refused')."""
+  _refused(cue)
   back = math.sqrt(max(1.0 - top * top - side * side, 0.0))
   point = (side, -back, top)
   normal = (-side, back, -top)
@@ -212,6 +224,29 @@ def _strokeOf(cue: Cue, top: float, side: float) -> Stroke:
     if pressed and given <= 0.0:
       break
   return speed[0], speed[1], spin[0], spin[1], spin[2]
+
+
+def _refused(cue: Cue) -> None:
+  """Raises a 'ValueError' naming the value of 'cue' a stroke cannot be
+  followed with, if there is one: a weight, the end's or the contact
+  time not above nought, a liveliness not above nought or past one, a
+  grip below nought, or a step not above nought or too coarse to follow
+  the contact in '_STEPS' steps."""
+  for name in ('weight', 'ballWeight', 'endMass', 'contact', 'step'):
+    value = getattr(cue, name)
+    if not value > 0.0:
+      raise ValueError("a cue's '%s' is above nought, not %r" % (
+        name, value))
+  if not 0.0 < cue.liveliness <= 1.0:
+    raise ValueError("a cue's 'liveliness' is above nought and at most "
+                     "one, not %r" % (cue.liveliness,))
+  if not cue.grip >= 0.0:
+    raise ValueError("a cue's 'grip' is not below nought, not %r" % (
+      cue.grip,))
+  if cue.step * _STEPS > cue.contact:
+    raise ValueError("a cue's 'step' follows its contact of %r s in %d "
+                     "steps at least, which %r s does not" % (
+                       cue.contact, _STEPS, cue.step))
 
 
 def _pointSpeed(speed: list, spin: list, point: tuple) -> list:

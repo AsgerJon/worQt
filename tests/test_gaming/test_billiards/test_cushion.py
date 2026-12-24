@@ -3,7 +3,9 @@ TestCushion covers a single ball off the cushions, through 'Motion':
 up to 2.5 m/s straight in, as Mathavan et al. (2010) have it, their
 rigid cushion's way out and speed to within a degree and 2 %; past it,
 a ball near square pulled squarer the harder it comes (the user), never
-past square, a ball at a wide angle as before; and as the user, who
+past square, a ball at a wide angle as before, the pull the steps
+through hits give being 'Cushion.squaringOf' of the push, one
+definition; and as the user, who
 plays, taught it: rolled straight in, it comes straight
 back; rolled in at 45 degrees it comes out flatter than a mirror would
 send it, its top spin steering it; running side spin flattens it more,
@@ -16,7 +18,12 @@ al. decide, for now: the user has seen one leave faster); slow, with
 heavy top spin, it
 hits the same cushion again; a ball resting against a cushion stays as
 it is; a hard ball keeps to the table, its energy never rising, and
-comes to rest; into a corner, it comes back out.
+comes to rest; into a corner, it comes back out. A ball a hair off a
+cushion, leaving it, is seen coming back when its spin turns it round;
+the energy counted in a cushion's spring is what the spring gives
+back; and a ball the felt pushes back into a cushion is pushed back
+once, not for ever. Should a glide ever leave a moving ball sunk into a
+cushion, a contact missed, it raises.
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen
@@ -26,7 +33,8 @@ import math
 
 from worQt.gaming.billiards import STILL, Ball, Cloth, Cushion, Motion
 from worQt.gaming.billiards import mathavanRebound
-from worQt.gaming.billiards._motion import Hits
+from worQt.gaming.billiards._motion import Hits, Touch, _fixedOf
+from worQt.gaming.billiards._motion import _nosePushed
 
 from . import BilliardsTest, aroundContact, ballAt, rolledOn
 
@@ -141,6 +149,48 @@ class TestCushion(BilliardsTest):
     self.assertEqual(Cushion().squaringOf(2500.0, 300.0), 0.0)
     self.assertGreater(Cushion().squaringOf(5000.0, 300.0),
                        Cushion().squaringOf(5000.0, 1500.0))
+
+  def test_squaring_one_definition(self) -> None:
+    """The pull square the steps through hits give a ball in a step is
+    'Cushion.squaringOf' of the cushion's push that step, for the speed
+    the ball came at straight in, as the spring's energy and its speed
+    now tell it, and its speed along the cushion: the numbers the
+    steps keep ready say what the definition says, along the cushion
+    only, against the ball's way along it; nought up to 2.5 m/s
+    straight in."""
+    cushion, fixed = MOTION.cushion, _fixedOf(MOTION)
+    plain = _fixedOf(Motion(
+      MOTION.table, MOTION.cloth,
+      Cushion(*cushion[:6], 0.0, *cushion[7:]), MOTION.carom))
+    drop, step = RADIUS - MOTION.table.nose, cushion.step
+    storing = cushion.stiffening + 1.0
+    pulls = []
+    for speed, angle, given in ((6000.0, 6.0, 2.0), (4000.0, 12.0, 0.5),
+                                (3000.0, -2.0, 4.0), (6000.0, 30.0, 1.0),
+                                (9000.0, 18.0, 3.0), (2000.0, 6.0, 1.0)):
+      a = math.radians(angle)
+      away = math.sqrt((RADIUS - given) ** 2 - drop * drop)
+      vx, vy = -speed * math.cos(a), speed * math.sin(a)
+      ball = Ball('white', away, 1000.0, STILL, vx, vy, -vy / RADIUS,
+                  vx / RADIUS, 0.0)
+      squared, bare = list(ball), list(ball)
+      _nosePushed(squared, away, 1.0, 0.0, step, fixed, 0.0)
+      _nosePushed(bare, away, 1.0, 0.0, step, plain, 0.0)
+      giving = -away * vx / (RADIUS - given)
+      push = (cushion.stiffness() * given ** cushion.stiffening
+              + cushion.damping() * giving)
+      stored = cushion.stiffness() / storing * given ** storing
+      comes = math.sqrt(giving * giving + 2.0 * stored) * RADIUS / REACH
+      along = bare[5]
+      wanted = cushion.squaringOf(comes, along) * push * step
+      pull = (bare[5] - squared[5]) * math.copysign(1.0, along)
+      self.assertLess(abs(pull - wanted), 1e-9 * wanted + 1e-11)
+      self.assertEqual(squared[4], bare[4])
+      self.assertEqual(squared[6:9], bare[6:9])
+      pulls.append(pull)
+    self.assertEqual(pulls[-1], 0.0)
+    self.assertGreater(min(pulls[:-1]), 1e-4)
+    self.assertGreater(pulls[0], 20.0 * pulls[3])
 
   def test_straight_back(self) -> None:
     """Rolled straight in, a ball comes straight back, never leaving
@@ -287,3 +337,100 @@ class TestCushion(BilliardsTest):
     self.assertGreater(balls[0].vx, 0.0)
     self.assertGreater(balls[0].vy, 0.0)
     self.assertLess(abs(balls[0].x - balls[0].y), 3.0)
+
+  def test_leaving_within_touch(self) -> None:
+    """A ball a hair off a cushion, nearer than counts as apart, and
+    moving out of it, touches nothing; but its slide turning it round,
+    it is seen coming back: the glide ends as it presses the cushion,
+    logged, not somewhere past the nose; at the left cushion from any
+    hair off and at any speed, and at each of the other three. One
+    rolling out is not seen coming back, as it does not."""
+    width, length = MOTION.table.width, MOTION.table.length
+    grid = tuple((gap, speed) for gap in (0.0, 5e-7, 1e-6, 2e-6)
+                 for speed in (1.0, 50.0, 300.0))
+    few = ((0.0, 50.0), (5e-7, 300.0), (2e-6, 1.0))
+    sides = (('left', REACH, 1400.0, 1.0, 0.0, grid),
+             ('right', width - REACH, 1400.0, -1.0, 0.0, few),
+             ('foot', 700.0, REACH, 0.0, 1.0, few),
+             ('head', 700.0, length - REACH, 0.0, -1.0, few))
+    for name, x, y, ix, iy, cases in sides:
+      touch = Touch('cushion', 'white', name)
+      for gap, speed in cases:
+        ball = Ball('white', x + gap * ix, y + gap * iy, STILL,
+                    speed * ix, speed * iy, 3000.0 * iy / RADIUS,
+                    -3000.0 * ix / RADIUS, 0.0)
+        self.assertFalse(MOTION.touching(ball))
+        self.assertIsNotNone(MOTION.hitTime(ball, 'sliding', 10.0))
+        glide = MOTION.glided((ball,), 10.0)
+        after = glide.after[0]
+        self.assertEqual(glide.touches, (touch,))
+        self.assertLess(abs((after.x - x) * ix + (after.y - y) * iy), 1e-6)
+        self.assertTrue(MOTION.touching(after))
+        balls, log = (ball,), []
+        for _ in range(100):
+          balls, began = MOTION.played(balls, 0.01)
+          log.extend(began)
+          inside = (balls[0].x - x) * ix + (balls[0].y - y) * iy
+          self.assertGreater(inside, -2.0)
+        self.assertEqual(log[0], touch)
+    out = Ball('white', REACH + 5e-7, 1400.0, STILL, 300.0, 0.0, 0.0,
+               300.0 / RADIUS, 0.0)
+    lasts = MOTION.cloth.phaseTime(out, 'rolling', RADIUS)
+    self.assertIsNone(MOTION.hitTime(out, 'rolling', lasts))
+    self.assertEqual(MOTION.glided((out,), 10.0).touches, ())
+
+  def test_energy_through_a_hit(self) -> None:
+    """On a cushion and a cloth that lose nothing, a ball straight in
+    has the same energy all through the hit, the cushion's spring
+    counted as it pushes: along its fixed line."""
+    lossless = Motion(MOTION.table, Cloth(0.0, 0.0, 2.027, 9810.0, 0.0),
+                      Cushion(1.0, 6.0, 2000.0, 0.0, 1.0, 1e-5, 0.0),
+                      MOTION.carom)
+    for speed in (2000.0, 5000.0, 8000.0):
+      ball = Ball('white', REACH, 1000.0, STILL, -speed, 0.0, 0.0,
+                  -speed / RADIUS, 0.0)
+      start = lossless.energyOf((ball,))
+      hits, deepest = Hits(lossless, (ball,), True), 0.0
+      while not hits.over:
+        balls = hits.run(0.0001, True)[0]
+        energy = lossless.energyOf(balls)
+        self.assertLess(abs(energy / start - 1.0), 0.005)
+        deepest = max(deepest, REACH - balls[0].x)
+      self.assertGreater(deepest, 5.0)
+      self.assertLess(abs(hits.balls()[0].vx / speed - 1.0), 1e-4)
+
+  def test_rolled_back_once(self) -> None:
+    """A ball stopping a hair off a cushion is pushed back into it by
+    the felt, comes off it slower than the felt's push, and rests: the
+    push is given once, not anew each time the ball comes off."""
+    slow = MOTION.cloth.rollingDecay()
+    for clear in (0.05, 0.3, 1.0):
+      speed = math.sqrt(2.0 * slow * (clear - 0.02))
+      ball = Ball('white', REACH + 0.02, 1000.0, STILL, speed, 0.0, 0.0,
+                  speed / RADIUS, 0.0)
+      after, log = MOTION.played((ball,), 2.0)
+      self.assertEqual(MOTION.cloth.phaseOf(after[0], RADIUS), 'still')
+      self.assertFalse(MOTION.inContact(after))
+      self.assertEqual(set(log), {Touch('cushion', 'white', 'left')})
+      self.assertLessEqual(len(log), 2)
+      self.assertTrue(after[0].settling)
+      self.assertGreater(after[0].x, REACH)
+      self.assertLess(after[0].x, REACH + 2.0)
+
+  def test_missed_contact_raises(self) -> None:
+    """A glide ends as a ball touches a cushion; one that leaves a
+    moving ball sunk into a cushion has missed the contact, and raises,
+    naming the ball, rather than play on: shown on a motion made blind
+    to its cushions. A ball lying still there raises nothing."""
+    self.addCleanup(setattr, Motion, 'hitTime', Motion.hitTime)
+    Motion.hitTime = lambda motion, ball, phase, span: None
+    rolling = ballAt('white', REACH + 50.0, 1000.0, -500.0, 0.0, 0.0,
+                     -500.0 / RADIUS, 0.0)
+    with self.assertRaises(RuntimeError) as caught:
+      MOTION.glided((rolling,), 1.0)
+    self.assertIn('white', str(caught.exception))
+    self.assertIn('left cushion', str(caught.exception))
+    near = MOTION.glided((rolling,), 0.09)
+    self.assertGreater(near.after[0].x, REACH)
+    lying = Ball('red', REACH - 3.0, 1000.0)
+    self.assertEqual(MOTION.glided((lying,), 1.0).after, (lying,))

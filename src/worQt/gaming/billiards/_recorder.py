@@ -28,7 +28,10 @@ STATE = 12
 #  in the balls' names, -1 for none.
 PIN_STATE = 10
 
-_DUE = 1e-9  # s: a sample due this little after now is taken now
+#  A sample due this little after now is taken now: a share of a second
+#  where a shot is played ('stretches'), of a sample where a moment is
+#  looked up in one recorded ('ballsAt', 'pinsAt').
+_DUE = 1e-9
 
 
 class Stretch(NamedTuple):
@@ -37,8 +40,11 @@ class Stretch(NamedTuple):
   number of its first sample; 'states', its samples, an array of
   samples by balls by 'STATE'; 'touches', the contacts beginning in it,
   each its time and its 'Touch'; whether the shot is 'over' with it,
-  every ball at rest; and in keglebillard the pins' samples, 'pins', an
-  array of samples by pins by 'PIN_STATE'.
+  every ball at rest or the recorder's 'longest' reached, the balls
+  then as they still move; and in keglebillard the pins' samples,
+  'pins', an array of samples by pins by 'PIN_STATE'. Two stretches are
+  equal when they are the same in all of it, the samples number for
+  number; a stretch cannot be hashed.
   """
 
   first: int
@@ -46,6 +52,22 @@ class Stretch(NamedTuple):
   touches: tuple
   over: bool
   pins: numpy.ndarray = None
+
+  # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+  #  Python API   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+  # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+
+  def __eq__(self, other: object) -> bool:
+    """The '__eq__' method tells whether 'other' is a stretch the same
+    as this one in all of it, the samples number for number."""
+    return _sameAs(self, other)
+
+  def __ne__(self, other: object) -> bool:
+    """The '__ne__' method tells the opposite of '__eq__': a tuple's
+    own would ask the samples for their truth and raise."""
+    return False if _sameAs(self, other) else True
+
+  __hash__ = None
 
 
 class Recording(NamedTuple):
@@ -56,7 +78,9 @@ class Recording(NamedTuple):
   contacts in 'touches', each its time and its 'Touch'; whether it is
   'over', all of it there; and in keglebillard the pins' samples in
   'pinParts', one array a stretch beside 'parts'. It never changes:
-  'joined' returns it with a stretch more.
+  'joined' returns it with a stretch more. Two recordings are equal
+  when they are the same in all of it, the samples number for number
+  and cut into the same stretches; a recording cannot be hashed.
 
   'ballsAt' gives the balls at any moment there is a sample for,
   between two samples in a straight line, their turns blended; past the
@@ -72,6 +96,22 @@ class Recording(NamedTuple):
   touches: tuple = ()
   over: bool = False
   pinParts: tuple = ()
+
+  # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+  #  Python API   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+  # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+
+  def __eq__(self, other: object) -> bool:
+    """The '__eq__' method tells whether 'other' is a recording the
+    same as this one in all of it, the samples number for number."""
+    return _sameAs(self, other)
+
+  def __ne__(self, other: object) -> bool:
+    """The '__ne__' method tells the opposite of '__eq__': a tuple's
+    own would ask the samples for their truth and raise."""
+    return False if _sameAs(self, other) else True
+
+  __hash__ = None
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   #  PUBLIC METHODS   # # # # # # # # # # # # # # # # # # # # # # # # # # # #
@@ -160,12 +200,15 @@ class Recording(NamedTuple):
 
   def lastPins(self, ) -> numpy.ndarray:
     """The 'lastPins' method returns the pins at the last sample, pins by
-    'PIN_STATE': at rest, once the recording is over."""
+    'PIN_STATE': as the shot leaves them, once the recording is over; a
+    pin may still be moving then, down for good (only the balls must
+    settle), or because the recorder cut the shot at its 'longest'."""
     return self.pinsAt(self.known())
 
   def last(self, ) -> tuple[Ball, ...]:
     """The 'last' method returns the balls at the last sample: at rest,
-    once the recording is over."""
+    once the recording is over, unless the recorder cut the shot at its
+    'longest': then as they still moved."""
     if not self.parts:
       return ()
     return tuple(_ballOf(name, row) for name, row in zip(
@@ -177,11 +220,6 @@ class Recording(NamedTuple):
     return tuple(ball for ball in self.ballsAt(0.0)
                  if any((ball.vx, ball.vy, ball.wx, ball.wy, ball.wz)))
 
-  def _pinsOf(self, index: int) -> numpy.ndarray:
-    """Returns the pins in sample 'index', pins by 'PIN_STATE'."""
-    part = bisect.bisect_right(self.starts, index) - 1
-    return self.pinParts[part][index - self.starts[part]]
-
   def touchesOf(self, ) -> tuple:
     """The 'touchesOf' method returns the contacts, each a 'Touch', in
     the order they began."""
@@ -189,12 +227,25 @@ class Recording(NamedTuple):
 
   def timeOf(self, count: int) -> float:
     """The 'timeOf' method returns when the first 'count' contacts had
-    all begun: nought for none, the end for more than there are."""
+    all begun: nought for none, never, 'math.inf', for more than there
+    are."""
     if count <= 0:
       return 0.0
     if count > len(self.touches):
       return math.inf
     return self.touches[count - 1][0]
+
+  # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+  #  PRIVATE METHODS  # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+  # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+
+  def _pinsOf(self, index: int) -> numpy.ndarray:
+    """Returns the pins in sample 'index', pins by 'PIN_STATE': none by
+    'PIN_STATE' where the shot was recorded with no pins set up, whose
+    samples are empty rows."""
+    part = bisect.bisect_right(self.starts, index) - 1
+    pins = self.pinParts[part][index - self.starts[part]]
+    return numpy.reshape(pins, (-1, PIN_STATE))
 
 
 class Recorder(NamedTuple):
@@ -207,11 +258,16 @@ class Recorder(NamedTuple):
   The steps through hits are whole, never cut short, and one 'Hits'
   follows each run of hits through all its samples, so the samples do
   not change the shot: it is the one 'Motion.played' gives over its
-  whole length at once, whatever the rate. Between hits the samples are
-  taken on the cloth exactly; through a hit, as the step that reaches
-  each one ends, a hair later at most. A contact beginning on the cloth
-  is timed exactly; one beginning through a hit, at the next sample, a
-  sample's time later at most. The last sample is the balls at rest.
+  whole length at once, whatever the rate; but a contact there already
+  as the shot begins, a ball struck into what it lies against, is
+  logged at its start, which 'played', made to go on from any moment,
+  leaves out. Between hits the samples are taken on the cloth exactly;
+  through a hit, as the step that reaches each one ends, a hair later
+  at most. A contact beginning on the cloth is timed exactly; one
+  beginning through a hit, at the next sample, a sample's time later at
+  most. The last sample is the balls at rest, or, a shot cut at
+  'longest', as they still move: nothing but the balls themselves tells
+  the two apart ('resting').
   """
 
   motion: Motion = Motion()
@@ -239,6 +295,8 @@ class Recorder(NamedTuple):
     radius, every = self.motion.table.radius, 1.0 / self.rate
     balls, passed, hits = tuple(balls), 0.0, None
     rows, touches, count, first = [], [], 0, 0
+    touches.extend((0.0, touch) for touch in sorted(
+      motion.touchesOf(balls)))
     while True:
       while count * every <= passed + _DUE:
         rows.append(_rowsOf(balls))
@@ -283,6 +341,28 @@ class Recorder(NamedTuple):
     for stretch in self.stretches(balls):
       recording = recording.joined(stretch)
     return recording
+
+
+def _sameAs(one: tuple, other: object) -> bool:
+  """Returns whether 'other' is of the class of 'one', a 'Stretch' or a
+  'Recording', and the same as it field for field."""
+  if type(other) is not type(one):
+    return False
+  return all(_same(mine, theirs) for mine, theirs in zip(one, other))
+
+
+def _same(one: object, other: object) -> bool:
+  """Returns whether 'one' and 'other', each a field of a 'Stretch' or
+  a 'Recording' or an item of one, are the same: arrays number for
+  number, tuples item for item, anything else as it compares."""
+  arrays = [isinstance(item, numpy.ndarray) for item in (one, other)]
+  if any(arrays):
+    return True if all(arrays) and numpy.array_equal(one, other) else False
+  if isinstance(one, tuple) and isinstance(other, tuple):
+    if len(one) != len(other):
+      return False
+    return all(_same(mine, theirs) for mine, theirs in zip(one, other))
+  return True if one == other else False
 
 
 def _rowsOf(balls: tuple[Ball, ...]) -> list:

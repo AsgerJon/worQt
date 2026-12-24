@@ -15,6 +15,10 @@ from ._referee import Referee, Rules
 
 PIN_POINTS = 2  # each pin a white topples (3.4)
 RED_POINTS = 4  # red meeting both whites, 'rødt' (3.5)
+#  DDBU's paragraphs a lag's call cites: the nearest winning (2.1), the
+#  whites level or meeting on the way, played again (2.3), and a ball
+#  losing the choice by what it touched (2.4).
+LAG_WON, LAG_AGAIN, LAG_FAULT = '2.1', '2.3', '2.4'
 
 
 class KegleShot(NamedTuple):
@@ -83,7 +87,11 @@ class KegleReferee(NamedTuple):
   user), pins a second time running without a ball in a
   cushion, red alone counting as a cushion (5.11), and red a third time
   running without pins (5.12). It calls them in the language of its
-  'book', the paragraphs the same in every one.
+  'book', the paragraphs the same in every one. A fallen pin is
+  credited to one of the three balls: one credited to anything else is
+  refused loudly, never counted as a white's. 'lagCall' judges a lag as
+  three-cushion's referee does (the user), on this table, citing DDBU's
+  section 2.
   """
 
   table: KegleTable = KegleTable()
@@ -97,7 +105,7 @@ class KegleReferee(NamedTuple):
     """The 'call' method calls 'shot', the series standing as 'streak'
     before it."""
     red = self.madeRed(shot)
-    pins = sum(1 for _, ball in shot.fallen if ball != 'red')
+    pins = self._whitePins(shot)
     foul = self._foul(shot, streak, red, pins)
     book = self.book
     if foul is not None:
@@ -117,13 +125,21 @@ class KegleReferee(NamedTuple):
                      after)
 
   def lagCall(self, touches: tuple, after: tuple) -> tuple[str, str]:
-    """The 'lagCall' method judges a lag, exactly as in carom (the
-    user), 'Referee.lagCall': white and yellow each to the far cushion
-    once and back, nearest the near cushion winning; a ball touching
-    anything else, a long cushion, a ball, a pin or a pocket, loses
-    (2.4); the yellow spoken of as the marked white."""
-    referee = Referee(Rules(), Motion(), self.book.kegler())
-    return referee.lagCall(touches, after)
+    """The 'lagCall' method judges a lag on this table, exactly as in
+    carom (the user), 'Referee.lagCall': white and yellow each to the
+    far cushion once and back, nearest the near cushion winning (2.1);
+    a ball touching anything else, a long cushion, a ball, a pin or a
+    pocket, loses (2.4), both losing, it is played again; level, or the
+    whites meeting on the way, it is played again (2.3); the yellow
+    spoken of as the marked white, the call citing DDBU's paragraphs,
+    not the FFB's article."""
+    referee = Referee(Rules(), Motion(self.table.table),
+                      self.book.kegler())
+    met = any(touch.kind == 'ball' and 'red' not in (touch.first,
+                                                     touch.second)
+              for touch in touches)
+    fault = LAG_AGAIN if met else LAG_FAULT
+    return referee.lagCall(touches, after, (LAG_WON, LAG_AGAIN, fault))
 
   def madeRed(self, shot: KegleShot) -> bool:
     """The 'madeRed' method tells whether red met both whites in
@@ -142,6 +158,20 @@ class KegleReferee(NamedTuple):
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   #  PRIVATE METHODS  # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+
+  def _whitePins(self, shot: KegleShot) -> int:
+    """Returns how many of the pins down in 'shot' are credited to a
+    white; one credited to none of the three balls raises: such a pin
+    is the engine's slip, not a white's pin."""
+    pins = 0
+    for number, ball in shot.fallen:
+      if ball in ('white', 'yellow'):
+        pins += 1
+      elif ball != 'red':
+        raise ValueError('pin %r is down, credited to %r: a fallen pin '
+                         'is credited to white, yellow or red' % (
+                           number, ball))
+    return pins
 
   def _foul(self, shot: KegleShot, streak: Streak, red: bool,
             pins: int) -> tuple[str, str] | None:

@@ -17,7 +17,8 @@ from ._carom_table import isParked
 if TYPE_CHECKING:  # pragma: no cover, no mutate
   from ._recorder import Recording
 
-_DUE = 1e-9  # s: a sample due this little after now is shown now
+#  A sample due this small a share of a sample after now is shown now.
+_DUE = 1e-9
 _TURNED = 1e-6  # a way turning back on itself: its sides cancel so far
 _SHARPEST = 0.25  # a mitre reaches four half widths out at most
 
@@ -46,12 +47,13 @@ class Trails(NamedTuple):
   def followed(self, recording: Recording, seconds: float) -> Trails:
     """The 'followed' method returns the trails with the samples of
     'recording' up to 'seconds' after the balls were struck taken in,
-    those not taken in before."""
+    those not taken in before: all of them for a moment past the last,
+    however far, as 'Recording.ballsAt' has the balls at the last."""
     count = recording.count()
     if not count:
       return self
-    shown = int(math.floor(seconds * recording.rate + _DUE)) + 1
-    shown = min(max(shown, 1), count)
+    place = min(max(seconds * recording.rate, 0.0), float(count - 1))
+    shown = int(math.floor(place + _DUE)) + 1
     if shown <= self.taken:
       return self
     rows = recording.placesOf(self.taken, shown)

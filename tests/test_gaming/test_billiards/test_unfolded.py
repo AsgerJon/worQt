@@ -24,16 +24,29 @@ and spin draw together to rolling, a rolling one slows steadily, and
 it stops; at a cushion met square on its speed comes back as 'bounce'
 of it and its spin is turned round, so draw comes off as follow and,
 the cushion keeping the spin, speeds the ball up; the arc ends where
-the ball stops, as 'stateAfter' has it along the arc.
+the ball stops, as 'stateAfter' has it along the arc. A line the path
+sets off on is none it crosses: a cue ball lying on a cushion's line and
+aimed away has no cushion there. After a cushion the fan's cue ball
+ways turn as the arc does, the English pushing the other way in a
+mirrored copy: as the copy each way sets off in has it, the ways one
+standard deviation off setting off across a cushion's line from the hit
+as aimed now and then. A shot as the engine played it is unfolded from
+its samples as arrays, the same as a sample and a ball at a time
+('runByLoop'), a shot of one ball alone as any other; in keglebillard a
+ball's way ends at the pocket that takes it, on the map, numbering no
+cushion there.
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen
 from __future__ import annotations
 
+import functools
 import math
 
 from worQt.gaming.billiards import Ball, CaromTable, Cloth, Cue, Motion
-from worQt.gaming.billiards import Recorder, Unfolded
+from worQt.gaming.billiards import KegleMotion, KegleRecorder, KegleTable
+from worQt.gaming.billiards import Recorder, Recording, Run, Unfolded
+from worQt.gaming.billiards._carom_table import isParked
 
 from . import BilliardsTest
 
@@ -57,8 +70,123 @@ def leftOf(start: tuple, aim: tuple, place: tuple) -> float:
   return aim[0] * dy - aim[1] * dx
 
 
+def headingAfter(path: tuple, x: float, y: float) -> float:
+  """Which way 'path' runs once it is past the place 'x', 'y' on it, in
+  degrees: from two to four of its points on."""
+  apart = [math.hypot(px - x, py - y) for px, py in path]
+  near = apart.index(min(apart))
+  one, other = path[near + 2], path[near + 4]
+  return math.degrees(math.atan2(other[1] - one[1], other[0] - one[0]))
+
+
+def mirroredIn(frame: tuple, cushion: str, reach: float) -> tuple:
+  """The unfolding 'frame', (fx, ox, fy, oy), of a ball after it meets
+  'cushion', the rest of its way mirrored across the cushion's line."""
+  fx, ox, fy, oy = frame
+  if cushion in ('left', 'right'):
+    line = reach if cushion == 'left' else TABLE.width - reach
+    return -fx, 2.0 * fx * line + ox, fy, oy
+  line = reach if cushion == 'foot' else TABLE.length - reach
+  return fx, ox, -fy, 2.0 * fy * line + oy
+
+
+@functools.lru_cache(1)
+def pottedShots() -> tuple:
+  """Keglebillard shots a pocket ends, each as its recording and the
+  ball taken: the white rolled straight into the left middle pocket,
+  slowly, its last sample before the pocket past the cushion's line,
+  and faster, its last short of it; and the white potting the red in
+  the foot's left corner."""
+  recorder = KegleRecorder(KegleMotion(), 250.0)
+  yellow = Ball('yellow', 710.0, 2130.0)
+  out = []
+  for speed in (600.0, 1500.0):
+    white = Cue().sent(Ball('white', 400.0, 1420.0), -1.0, 0.0, speed,
+                       0.0, 0.0, TABLE.radius)
+    lying = (white, yellow, Ball('red', 1000.0, 2400.0))
+    out.append((recorder.recorded(lying), 'white'))
+  white = Cue().sent(Ball('white', 500.0, 500.0), *_unitOf(-1.0, -1.0),
+                     2500.0, 0.0, 0.0, TABLE.radius)
+  lying = (white, yellow, Ball('red', 250.0, 250.0))
+  out.append((recorder.recorded(lying), 'red'))
+  return tuple(out)
+
+
+def runByLoop(unfolded: Unfolded, recording: Recording) -> Run:
+  """The shot of 'recording' unfolded a sample and a ball at a time, as
+  'Unfolded.runOf' did before it took the samples as arrays: what the
+  arrays are held to, the contacts taken and the frames kept sample by
+  sample. How a ball a pocket takes is held is no part of that loop as
+  it was: it is the rule 'runOf' has, written out here a second time (a
+  ball a pocket takes held, still, from the last place its middle lay
+  on its copy, failing one the last before the pocket; in a pocket from
+  the start, left where it is kept), so of a potted ball this holds the
+  arrays to the loop and not the rule, which 'test_run_of_pocket'
+  holds."""
+  reach, radius = unfolded.reach(), TABLE.radius
+  names = recording.names
+  struck = [ball.name for ball in recording.struck()]
+  cue = struck[0] if struck else names[0]
+  frames = {name: (1.0, 0.0, 1.0, 0.0) for name in names}
+  placed = set(struck or names[:1])
+  events = list(recording.touches)
+  taken, meets = 0, []
+  ways = {name: [] for name in names}
+  lain = {name: [] for name in names}
+  for k in range(recording.count()):
+    time = k / recording.rate
+    while taken < len(events) and events[taken][0] <= time:
+      when, touch = events[taken]
+      taken += 1
+      if touch.kind == 'cushion':
+        frames[touch.first] = mirroredIn(frames[touch.first],
+                                         touch.second, reach)
+        continue
+      if touch.kind != 'ball':
+        continue
+      one, other = touch.first, touch.second
+      if one in placed and other not in placed:
+        frames[other] = frames[one]
+        placed.add(other)
+      elif other in placed and one not in placed:
+        frames[one] = frames[other]
+        placed.add(one)
+      if cue in (one, other):
+        met = other if one == cue else one
+        if met not in [name for _, name in meets]:
+          meets.append((when, met))
+    for ball in recording.ballsAt(time):
+      fx, ox, fy, oy = frames[ball.name]
+      speed = math.hypot(ball.vx, ball.vy)
+      spin = 0.0
+      if speed > 0.0:
+        spin = radius * (ball.wy * ball.vx - ball.wx * ball.vy) / speed
+      ways[ball.name].append((fx * ball.x + ox, fy * ball.y + oy,
+                              speed, spin))
+      lain[ball.name].append((ball.x, ball.y))
+  low = unfolded.corners(0, 0)
+  for name in names:
+    gone = next((k for k, place in enumerate(lain[name])
+                 if isParked(*place)), None)
+    if gone is None:
+      continue
+    on = [k for k, (x, y) in enumerate(lain[name][:gone])
+          if low[0] - 1e-6 <= x <= low[2] + 1e-6
+          and low[1] - 1e-6 <= y <= low[3] + 1e-6]
+    last = on[-1] if on else gone - 1
+    for k in range(last + 1, len(ways[name])):
+      x, y = ways[name][last][:2] if last >= 0 else ways[name][k][:2]
+      ways[name][k] = (x, y, 0.0, 0.0)
+  return Run(recording.rate, cue,
+             tuple((name, tuple(ways[name])) for name in names),
+             tuple(meets))
+
+
 class TestUnfolded(BilliardsTest):
   """Tests for 'Unfolded'."""
+
+  #  Keglebillard's kernels may have to be compiled first.
+  __time_out__ = 120.0
 
   def test_tile(self) -> None:
     """A copy is the cloth less a ball's reach at each side; the table
@@ -348,40 +476,60 @@ class TestUnfolded(BilliardsTest):
     still, through corners and lines alike; a step short of the end,
     still moving."""
     full = Unfolded(TABLE, 3, 3)
+    reach = full.reach()
     white = TABLE.opening()[0]
-    for degrees, speed, top in ((-46.0, 4000.0, 0.2), (-42.0, 4000.0, -0.4),
-                                (30.0, 2000.0, 0.44), (-70.0, 3000.0, 0.0)):
+    #  The last aims at the head's right corner, both its lines at once.
+    corner = math.degrees(math.atan2(TABLE.length - reach - white.y,
+                                     TABLE.width - reach - white.x))
+    low = full.bounds()
+    corners = 0
+    for degrees, speed, top in ((-46.0, 3000.0, 0.2), (-42.0, 3000.0, -0.4),
+                                (30.0, 2000.0, 0.44), (-70.0, 3000.0, 0.0),
+                                (corner, 3000.0, 0.2)):
       aim = (math.cos(math.radians(degrees)),
              math.sin(math.radians(degrees)))
       state = full.stateOf(top, 0.3, speed)
       arc = full.arcOf(white.x, white.y, *aim, 0.3, speed, state)
-      low = full.bounds()
-      if not (low[0] < arc[-1][0] < low[2] and low[1] < arc[-1][1] < low[3]):
-        continue
-      self.assertAlmostEqual(full.stateAfter(arc, state)[0], 0.0, 3)
-      self.assertGreater(full.stateAfter(arc[:-1], state)[0], 0.0)
+      #  An arc cut off at the map's edge is not at rest: each of these
+      #  must stop on the map, or the shot holds nothing.
+      self.assertTrue(low[0] < arc[-1][0] < low[2]
+                      and low[1] < arc[-1][1] < low[3])
+      crossings = full.crossingsOf(arc)
+      corners += sum(1 for one, other in zip(crossings, crossings[1:])
+                     if math.hypot(one.x - other.x, one.y - other.y) < 1e-6)
+      #  The last step's rounding leaves up to some 0.002 mm/s.
+      self.assertAlmostEqual(full.stateAfter(arc, state)[0], 0.0, 2)
+      self.assertGreater(full.stateAfter(arc[:-1], state)[0], 1.0)
+    self.assertEqual(corners, 1)
 
-  def test_way_of(self) -> None:
-    """The engine's way of a ball, unfolded, sets off where the ball lay
-    and runs on without a break, a sample at most its speed over the
-    rate apart, through as many cushions' lines as it met cushions; each
-    sample with the ball's speed and spin then."""
+  def test_run_of_one_ball(self) -> None:
+    """A shot of one ball alone as the engine played it, unfolded: the
+    ball's way sets off where the ball lay and runs on without a break,
+    a sample at most its speed over the rate apart, through as many
+    cushions' lines as it met cushions; each sample with the ball's
+    speed and spin then, drawing as it sets off struck low, still at
+    its end; and it met no ball."""
     white = TABLE.opening()[0]
     aim = (math.cos(math.radians(-42.0)), math.sin(math.radians(-42.0)))
     struck = Cue().sent(white, *aim, 4000.0, -0.3, 0.3, TABLE.radius)
     recording = Recorder(Motion(), 250.0).recorded((struck,))
     full = Unfolded(TABLE, 3, 3)
-    way = full.wayOf(recording, 'white')
+    run = full.runOf(recording)
+    self.assertEqual((run.rate, run.cue, run.meets), (250.0, 'white', ()))
+    self.assertEqual([name for name, _ in run.ways], ['white'])
+    way = run.wayOf('white')
     self.assertEqual(len(way), recording.count())
     self.assertEqual(way[0][:2], (white.x, white.y))
     self.assertAlmostEqual(way[0][2], 4000.0, 6)
+    self.assertLess(way[0][3], 0.0)
     for one, other in zip(way, way[1:]):
       apart = math.hypot(other[0] - one[0], other[1] - one[1])
       self.assertLessEqual(apart, max(one[2], other[2]) / 250.0 + 1.0)
     met = sum(1 for _, touch in recording.touches if touch.kind == 'cushion')
+    self.assertGreater(met, 3)
     places = tuple((x, y) for x, y, _, _ in way)
     self.assertEqual(len(full.crossingsOf(places)), met)
-    self.assertEqual(way[-1][2], 0.0)
+    self.assertEqual(way[-1][2:], (0.0, 0.0))
 
   def test_run_of(self) -> None:
     """A shot as the engine played it, every ball's way unfolded: the
@@ -410,3 +558,226 @@ class TestUnfolded(BilliardsTest):
                        other[first][1] - cue[first][1])
     self.assertGreater(apart, 2.0 * TABLE.radius - 1.0)
     self.assertLess(apart, 2.0 * TABLE.radius + 20.0)
+
+  def test_crossings_from_a_line(self) -> None:
+    """A line the path sets off on is none it crosses: a cue ball lying
+    on a cushion's line, a last bit either side of it too, and aimed
+    away has no cushion where it lies, and as the engine plays it the
+    cushions numbered are the cushions met."""
+    reach = UNFOLDED.reach()
+    width, length = TABLE.width, TABLE.length
+    lines = ((width - reach, 1400.0, (-1.0, 0.3)),
+             (reach, 1400.0, (1.0, 0.3)),
+             (700.0, length - reach, (0.3, -1.0)),
+             (700.0, reach, (0.3, 1.0)))
+    recorder = Recorder(Motion(), 250.0)
+    others = (Ball('yellow', 300.0, 300.0), Ball('red', 1100.0, 300.0))
+    for x, y, aim in lines:
+      aim = _unitOf(*aim)
+      long = True if abs(aim[0]) > abs(aim[1]) else False
+      on = x if long else y
+      for nudged in (on, math.nextafter(on, -math.inf),
+                     math.nextafter(on, math.inf)):
+        start = (nudged, y) if long else (x, nudged)
+        arc = UNFOLDED.arcOf(*start, *aim, 0.0, 2000.0,
+                             UNFOLDED.stateOf(0.0, 0.0, 2000.0))
+        crossings = UNFOLDED.crossingsOf(arc)
+        self.assertTrue(crossings)
+        for crossing in crossings:
+          self.assertGreater(math.hypot(crossing.x - start[0],
+                                        crossing.y - start[1]), 1000.0)
+      struck = Cue().sent(Ball('white', x, y), *aim, 2000.0, 0.0, 0.0,
+                          TABLE.radius)
+      recording = recorder.recorded((struck, *others))
+      met = sum(1 for _, touch in recording.touches
+                if touch.kind == 'cushion' and touch.first == 'white')
+      way = UNFOLDED.runOf(recording).wayOf('white')
+      places = tuple((px, py) for px, py, _, _ in way)
+      self.assertGreater(met, 1)
+      self.assertEqual(len(UNFOLDED.crossingsOf(places)), met)
+
+  def test_fan_after_a_cushion(self) -> None:
+    """A fan's cue ball ways turn at the cushions as the arc does,
+    whatever copy the ball is met in: grazing a ball none, one or two
+    cushions into the arc, the way that misses it, going on past, comes
+    off its next cushion as the arc does without the ball, with English
+    to either side."""
+    full = Unfolded(TABLE, 3, 3)
+    start, speed = (700.0, 1400.0), 3000.0
+    aim = (math.cos(math.radians(20.0)), math.sin(math.radians(20.0)))
+    for side in (0.4, -0.4, 0.0):
+      state = full.stateOf(0.2, side, speed)
+      arc = full.arcOf(*start, *aim, side, speed, state)
+      crossed = full.crossingsOf(arc)
+      for before in (0, 1, 2):
+        first = 0
+        if before:
+          first = arc.index((crossed[before - 1].x, crossed[before - 1].y))
+        nextLine = crossed[before]
+        last = arc.index((nextLine.x, nextLine.y))
+        middle = (first + last) // 2
+        way = _unitOf(arc[middle + 1][0] - arc[middle - 1][0],
+                      arc[middle + 1][1] - arc[middle - 1][1])
+        #  A ball a mm inside a graze, to the left of the way.
+        graze = REACH - 1.0
+        image = ('red', arc[middle][0] - way[1] * graze,
+                 arc[middle][1] + way[0] * graze)
+        hit = full.hitOf(arc, (image,))
+        self.assertEqual(len(full.crossingsOf(arc[:hit.index])), before)
+        met = full.stateAfter(arc[:hit.index] + ((hit.x, hit.y),), state)
+        miss = full.fanOf(hit, met, side, speed).cue[2]
+        onward = _unitOf(miss[1][0] - miss[0][0], miss[1][1] - miss[0][1])
+        self.assertAlmostEqual(onward[0] * hit.dx + onward[1] * hit.dy,
+                               1.0, 6)
+        missLine = full.crossingsOf(miss)[0]
+        wanted = headingAfter(arc, nextLine.x, nextLine.y)
+        got = headingAfter(miss, missLine.x, missLine.y)
+        turn = (got - wanted + 180.0) % 360.0 - 180.0
+        self.assertLess(abs(turn), 1.0)
+
+  def test_fan_by_a_line(self) -> None:
+    """Each of a fan's cue ball ways has its English push as the copy it
+    sets off in has it, not as the copy of the hit as aimed: grazing a
+    ball met a mm or two from a cushion's line, the ways one standard
+    deviation off set off across the line from the hit, the one going
+    on past a miss and the one of a fuller hit alike; at the next
+    cushion each is pushed, from where it would go without English, to
+    its right by right English setting off in a copy not mirrored, to
+    its left in a mirrored one, and the other way by left English."""
+    full = Unfolded(TABLE, 3, 3)
+    start, speed = (700.0, 1400.0), 1200.0
+    aim = (math.cos(math.radians(20.0)), math.sin(math.radians(20.0)))
+    graze = REACH - 1.0
+    deep = math.sqrt(REACH ** 2 - graze ** 2)
+    across = full.corners(1, 0)[0]
+    missed, fuller = 0, 0
+    for side in (0.4, -0.4):
+      state = full.stateOf(0.2, side, speed)
+      arc = full.arcOf(*start, *aim, side, speed, state)
+      line = full.crossingsOf(arc)[0]
+      self.assertTrue(line.long)
+      self.assertAlmostEqual(line.x, across, 6)
+      k = arc.index((line.x, line.y))
+      #  The ball met a mm short of the line, on either hand, and two
+      #  past it, on the hand the arc has turned from at the line.
+      for past, hand in ((-1.0, 1.0), (-1.0, -1.0),
+                         (2.0, math.copysign(1.0, side))):
+        one, other = (arc[k - 1], arc[k]) if past < 0.0 else (arc[k],
+                                                               arc[k + 1])
+        way = _unitOf(other[0] - one[0], other[1] - one[1])
+        at = (line.x + past * way[0], line.y + past * way[1])
+        image = ('red', at[0] - hand * graze * way[1] + deep * way[0],
+                 at[1] + hand * graze * way[0] + deep * way[1])
+        hit = full.hitOf(arc, (image,))
+        self.assertAlmostEqual(hit.x, at[0], 6)
+        self.assertAlmostEqual(hit.y, at[1], 6)
+        met = full.stateAfter(arc[:hit.index] + ((hit.x, hit.y),), state)
+        sided = full.fanOf(hit, met, side, speed).cue
+        plain = full.fanOf(hit, met, 0.0, speed).cue
+        #  The way further off the ball misses it, the other is fuller.
+        miss = 2 if hand > 0.0 else 0
+        for number, (path, straight) in enumerate(zip(sided, plain)):
+          self.assertEqual(path[0], straight[0])
+          mirrored = True if path[0][0] > across else False
+          if mirrored != (hit.x > across):
+            missed += 1 if number == miss else 0
+            fuller += 1 if number == 2 - miss else 0
+          first = full.crossingsOf(straight)[0]
+          turn = (headingAfter(path, first.x, first.y)
+                  - headingAfter(straight, first.x, first.y))
+          turn = (turn + 180.0) % 360.0 - 180.0
+          #  Above nought the English pushed the way to its left: by a
+          #  degree at the least, the way running nearly along the line.
+          left = side if mirrored else -side
+          self.assertGreater(turn * math.copysign(1.0, left), 1.0)
+    self.assertGreater(missed, 1)
+    self.assertGreater(fuller, 1)
+
+  def test_run_of_matches_reference(self) -> None:
+    """Unfolding a shot from its samples as arrays gives what unfolding
+    it a sample and a ball at a time does: the same balls met at the
+    same times, every way the same, for a three-cushion shot through
+    several cushions, where the loop is the one 'runOf' was, and for
+    keglebillard shots a pocket ends, where it holds the contacts and
+    the frames up to the pocket, the hold there written the same way
+    twice."""
+    full = Unfolded(TABLE, 3, 3)
+    balls = TABLE.opening()
+    aim = (math.cos(math.radians(-47.0)), math.sin(math.radians(-47.0)))
+    struck = Cue().sent(balls[0], *aim, 4000.0, 0.2, 0.3, TABLE.radius)
+    recordings = [Recorder(Motion(), 250.0).recorded((struck, *balls[1:]))]
+    self.assertGreater(sum(1 for _, touch in recordings[0].touches
+                           if touch.kind == 'cushion'), 3)
+    recordings.extend(recording for recording, _ in pottedShots())
+    for recording in recordings:
+      run, wanted = full.runOf(recording), runByLoop(full, recording)
+      self.assertEqual((run.rate, run.cue), (wanted.rate, wanted.cue))
+      self.assertEqual(run.meets, wanted.meets)
+      self.assertEqual([name for name, _ in run.ways],
+                       [name for name, _ in wanted.ways])
+      for (_, way), (_, other) in zip(run.ways, wanted.ways):
+        self.assertEqual(len(way), len(other))
+        #  'runByLoop' asks for the balls at k / rate seconds, a last bit
+        #  off sample k at times, so blended a millionth of a millionth
+        #  towards the next: places within 1e-9 mm, speeds 1e-6 mm/s.
+        for sample, held in zip(way, other):
+          self.assertAlmostEqual(sample[0], held[0], 9)
+          self.assertAlmostEqual(sample[1], held[1], 9)
+          self.assertAlmostEqual(sample[2], held[2], 6)
+          self.assertAlmostEqual(sample[3], held[3], 6)
+
+  def test_run_of_pocket(self) -> None:
+    """In keglebillard a ball's way ends at the pocket that takes it:
+    held there, still, a sample for each of the shot's as every way has,
+    on the map and on the copy it was on, numbering no cushion it did
+    not meet; whether its last sample before the pocket lay past the
+    cushion's line or not."""
+    full = Unfolded(TABLE, 3, 3)
+    reach = full.reach()
+    low = full.bounds()
+    pastLine = 0
+    for recording, potted in pottedShots():
+      taken = [touch for _, touch in recording.touches
+               if touch.kind == 'pocket']
+      self.assertEqual([touch.first for touch in taken], [potted])
+      index = recording.names.index(potted)
+      last = next(k for k in range(recording.count())
+                  if isParked(*recording.stateOf(k)[index][:2])) - 1
+      lastX, lastY = recording.stateOf(last)[index][:2]
+      if not (reach <= lastX <= TABLE.width - reach
+              and reach <= lastY <= TABLE.length - reach):
+        pastLine += 1
+      run = full.runOf(recording)
+      for name, way in run.ways:
+        self.assertEqual(len(way), recording.count())
+        for x, y, _, _ in way:
+          self.assertTrue(low[0] < x < low[2] and low[1] < y < low[3])
+      way = run.wayOf(potted)
+      self.assertTrue(run.moved(potted))
+      self.assertEqual(way[-1][2:], (0.0, 0.0))
+      self.assertEqual(way[last + 1], way[-1])
+      #  Neither potted ball met a cushion, so its copy is the table's.
+      self.assertTrue(reach <= way[-1][0] <= TABLE.width - reach
+                      and reach <= way[-1][1] <= TABLE.length - reach)
+      self.assertLessEqual(math.hypot(way[-1][0] - lastX,
+                                      way[-1][1] - lastY),
+                           2.0 * TABLE.radius)
+      met = sum(1 for _, touch in recording.touches
+                if touch.kind == 'cushion' and touch.first == potted)
+      self.assertEqual(met, 0)
+      places = tuple((px, py) for px, py, _, _ in way)
+      self.assertEqual(full.crossingsOf(places), ())
+    self.assertGreater(pastLine, 0)
+    self.assertLess(pastLine, len(pottedShots()))
+    #  A ball in a pocket from the start has no place on the table: it
+    #  is left where it is kept, still, and holds nothing up.
+    kept = KegleTable().parkedAt(4)
+    white = Cue().sent(Ball('white', 400.0, 1420.0), 0.6, 0.8, 1500.0,
+                       0.0, 0.0, TABLE.radius)
+    lying = (white, Ball('yellow', 710.0, 2130.0), Ball('red', *kept))
+    recording = KegleRecorder(KegleMotion(), 250.0).recorded(lying)
+    run = full.runOf(recording)
+    self.assertFalse(run.moved('red'))
+    self.assertEqual(set(run.wayOf('red')), {(*kept, 0.0, 0.0)})
+    self.assertEqual(len(run.wayOf('red')), recording.count())
+    self.assertTrue(run.moved('white'))

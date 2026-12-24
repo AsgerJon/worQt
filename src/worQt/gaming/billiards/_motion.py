@@ -14,11 +14,22 @@ import numpy
 
 from ._carom import Carom
 from ._carom_table import Ball, CaromTable
-from ._cloth import Cloth, turned
+from ._cloth import STILL_SPEED, Cloth, turned
 from ._cushion import Cushion, softplus
 
 _TOUCH = 1e-6  # mm: nearer than this, a ball touches a cushion or ball
+_PRESS = 1e-9  # mm: pressed in further, it presses, whichever way it moves
+#  Within the touch, short of pressing, a ball touches only what it
+#  closes on faster than this, mm/s: the cloth's own 'STILL_SPEED',
+#  under which a speed is none. Slower is no moving in: what rounding
+#  leaves of a ball struck exactly along the cushion it lies flush to,
+#  1e-15 mm/s, held it in contact for ever, never pressing, never at
+#  rest. One closing slower is the cloth's, and is watched as one
+#  lying there is ('Motion.hitTime', 'Motion.meetTime').
+_CLOSING = STILL_SPEED
+_SUNK = 1e-3  # mm: a glide leaving a ball in deeper has missed a contact
 _DOZE = 1e-4  # s: a ball that cannot touch anything for longer sleeps
+_EVENTS = 256  # contacts beginning: the least room a kernel launch has
 
 #  A cushion seen from a ball: how far its middle is from the cushion's
 #  nose across the cloth, and the way into the table, across and along.
@@ -97,6 +108,20 @@ class Motion(NamedTuple):
   'collided' are the two pieces 'played' strings together: a 'Glide'
   on the cloth to the next event, and the steps through hits.
 
+  A ball touches a cushion or a ball while it presses it by more than
+  '_PRESS', more than rounding makes of a ball laid flush, or while,
+  within '_TOUCH' of the touch, it moves in, closing on it faster than
+  '_CLOSING', more than rounding makes of a ball struck exactly along
+  it ('touching', 'meeting'; the kernels alike). One lying flush,
+  leaving within that hair, or closing no faster, touches nothing, so
+  it rests, or rolls on over the cloth; but it is watched: should its
+  slide turn it round, or it creep on in, the glide ends as it has
+  sunk half of '_TOUCH' in ('hitTime', 'meetTime'), and whatever a
+  glide's end finds touching is logged, a ball crept in to press as
+  its phase ended too. A glide ends as things touch, so one that
+  leaves a moving ball sunk deeper than '_SUNK' has missed a contact,
+  and raises rather than play on ('glided').
+
   Not yet: a ball lifted off the slate, which a hard ball with heavy
   top spin can be, flying; and balls frozen together or to a cushion,
   the wedged ones, whose stored push comes from their history.
@@ -104,8 +129,10 @@ class Motion(NamedTuple):
   With 'pockets', keglebillard's holes ('Pockets'), the cushions are
   open over the slots, the slots' jaws meet a ball as the nose does, and
   'hitTime' finds a ball reaching a jaw too; the holes taking the balls
-  are 'KegleMotion's. The steps through hits in plain Python ('Hits'
-  not compiled) know no pockets.
+  are 'KegleMotion's. 'Hits', compiled or not, knows no pockets: the
+  steps through hits on such a table are 'KegleHits's, so 'hitsOf',
+  and 'collided', 'played' and 'advanced' with it, refuse a motion
+  with pockets rather than roll a ball out through a slot.
   """
 
   table: CaromTable = CaromTable()
@@ -169,52 +196,59 @@ class Motion(NamedTuple):
     and its cushion's place in 'CUSHIONS'; none without pockets."""
     return _jawsOf(self)
 
-  def givenOf(self, ball: Ball) -> float:
-    """The 'givenOf' method returns how far the cushion 'ball' presses
-    hardest gives, in mm; nought or less when it touches none."""
-    return self._given(ball.x, ball.y)
-
   def pressedOf(self, first: Ball, second: Ball) -> float:
     """The 'pressedOf' method returns how far two balls are pressed
-    together, in mm; below nought when apart."""
-    apart = math.hypot(second.x - first.x, second.y - first.y)
-    return 2.0 * self.table.radius - apart
+    together, in mm; below nought when apart. The distance between
+    them is summed as the steps through hits and the kernels sum it,
+    the root of the squares added, so all agree on who meets."""
+    dx, dy = second.x - first.x, second.y - first.y
+    return 2.0 * self.table.radius - math.sqrt(dx * dx + dy * dy)
 
   def touching(self, ball: Ball) -> bool:
     """The 'touching' method tells whether 'ball' presses a cushion, or
-    touches it moving into it."""
+    touches it moving into it. Pressing is more than rounding makes of
+    a ball lying against a cushion, '_PRESS': nearer than that, and
+    anywhere within '_TOUCH' of the touch, only a ball moving in
+    touches, one closing on the cushion faster than '_CLOSING', more
+    than rounding makes of a ball sent exactly along it."""
     radius, drop = self.table.radius, self.table.radius - self.table.nose
     for away, ix, iy, _ in self.contactSides(ball.x, ball.y):
       given = radius - math.sqrt(away * away + drop * drop)
-      if given > 0.0:
+      if given > _PRESS:
         return True
-      if given > -_TOUCH and ix * ball.vx + iy * ball.vy < 0.0:
+      if given > -_TOUCH and ix * ball.vx + iy * ball.vy < -_CLOSING:
         return True
     return False
 
   def meeting(self, first: Ball, second: Ball) -> bool:
-    """The 'meeting' method tells whether two balls press together, or
-    touch moving into each other."""
+    """The 'meeting' method tells whether two balls press together, by
+    more than rounding makes of two lying against each other
+    ('_PRESS'), or touch moving into each other, closing faster than
+    '_CLOSING', more than rounding makes of one struck exactly along
+    the other it lies against."""
     pressed = self.pressedOf(first, second)
-    if pressed > 0.0:
+    if pressed > _PRESS:
       return True
     if pressed <= -_TOUCH:
       return False
+    reach = 2.0 * self.table.radius
     dx, dy = second.x - first.x, second.y - first.y
-    return dx * (second.vx - first.vx) + dy * (second.vy - first.vy) < 0.0
+    closing = dx * (second.vx - first.vx) + dy * (second.vy - first.vy)
+    return closing < -_CLOSING * reach
 
   def cushionsTouched(self, ball: Ball) -> tuple[int, ...]:
     """The 'cushionsTouched' method returns the cushions, by their
-    place in 'CUSHIONS', 'ball' presses, or touches moving into."""
+    place in 'CUSHIONS', 'ball' presses, or touches moving into, as
+    'touching' tells."""
     radius, drop = self.table.radius, self.table.radius - self.table.nose
     out = []
     for away, ix, iy, index in self.contactSides(ball.x, ball.y):
       given = radius - math.sqrt(away * away + drop * drop)
       if index in out:
         continue
-      if given > 0.0:
+      if given > _PRESS:
         out.append(index)
-      elif given > -_TOUCH and ix * ball.vx + iy * ball.vy < 0.0:
+      elif given > -_TOUCH and ix * ball.vx + iy * ball.vy < -_CLOSING:
         out.append(index)
     return tuple(sorted(out))
 
@@ -243,15 +277,15 @@ class Motion(NamedTuple):
   def energyOf(self, balls: tuple[Ball, ...]) -> float:
     """The 'energyOf' method returns the energy of 'balls', in J a
     kilogram of ball: moving, spinning, and stored in the cushions and
-    between the balls they press."""
+    between the balls they press; a cushion's spring counted as it
+    pushes, along its fixed line ('_storedIn'), so what is counted in
+    is what comes back out."""
     radius, drop = self.table.radius, self.table.radius - self.table.nose
-    power = self.cushion.stiffening + 1.0
     stored = 0.0
     for ball in balls:
       for away, _, _, _ in self.contactSides(ball.x, ball.y):
-        given = radius - math.sqrt(away * away + drop * drop)
-        if given > 0.0:
-          stored += self.cushion.stiffness() * given ** power / power
+        if radius - math.sqrt(away * away + drop * drop) > 0.0:
+          stored += self._storedIn(away)
     for i, first in enumerate(balls):
       for second in balls[i + 1:]:
         stored += self.carom.storedOf(self.pressedOf(first, second))
@@ -261,17 +295,31 @@ class Motion(NamedTuple):
   def hitTime(self, ball: Ball, phase: str, span: float) -> float | None:
     """The 'hitTime' method returns how long until 'ball', in 'phase' on
     the cloth, reaches a cushion's nose, if it does within 'span';
-    'None' if it does not."""
+    'None' if it does not. A ball within '_TOUCH' of a nose already,
+    leaving it, lying there or creeping in more slowly than counts as
+    moving in ('_CLOSING'), touching nothing ('touching'), is watched
+    for coming in, as its slide may turn it round: until it has sunk
+    half of '_TOUCH' in, where it presses whichever way it moves. Over
+    a pocket's slot, where no cushion is, a ball may be nearer the
+    noses' line than that, or past it: it is watched for coming out of
+    the slot clear of its jaw and back down to the cushion beyond
+    ('_fallRoot', '_overSlot')."""
     if phase not in ('sliding', 'rolling'):
       return None
     ax, ay = self.cloth.accelerationOf(ball, phase, self.table.radius)
     reach, first = self.reach(), None
-    for away, ix, iy in self.sidesOf(ball.x, ball.y):
+    sides = self.sidesOf(ball.x, ball.y)
+    for side, (away, ix, iy) in enumerate(sides):
       gap = away - reach
-      if gap <= _TOUCH:
-        continue
-      time = _firstRoot(0.5 * (ix * ax + iy * ay), ix * ball.vx
-                        + iy * ball.vy, gap)
+      half, into = 0.5 * (ix * ax + iy * ay), ix * ball.vx + iy * ball.vy
+      if gap > _TOUCH:
+        time = _firstRoot(half, into, gap)
+      elif self.isOpen(side, ball.x, ball.y):
+        time = _fallRoot(half, into, gap)
+        if time is not None and self._overSlot(ball, ax, ay, side, time):
+          time = None
+      else:
+        time = _firstRoot(half, into, max(gap, 0.0) + 0.5 * _TOUCH)
       if time is not None and time <= span:
         first = time if first is None else min(first, time)
     for jx, jy, _ in self.jawsOf():
@@ -285,7 +333,12 @@ class Motion(NamedTuple):
     """The 'meetTime' method returns how long until two balls on the
     cloth meet, if they do within 'span'; 'None' if they do not. Their
     paths are quadratic, so the square of the distance between them is a
-    quartic in the time."""
+    quartic in the time. Two within '_TOUCH' of each other already,
+    parting, lying so or creeping together more slowly than counts as
+    moving in ('_CLOSING'), not meeting ('meeting'), are watched for
+    coming in, as their slides may turn them round: until they have
+    sunk half of '_TOUCH' into each other, where they press whichever
+    way they move ('_watched')."""
     cloth, radius = self.cloth, self.table.radius
     phases = [cloth.phaseOf(ball, radius) for ball in (first, second)]
     resting = ('spinning', 'still')
@@ -301,9 +354,7 @@ class Motion(NamedTuple):
     bx, by = vx2 - vx1, vy2 - vy1
     ax, ay = 0.5 * (ax2 - ax1), 0.5 * (ay2 - ay1)
     reach = 2.0 * radius
-    gap = cx * cx + cy * cy - reach * reach
-    if gap <= 2.0 * reach * _TOUCH:
-      return None
+    gap = _watched(cx * cx + cy * cy - reach * reach, reach)
     coefficients = [ax * ax + ay * ay, 2.0 * (ax * bx + ay * by),
                     bx * bx + by * by + 2.0 * (ax * cx + ay * cy),
                     2.0 * (bx * cx + by * cy), gap]
@@ -326,7 +377,9 @@ class Motion(NamedTuple):
     counted. A contact going on as the time ends has its last step cut
     short to end there, so the balls played in short pieces differ by a
     hair from the balls played at once, which later hits make more of;
-    'Recorder' plays a shot at once."""
+    'Recorder' plays a shot at once. A motion with 'pockets' is
+    refused ('hitsOf')."""
+    self._noPockets('Motion.played')
     balls, passed, log = tuple(balls), 0.0, []
     while passed < seconds:
       left = seconds - passed
@@ -342,7 +395,15 @@ class Motion(NamedTuple):
   def glided(self, balls: tuple[Ball, ...], most: float) -> Glide:
     """The 'glided' method returns the 'Glide' of 'balls', touching
     nothing, over the cloth until a ball's phase ends, a ball reaches a
-    cushion, or two meet, or for 'most' seconds if none does first."""
+    cushion, or two meet, or for 'most' seconds if none does first. A
+    ball whose phase is over as the glide ends is settled into the
+    next, whatever ended the glide ('Cloth.phaseEnded'). Whatever
+    touches as it ends began to in it, nothing touching as it began,
+    and is logged whatever ended it: a ball creeping in more slowly
+    than counts as moving in ('_CLOSING') may come to press as a phase
+    ends. A glide ends as things touch, so one leaving a moving ball
+    sunk into a cushion or a ball has missed a contact, and raises
+    ('_SUNK')."""
     cloth, radius = self.cloth, self.table.radius
     phases = tuple(cloth.phaseOf(ball, radius) for ball in balls)
     ends = [cloth.phaseTime(ball, phase, radius)
@@ -354,13 +415,14 @@ class Motion(NamedTuple):
     moved = []
     for ball, phase, end in zip(balls, phases, ends):
       after = cloth.moved(ball, phase, span, radius)
-      if event is None and end <= span:
+      if cloth.phaseEnded(after, phase, end, span):
         after = cloth.settled(after, phase, radius)
         if phase == 'rolling':
           after = cloth.rolledBack(ball, after, radius)
       moved.append(after)
     after = tuple(moved)
-    touches = () if event is None else tuple(sorted(self.touchesOf(after)))
+    self._neverSunk(phases, after)
+    touches = tuple(sorted(self.touchesOf(after)))
     return Glide(phases, span, after, touches)
 
   def collided(self, balls: tuple[Ball, ...], most: float,
@@ -370,18 +432,30 @@ class Motion(NamedTuple):
     touching nothing move on exactly meanwhile. Unless the steps are
     'whole', the last is cut short to end at 'most'; whole, it may end
     up to a step past it. Returns the balls, how long it took, and the
-    contacts that began meanwhile, in order."""
+    contacts that began meanwhile, in order. A motion with 'pockets' is
+    refused ('hitsOf')."""
     return self.hitsOf(balls).run(most, whole)
 
   def hitsOf(self, balls: tuple[Ball, ...]) -> Hits:
     """The 'hitsOf' method returns 'Hits' following 'balls', touching
     something, through their hits, to be run on as long as asked: the
-    steps come out the same however the runs cut them."""
+    steps come out the same however the runs cut them. A motion with
+    'pockets' is refused, loudly: 'Hits' knows no pockets, so a ball
+    would roll out through a slot unseen; 'KegleMotion.hitsOf' steps
+    the balls of such a table."""
     return Hits(self, balls)
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   #  PRIVATE METHODS  # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+
+  def _noPockets(self, asked: str) -> None:
+    """Raises a 'ValueError' naming 'asked', what was asked of it, if
+    this motion has pockets: the steps through hits know none."""
+    if self.pockets is not None:
+      raise ValueError("'%s' knows no pockets: the balls of a table "
+                       "with pockets are stepped through their hits "
+                       "by 'KegleMotion'" % asked)
 
   def _nextEvent(self, balls: tuple[Ball, ...], phases: tuple,
                  span: float) -> float | None:
@@ -399,14 +473,67 @@ class Motion(NamedTuple):
           first = time if first is None else min(first, time)
     return first
 
-  def _given(self, x: float, y: float) -> float:
-    """Returns how far the cushion a ball with its middle at 'x', 'y'
-    presses hardest gives."""
+  def _overSlot(self, ball: Ball, ax: float, ay: float, side: int,
+                time: float) -> bool:
+    """Tells whether 'ball', set off as it is and speeding up 'ax',
+    'ay', is over a pocket's slot in cushion 'side' 'time' later, the
+    cushion cut away where it then meets its line."""
+    x = ball.x + ball.vx * time + 0.5 * ax * time * time
+    y = ball.y + ball.vy * time + 0.5 * ay * time * time
+    return self.isOpen(side, x, y)
+
+  def _neverSunk(self, phases: tuple, after: tuple[Ball, ...]) -> None:
+    """Raises if a glide has left a ball of 'after' that moved through
+    it, in 'phases', more than '_SUNK' past where it touches a cushion,
+    in it or beyond it, or sunk so far into another ball: a glide ends
+    as they touch, so a contact was missed, and played on the springs
+    would throw the balls about."""
+    reach = self.reach()
+    for k, (ball, phase) in enumerate(zip(after, phases)):
+      if phase not in ('sliding', 'rolling'):
+        continue
+      for away, _, _, side in self.contactSides(ball.x, ball.y):
+        if reach - away > _SUNK:
+          raise RuntimeError('a glide left the %s ball %.4f mm past '
+                             'where it touches the %s cushion, at (%.3f, '
+                             '%.3f): a contact was missed' % (
+                               ball.name, reach - away, CUSHIONS[side],
+                               ball.x, ball.y))
+      for j, other in enumerate(after):
+        pressed = self.pressedOf(ball, other)
+        if j != k and pressed > _SUNK:
+          raise RuntimeError('a glide left the %s ball %.4f mm inside '
+                             'the %s ball: a contact was missed' % (
+                               ball.name, pressed, other.name))
+
+  def _storedIn(self, away: float) -> float:
+    """Returns the energy a cushion's spring holds, a kilogram of ball,
+    in mm²/s², pressed by a ball with its middle 'away' from the nose
+    across the cloth: the work of its push from the touch to there. The
+    push keeps to the line from the nose to the ball's middle as they
+    met ('_nosePushed'), so the work is the push's part across the
+    cloth summed over the way in, not half the stiffness times the
+    square of what the cushion gives: in closed form for a straight
+    spring, else by Simpson's rule."""
     radius, drop = self.table.radius, self.table.radius - self.table.nose
-    out = -math.inf
-    for away, _, _, _ in self.contactSides(x, y):
-      out = max(out, radius - math.sqrt(away * away + drop * drop))
-    return out
+    reach, power = self.reach(), self.cushion.stiffening
+    scale = self.cushion.stiffness() * reach / radius
+    if power == 1.0:
+      apart = math.sqrt(away * away + drop * drop)
+      work = radius * (reach - away) - 0.5 * (reach * radius
+                                              - away * apart)
+      if drop != 0.0:
+        work -= 0.5 * drop * drop * math.log((reach + radius)
+                                             / (away + apart))
+      return scale * max(work, 0.0)
+    count = 64
+    width, work = (reach - away) / count, 0.0
+    for k in range(count + 1):
+      at = away + k * width
+      given = max(radius - math.sqrt(at * at + drop * drop), 0.0)
+      weight = 1.0 if k in (0, count) else 4.0 if k % 2 else 2.0
+      work += weight * given ** power
+    return scale * work * width / 3.0
 
   def _fastestOf(self, balls: tuple[Ball, ...]) -> float:
     """Returns how fast, in mm/s, any of 'balls' may move while they
@@ -426,6 +553,7 @@ class Motion(NamedTuple):
     table = self.table
     radius, drop = table.radius, table.radius - table.nose
     width, length = table.width, table.length
+    reach = 2.0 * radius
     touches, pairs, cushioned = set(), [], []
     for k in awake:
       row = state[k]
@@ -437,7 +565,8 @@ class Motion(NamedTuple):
         if away >= radius + _TOUCH:
           continue
         given = radius - math.sqrt(away * away + drop * drop)
-        if given > 0.0 or (given > -_TOUCH and ix * vx + iy * vy < 0.0):
+        if given > _PRESS or (given > -_TOUCH
+                              and ix * vx + iy * vy < -_CLOSING):
           touches.add(Touch('cushion', names[k], CUSHIONS[side]))
           found = True
       if found:
@@ -447,11 +576,11 @@ class Motion(NamedTuple):
       for j in awake[a + 1:]:
         other = state[j]
         dx, dy = other[1] - one[1], other[2] - one[2]
-        pressed = 2.0 * radius - math.hypot(dx, dy)
+        pressed = reach - math.sqrt(dx * dx + dy * dy)
         if pressed <= -_TOUCH:
           continue
-        if pressed > 0.0 or dx * (other[4] - one[4]) + dy * (
-            other[5] - one[5]) < 0.0:
+        if pressed > _PRESS or dx * (other[4] - one[4]) + dy * (
+            other[5] - one[5]) < -_CLOSING * reach:
           touches.add(Touch('ball', names[i], names[j]))
           pairs.append((i, j))
     return touches, pairs, cushioned
@@ -473,7 +602,7 @@ class Motion(NamedTuple):
     below nought pressing down."""
     radius, inertia = fixed.radius, fixed.inertia
     dx, dy = other[1] - one[1], other[2] - one[2]
-    apart = math.hypot(dx, dy)
+    apart = math.sqrt(dx * dx + dy * dy)
     if apart <= 0.0:
       return 0.0, 0.0
     nx, ny = dx / apart, dy / apart
@@ -533,7 +662,7 @@ class Motion(NamedTuple):
     radius, inertia, gravity = fixed.radius, fixed.inertia, fixed.gravity
     bearing = max(gravity - lift, 0.0)
     sx, sy = row[4] - radius * row[7], row[5] + radius * row[6]
-    slip = math.hypot(sx, sy)
+    slip = math.sqrt(sx * sx + sy * sy)
     if slip > 0.0:
       size = min(fixed.sliding * bearing * step, slip / 3.5) / slip
       jx, jy = -sx * size, -sy * size
@@ -557,7 +686,8 @@ class Hits:
   them on for so long, as often as asked, until all are clear, 'over';
   'balls' are the balls now. The steps are whole and the same however
   the runs cut them, so a shot sampled at any rate comes out as played
-  at once, to the last digit.
+  at once, to the last digit. It knows no pockets: a 'motion' with
+  them is refused, a 'ValueError', 'KegleHits' stepping those.
 
   A ball touching nothing moves on exactly, as the cloth has it. One
   that cannot touch anything for a while sleeps meanwhile, untouched,
@@ -567,6 +697,22 @@ class Hits:
   the most any ball can move, all the energy there is in one ball
   ('Motion._fastestOf'). A ball asked for while it sleeps is reckoned
   from where it fell asleep, and sleeps on.
+
+  'compiled', the steps are taken in the Warp kernel
+  ('_hits_kernels.hitsRun'), many a launch: the balls awake that touch
+  something, and with them, untouched, any lying wholly still, which
+  needs no stepping, though it cannot sleep, at a cushion or a hair
+  from another ball. The plain Python here is the reference, and
+  takes the step itself whenever a ball awake, touching nothing, moves
+  or spins: the cloth moves that one exactly. Both do the same sums in
+  the same order, and both leave a ball lying wholly still, no speed
+  and no spin at all, as it lies, awake once it has woken, never put
+  to sleep by a step: who sleeps, and since when, bounds another
+  ball's sleep, and so where its way over the cloth is cut, which
+  shows in the last digits. So who sleeps follows from the balls
+  alone, and which of the two takes a step never shows, not in the
+  last digit of a step nor of a whole shot; a shot is as slow to work
+  out as its steps in plain Python are many.
   """
 
   __slots__ = ('motion', 'fixed', 'state', 'names', 'fastest', 'going',
@@ -574,6 +720,7 @@ class Hits:
 
   def __init__(self, motion: Motion, balls: tuple[Ball, ...],
                compiled: bool = True) -> None:
+    motion._noPockets('Hits')
     self.compiled = True if compiled else False
     self.motion = motion
     self.fixed = _fixedOf(motion)
@@ -618,7 +765,7 @@ class Hits:
       for k in [k for k, slept in self.asleep.items() if slept[2] <= used]:
         self._wake(k)
       awake = [k for k in range(len(state)) if k not in self.asleep]
-      if self.compiled:
+      if self.compiled and not self._loose(awake):
         #  The kernel decides each step itself, wherever a run is cut,
         #  so a shot sampled at any rate comes out the same.
         if self._compiledRun(awake, begun, seconds, whole, log):
@@ -648,18 +795,39 @@ class Hits:
         if k in pushed:
           motion._slate(row, lifts[k], step, fixed)
           continue
+        #  One lying wholly still is left as it lies, awake, as the
+        #  kernel leaves it ('stirs'): put to sleep here and not there,
+        #  it bounded another ball's sleep otherwise, and that ball's
+        #  exact way over the cloth was cut into other pieces.
+        if not any(row[4:9]):
+          continue
         state[k] = list(cloth.advanced(Ball(*row), step, radius))
         self._doze(k, self.used)
     return self.balls(), self.used - begun, tuple(log)
 
+  def _loose(self, awake: list) -> bool:
+    """Tells whether one of the balls 'awake' touched nothing as the
+    contacts were last found, and moves or spins: the cloth is to move
+    it, so the kernel would hand back at once, a launch wasted. Should
+    it touch something by now, the plain step finds that, and the
+    kernel goes on from the next."""
+    going, names = self.going, self.names
+    touched = {touch.first for touch in going} | {
+      touch.second for touch in going if touch.kind == 'ball'}
+    return any(names[k] not in touched and any(self.state[k][4:9])
+               for k in awake)
+
   def _compiledRun(self, awake: list, begun: float, seconds: float,
                    whole: bool, log: list) -> int:
-    """Steps the balls 'awake', each touching something, through their
-    hits in the compiled kernel ('_hits_kernels.hitsRun'), the run begun
-    at 'begun' going on 'seconds' at most, handing back once all are
-    clear, one is free, or a ball asleep is due to wake; logs the
-    contacts beginning meanwhile, in order. Returns how many steps it
-    took, nought if none."""
+    """Steps the balls 'awake' through their hits in the compiled
+    kernel ('_hits_kernels.hitsRun'), those touching nothing and lying
+    wholly still left as they lie, the run begun at 'begun' going on
+    'seconds' at most, handing back once all are clear, one touching
+    nothing moves or spins, a ball asleep is due to wake, or its room
+    for the contacts beginning might not take another step's
+    ('_EVENTS', and never less than one step can begin), so none is
+    ever dropped; logs the contacts beginning meanwhile, in order.
+    Returns how many steps it took, nought if none."""
     import warp as wp
 
     from . import _hits_kernels as kernels
@@ -691,7 +859,8 @@ class Hits:
       'going': (wp.int32, going)}
     made = {name: wp.array(values, dtype, None, None, None, None, 'cpu')
             for name, (dtype, values) in arrays.items()}
-    events = wp.zeros(256, wp.vec4i, 'cpu')
+    room = max(_EVENTS, 4 * len(rows) + len(rows) * len(rows))
+    events = wp.zeros(room, wp.vec4i, 'cpu')
     out = wp.zeros(4 + len(rows), wp.float64, 'cpu')
     wp.launch(kernels.hitsRun, 1,
               [_rulesOf(self.motion), made['place'], made['turn'],
@@ -738,15 +907,21 @@ class Hits:
     """Puts ball 'k', touching nothing 'now', to sleep until it might
     touch something, if that is a while away: until its phase on the
     cloth ends, or it reaches a cushion's nose, or another ball could
-    reach it, both at 'fastest'. A ball at a cushion stays awake."""
+    reach it, both at 'fastest'. A ball moving at a cushion, within
+    '_TOUCH' of touching it, stays awake, looked at every step; one
+    lying there, still or spinning in place, cannot come to touch it
+    and may sleep. It is asked of a ball as the hits begin, and of one
+    a step has moved over the cloth; never of one lying wholly still
+    through a step, which the kernel could not ask it of ('run')."""
     motion, fastest = self.motion, self.fastest
     cloth, radius = motion.cloth, motion.table.radius
     ball = Ball(*self.state[k])
-    reach = motion.reach()
-    for away, _, _ in motion.sidesOf(ball.x, ball.y):
-      if away - reach <= _TOUCH:
-        return
     phase = cloth.phaseOf(ball, radius)
+    if phase in ('sliding', 'rolling'):
+      reach = motion.reach()
+      for away, _, _ in motion.sidesOf(ball.x, ball.y):
+        if away - reach <= _TOUCH:
+          return
     until = cloth.phaseTime(ball, phase, radius)
     hit = motion.hitTime(ball, phase, until)
     if hit is not None:
@@ -949,18 +1124,32 @@ def _pointTime(ball: Ball, ax: float, ay: float, x: float, y: float,
                reach: float, span: float) -> float | None:
   """Returns how long until 'ball', set off as it is and speeding up
   'ax', 'ay', comes within 'reach' of 'x', 'y' across the cloth, if it
-  does within 'span'; 'None' if it does not, or is that near already.
-  Its path is quadratic, so the square of the distance is a quartic in
-  the time."""
+  does within 'span'; 'None' if it does not. Its path is quadratic, so
+  the square of the distance is a quartic in the time. That near
+  already, within '_TOUCH', it is watched for coming back
+  ('_watched')."""
   px, py = ball.x - x, ball.y - y
-  gap = px * px + py * py - reach * reach
-  if gap <= 2.0 * reach * _TOUCH:
-    return None
+  gap = _watched(px * px + py * py - reach * reach, reach)
   bx, by, hx, hy = ball.vx, ball.vy, 0.5 * ax, 0.5 * ay
   coefficients = [hx * hx + hy * hy, 2.0 * (hx * bx + hy * by),
                   bx * bx + by * by + 2.0 * (hx * px + hy * py),
                   2.0 * (bx * px + by * py), gap]
   return _firstQuarticRoot(coefficients, span)
+
+
+def _watched(gap: float, reach: float) -> float:
+  """Returns 'gap', the square of a distance less the square of
+  'reach', the distance at which two things touch, as their meeting is
+  to be looked for: as it is while they are more than '_TOUCH' apart;
+  nearer, or a hair pressed, half of '_TOUCH' further in than they are
+  or than the touch, so things parting, lying or creeping together
+  within the touch window, which do not touch unless they close
+  faster than '_CLOSING', are found coming in, pressing as they are,
+  not passed over."""
+  near = 2.0 * reach * _TOUCH
+  if gap > near:
+    return gap
+  return max(gap, 0.0) + 0.5 * near
 
 
 def _firstRoot(a: float, b: float, c: float) -> float | None:
@@ -975,6 +1164,25 @@ def _firstRoot(a: float, b: float, c: float) -> float | None:
   q = -0.5 * (b + math.copysign(root, b))
   times = [t for t in (q / a, c / q if q != 0.0 else -1.0) if t > 0.0]
   return min(times) if times else None
+
+
+def _fallRoot(a: float, b: float, c: float) -> float | None:
+  """Returns the time after nought that 'a' t² + 'b' t + 'c' falls
+  through nought, wherever 'c' is, above or below; 'None' if it never
+  does. Of its two roots the one it falls through is the lesser while
+  it turns upward, the greater while it turns downward."""
+  if abs(a) < 1e-12:
+    time = -c / b if b < 0.0 else -1.0
+  else:
+    disc = b * b - 4.0 * a * c
+    if disc < 0.0:
+      return None
+    root = math.sqrt(disc)
+    if b >= 0.0:
+      time = -0.5 * (b + root) / a
+    else:
+      time = 2.0 * c / (root - b)
+  return time if time > 0.0 else None
 
 
 def _firstQuarticRoot(coefficients: list, span: float) -> float | None:

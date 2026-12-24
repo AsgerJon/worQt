@@ -29,9 +29,11 @@ class BilliardsSounds(BaseObject):
   louder the harder; a clack for each ball meeting a ball and a thud for
   each ball into a cushion as the shot shown passes them, louder the
   faster they meet, a few at most at once; a pin's own note as a ball
-  knocks it and as it falls (keglebillard); a fanfare for a point; and,
-  while a shot is played fast ('fastForward'), a wind up, a whirr over
-  and over, and a wind down. 'enabled' turns it all on and off.
+  knocks it and, softer, once a shot, as it comes down onto the cloth
+  (keglebillard); a fizz as a pin goes off the table; a fanfare for a
+  point; and, while a shot is played fast ('fastForward'), a wind up, a
+  whirr over and over, and a wind down. 'enabled' turns it all on and
+  off.
   """
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
@@ -42,6 +44,7 @@ class BilliardsSounds(BaseObject):
   __most_at_once__ = 4  # sounds started at most in one go
   __loud_speed__ = 3500.0  # mm/s meeting at which a sound is loudest
   __landed_up__ = 0.26  # a pin's axis this far up, cos 75 deg, has fallen
+  __landed_height__ = 30.0  # mm over the cloth a fallen pin's middle is down
   __landed_volume__ = 0.45  # how loud a pin falling onto the cloth rings
   __fizzle_volume__ = 0.75  # how loud a pin evaporating fizzes
 
@@ -49,6 +52,8 @@ class BilliardsSounds(BaseObject):
   __sound_player__: SoundPlayer | None = None
   __sound_enabled__: bool = True
   __sound_whirring__: bool = False
+  __landed_pins__: frozenset = frozenset()
+  __landed_until__: float = 0.0
 
   #  Virtual Variables
   player: Field[SoundPlayer] = Field()
@@ -113,17 +118,22 @@ class BilliardsSounds(BaseObject):
   def between(self, recording: Recording, start: float,
               end: float) -> None:
     """The 'between' method plays the meetings of 'recording' that began
-    after 'start' and by 'end', in s from the stroke: a clack for balls
-    meeting, louder the faster they met, a thud for a ball into a
-    cushion, louder the faster it came; in keglebillard a pin's note, a
+    after 'start' and by 'end', in s from the stroke, one there as the
+    shot begins (a ball struck into what it lies against, logged at
+    nought) with the first span from nought that shows any of the
+    shot: a clack for balls meeting, louder the faster they met, a thud
+    for a ball into a cushion, louder the faster it came, a ball struck
+    into one as it was struck; in keglebillard a pin's note, a
     xylophone's bar, for a ball knocking it, louder the faster, and
-    softer as it falls onto the cloth; sad when red knocks it, a foul
-    (the user), and as a pin credited to red falls; happy as red
-    meets its second white, 'rødt' (the user); and a ball dropping into
-    a pocket, a white neutral, red sad (the user); a few at most."""
+    softer as it comes down onto the cloth, once a shot; sad when red
+    knocks it, a foul (the user), and as a pin credited to red comes
+    down; happy as red meets its second white, 'rødt' (the user); and
+    a ball dropping into a pocket, a white neutral, red sad (the user);
+    a few at most."""
     played = 0
+    opening = True if start == 0.0 and end > 0.0 else False
     for index, (time, touch) in enumerate(recording.touches):
-      if time <= start:
+      if time <= start and not (opening and time == 0.0):
         continue
       if time > end or played >= self.__most_at_once__:
         break
@@ -177,23 +187,35 @@ class BilliardsSounds(BaseObject):
 
   def _landings(self, recording: Recording, start: float, end: float,
                 room: int) -> None:
-    """Plays the note of each pin of 'recording' falling onto the cloth
-    after 'start' and by 'end', its axis coming down past
-    '__landed_up__' of upright, the sad one for a pin credited to red,
+    """Plays the note of each pin of 'recording' coming down onto the
+    cloth after 'start' and by 'end': down by 'end' ('_downOf': its
+    axis no further up than '__landed_up__' of upright and its middle
+    no more than '__landed_height__' over the cloth) and not at
+    'start', so never in the air, however it tumbles there; once a pin
+    a shot, bounce as it may; the sad one for a pin credited to red;
     and the fizz of one evaporating as it flies over a cushion (the
-    user: as in Portal's grid); 'room' at most."""
+    user: as in Portal's grid); 'room' at most. The shot is another, or
+    shown again, every pin free to ring, when 'start' is before the
+    moment last shown."""
+    if start < self.__landed_until__:
+      self.__landed_pins__ = frozenset()
+    self.__landed_until__ = end
     if room <= 0 or not recording.pinParts:
       return
     before, after = recording.pinsAt(start), recording.pinsAt(end)
     red = recording.names.index('red') if 'red' in recording.names else -1
+    up, height = self.__landed_up__, self.__landed_height__
     for one, other in zip(before, after):
       if room <= 0:
         return
+      number = int(one[0])
       if float(one[8]) < 1.5 <= float(other[8]):
         self._play('evaporate', self.__fizzle_volume__)
         room -= 1
-      elif _upOf(one) > self.__landed_up__ >= _upOf(other):
-        number = int(one[0])
+      elif number in self.__landed_pins__:
+        continue
+      elif _downOf(other, up, height) and not _downOf(one, up, height):
+        self.__landed_pins__ = self.__landed_pins__ | {number}
         if red >= 0 and int(other[9]) == red:
           self._play('sadLand%d' % number, self.__landed_volume__)
         else:
@@ -211,6 +233,14 @@ def _upOf(row: object) -> float:
   as a sample holds it ('PIN_STATE'): one upright, nought lying."""
   qx, qy = float(row[5]), float(row[6])
   return 1.0 - 2.0 * (qx * qx + qy * qy)
+
+
+def _downOf(row: object, up: float, height: float) -> bool:
+  """Tells whether a pin lies down on the cloth, its state 'row' as a
+  sample holds it ('PIN_STATE'): its axis no further up than 'up', a
+  share, and its centre of mass no more than 'height' mm over the
+  cloth. Lying in the air it is not down."""
+  return _upOf(row) <= up and float(row[3]) <= height
 
 
 def _madeRed(recording: Recording, index: int) -> bool:

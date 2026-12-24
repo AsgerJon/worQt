@@ -24,6 +24,8 @@ WORDS = {
   'button.ghost': 'Ghost',
   'join.and': ' and ',
   'join.comma': ', ',
+  #  The mark before a number's decimals ('Phrasebook.number').
+  'decimal': '.',
   'player': 'Player {0}',
   #  The cushions, the floor, and counting them.
   'cushion.left': 'the left cushion',
@@ -56,10 +58,14 @@ WORDS = {
   'call.missed': 'No point: missed {0} ({1})',
   'call.short': 'No point: {0} before {1} ({2})',
   'call.point': 'Point: {0} before {1} ({2})',
+  #  No call: a shot the engine could not play, let go.
+  'call.failed': ('Not played: the program failed on this shot. The '
+                  'balls lie as before it.'),
   #  The lag: the winner, the loser, his fault, the article.
   'lag.touched': 'touched {0}',
   'lag.near': 'went to the near cushion before the far one',
   'lag.far': 'touched the far cushion {0} times',
+  'lag.short': 'did not reach the far cushion',
   'lag.both': 'Both lags are faults: lag again ({0})',
   'lag.fault': '{0} wins the lag: {1} {2} ({3})',
   'lag.tie': 'The lag is a tie: lag again ({0})',
@@ -103,13 +109,26 @@ WORDS = {
   'heading.carom': 'Game to {0}',
   'heading.sets': 'Game to {0}, set {1}',
   'heading.kegler': 'Kegler to {0}',
-  'status.lag': '{0}: {1} sets the shot.',
-  'status.hand': ('{0} Red in hand: Place red, then drag it within a '
-                  'quarter of either short cushion.'),
+  #  The status at a lag and with red in hand: how the match stands
+  #  first, a sentence of its own, then who sets the lag's shot, or how
+  #  red is put down.
+  'status.setting': '{0}. {1} sets the shot.',
+  'status.placing': ('{0}. Red in hand: Place red, then drag it within '
+                     'a quarter of either short cushion.'),
+  #  Keglebillard's right to a new layout, the player's at the table:
+  #  how the match stands first, then why he has it, the paragraph, and
+  #  his two buttons by their names ('choose.anew', 'choose.lie').
+  'status.frozen': ('{0}. Red is frozen to a ball ({1}): New layout, or '
+                    'Play on as they lie.'),
+  'status.waiting': ('{0}. A white waits in its pocket, red on its spot '
+                     '({1}): New layout, or Play on and it comes back '
+                     'once the spot is free.'),
   'choose.break': 'Break',
   'choose.pass': 'Let the other break',
   'choose.layout': 'Lay out',
   'choose.give': 'Let the other lay out',
+  'choose.anew': 'New layout',
+  'choose.lie': 'Play on',
   'fling.gone': 'Debug: pin {0} flung, evaporated over the cushion.',
   'fling.stayed': 'Debug: pin {0} flung, still on the table.',
   'item.cue': 'Cue',

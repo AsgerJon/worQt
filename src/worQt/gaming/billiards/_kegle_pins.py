@@ -8,14 +8,21 @@ and by each other, remembering the ball that set it going.
 from __future__ import annotations
 
 import math
-from typing import NamedTuple
+from typing import NamedTuple, TYPE_CHECKING
 
 from ._carom_table import Ball
 from ._kegle_pin import KeglePin
 from ._kegle_table import KegleTable
 
+if TYPE_CHECKING:  # pragma: no cover, no mutate
+  from ._cloth import Cloth
+
 GRAVITY = 9810.0  # mm/s²
 _FOOT_POINTS = 8  # points round the foot's edge meeting the cloth
+_UPRIGHT = math.radians(2.0)  # leaning less, a pin still may sleep free
+_LYING = math.radians(80.0)  # leaning more, it lies, and may sleep free
+_STANDS = math.radians(3.0)  # leaning less, a pin may count as standing
+_TWIST = 2.0 / 3.0  # a patch's grip on a twist, of grip x patch x push
 
 
 class PinContacts(NamedTuple):
@@ -24,24 +31,58 @@ class PinContacts(NamedTuple):
   adjustable, to be balanced against how pins fall on a real table (the
   user's six: a ball may pass between two pins; one pin is common; all
   five from one pass are rare...). Steps: none longer than lets
-  anything meeting a pin close 'closeBy' mm. The cloth is stiff and
-  dead under a
-  pin, 'cloth' g/s² and 'clothDamping' g/s a point, 'clothFriction' its
-  grip, 'rolling' how far ahead of where it bears the felt pushes back
-  on a pin turning on it, mm, as it does under a ball ('Cloth.rolling'
-  of its radius), so a pin rolling on its side comes to a stop;
-  a ball meets a pin for 'ballTime' s, giving back 'ballLively' of the
-  speed they met at, 'ballFriction' its grip; two pins meet for
-  'pinTime' s, 'pinLively', 'pinFriction'; a pin meets a cushion as a
-  ball does. Steps: 'fine' through a knock, 'coarse' while the pins
-  only rock, slide or fall on the cloth. A pin 'settles', asleep again,
-  once slower than 'still' mm/s and 'still' over its length in rad/s
-  for 'settle' s, upright, lying, or leaning on a cushion, a ball or a
-  pin, never caught leaning free (falling, or balanced on its foot's
-  edge a moment); asleep, it wakes only for something coming into it
-  faster than 'still', holding as the cloth does against anything
-  slower (else two pins leaning on each other woke each other in turn,
-  never both asleep, and the shot ran to its end).
+  anything meeting a pin, or a pin about to knock a cushion's block,
+  close 'closeBy' mm. The cloth is stiff and dead under a pin, 'cloth'
+  g/s² and 'clothDamping' g/s a point, 'clothFriction' its grip,
+  'rolling' how far ahead of where it bears the felt pushes back on a
+  pin turning on it, mm, as it does under a ball ('Cloth.rolling' of
+  its radius), so a pin rolling on its side comes to a stop; a ball
+  meets a pin for 'ballTime' s, giving back 'ballLively' of the speed
+  they met at, 'ballFriction' its grip; two pins meet for 'pinTime' s,
+  'pinLively', without friction (it is not modelled); a pin meets a
+  cushion as a ball does. Steps: 'fine' through a knock, 'coarse'
+  while the pins only rock, slide or fall on the cloth. A pin
+  'settles', asleep again, once slower than 'still' mm/s and 'still'
+  over its length in rad/s for 'settle' s: upright, lying, or leaning
+  on a cushion, a ball or a pin; never caught leaning free, falling.
+  One balanced on its foot's edge, its centre of mass over that edge
+  within 'rolling', where the felt holds it, sleeps too, as it leans,
+  counted down, so no shot waits on it for ever; but only once it has
+  truly stopped: bearing on the cloth, what turning the felt leaves it
+  under 'creep' mm/s over its height, for 'poise' s. For the felt
+  slows more pins than it holds: let go over the flat between two
+  points of its foot's edge, a fifth to a third of a degree short of
+  the tilt it falls past, a pin creeps back, its top 0.01 to 0.02
+  mm/s, and after 4 to 29 s rocks back and stands; as far past it, it
+  creeps over and lies, after as long at most (measured: none waits
+  over half a minute; the edge of the band between, which sleeps, is
+  ragged by two hundredths of a degree on the falling side). Such a
+  one is left awake, the shot waiting, to end as it would, not put
+  to sleep leaning and counted down.
+  'creep', a hundredth of a mm a second, lets all those go on and the
+  slower sleep, which would take from half a minute to minutes to
+  end, the slowest never; 'poise', half a second, is the time a pin
+  let go at rest takes to show its creep (a fifth of a second,
+  measured), 'settle' being too short for it. Both are to be balanced
+  against real pins with 'rolling', whose reach makes the band they
+  act in. Asleep,
+  it wakes only for something coming into it faster than 'still',
+  holding as the cloth does against anything slower (else two pins
+  leaning on each other woke each other in turn, never both asleep, and
+  the shot ran to its end); and, fallen asleep leaning on a cushion, a
+  ball or a pin, or lying on a ball or a pin, once that is gone,
+  nothing within 'slack' mm of it any more: then it falls as it would,
+  never left hanging (the air a ball eased off a sleeping pin leaves
+  is less; a cushion a pin lies beside holds nothing of it, and is not
+  looked for). 'patch' is the radius, mm,
+  of the patch of felt a pin bears on, gripping its twisting on the
+  cloth as the felt does a ball spinning in place ('Cloth.patch'): a
+  torque of two thirds of 'clothFriction' times 'patch' times the
+  cloth's push, against its spin about the upright, so a pin spun as a
+  top on its foot's edge, which nothing else brakes, comes to rest in
+  seconds (the user: the felt should damp the pin). Half a mm, a pin
+  weighing a twentieth of a ball, whose patch is 2 mm: the user's to
+  tune.
   """
 
   cloth: float = 1.25e8
@@ -53,12 +94,15 @@ class PinContacts(NamedTuple):
   ballFriction: float = 0.2
   pinTime: float = 4e-4
   pinLively: float = 0.6
-  pinFriction: float = 0.3
   fine: float = 2e-5
   coarse: float = 1e-4
   closeBy: float = 0.1
   still: float = 8.0
   settle: float = 0.05
+  slack: float = 1.0
+  patch: float = 0.5
+  creep: float = 0.01
+  poise: float = 0.5
 
 
 class Pin:
@@ -73,11 +117,13 @@ class Pin:
   play; the ball it is credited to, 'credit', the one that
   first set it going (8.1), and the ball that pushed it last, 'mover';
   how long it has been still, 'quiet'; whether it leans on a cushion, a
-  ball or a pin this step, 'held'.
+  ball or a pin this step, 'held'; and whether it fell asleep leaning
+  on a cushion, a ball or a pin, or lying on a ball or a pin,
+  'propped', to wake as that is gone.
   """
 
   __slots__ = ('number', 'p', 'v', 'q', 'w', 'awake', 'off', 'credit',
-               'mover', 'quiet', 'held')
+               'mover', 'quiet', 'held', 'propped')
 
   def __init__(self, number: int, x: float, y: float,
                centre: float) -> None:
@@ -92,6 +138,7 @@ class Pin:
     self.mover = ''
     self.quiet = 0.0
     self.held = False
+    self.propped = False
 
 
 class PinField:
@@ -108,12 +155,18 @@ class PinField:
   noses' line, it is off the table, evaporated where it crossed (the
   user: as in Portal's grid), out of play, knocked over. 'KegleMotion'
   moves the pins with the balls, compiled ('_kegle_kernels'); 'step' is
-  the plain Python it is checked against, moving the pins on and pushing
-  the balls given, rows as 'Motion' keeps them, the balls themselves
-  moved elsewhere ('playedSlowly'). Only the pins awake are moved; a pin
-  wakes when something comes into it faster than 'still' (slower, it
-  holds as the cloth does) and sleeps once it has lain still a while,
-  upright, lying, or leaning on something holding it. Each pin is
+  the plain Python it is checked against, step for step, moving the
+  pins on and pushing the balls given, rows as 'Motion' keeps them, the
+  balls themselves moved elsewhere ('playedSlowly'); only the turn
+  differs, exact here ('_turned'), to the first order in the kernel.
+  Only the pins awake are moved; a pin wakes when something comes into
+  it faster than 'still' (slower, it holds as the cloth does) and
+  sleeps once it has lain still a while, upright, lying, or leaning on
+  something holding it, or has stood balanced on its foot's edge,
+  the felt holding it, not even creeping ('PinContacts.creep'); fallen
+  asleep leaning or lying on something that may go, 'propped', it
+  wakes as that is gone, and falls. On the cloth the felt slows its
+  turning across it and grips its twisting on it. Each pin is
   credited to the ball that first set it going, directly or through the
   pins between, red when red and a white do so at once (8.1). 'stands'
   and 'fallen' say how they stand, as the rules count it
@@ -156,8 +209,9 @@ class PinField:
 
   def stepFor(self, balls: list) -> float:
     """The 'stepFor' method returns how long the next step may be: so
-    nothing about to meet a pin closes more than 'closeBy' mm in it,
-    between a 'fine' and a 'coarse' step."""
+    nothing about to meet a pin, and no pin about to knock a cushion's
+    block, closes more than 'closeBy' mm in it, between a 'fine' and a
+    'coarse' step."""
     contacts = self.contacts
     speed = self._closing(balls, contacts.coarse)
     if speed <= 0.0:
@@ -168,27 +222,38 @@ class PinField:
   def step(self, balls: list, dt: float) -> None:
     """The 'step' method moves the pins on 'dt' s, pushed by the cloth,
     the 'balls' (rows as 'Motion' keeps them, pushed back in turn), each
-    other and the cushions; the balls are not moved."""
+    other and the cushions; the balls are not moved. A pin asleep
+    'propped' is woken first if what it leaned on is gone; but never
+    one off the table, evaporated, whatever mark it still carries: it
+    is out of play, as the kernel has it. The pins
+    push each other in their order in the field, each awake as it is
+    when its turn comes, as the kernel has it: a pin woken this step
+    pushes those after it in the same step."""
     for pin in self.pins:
       pin.held = False
+      if pin.off or pin.awake or not pin.propped:
+        continue
+      if not self._leaning(pin, balls):
+        pin.awake, pin.propped, pin.quiet = True, False, 0.0
     for pin in self.pins:
       if not pin.off:
         self._ballsMeet(pin, balls, dt)
-    awake = [pin for pin in self.pins if pin.awake]
-    for i, pin in enumerate(awake):
-      for other in self.pins:
-        if other is not pin and not other.off and (
-            not other.awake
-            or self.pins.index(other) > self.pins.index(pin)):
+    for i, pin in enumerate(self.pins):
+      if not pin.awake:
+        continue
+      for j, other in enumerate(self.pins):
+        if j != i and not other.off and (not other.awake or j > i):
           self._pinsMeet(pin, other, dt)
     for pin in self.pins:
       if pin.awake:
-        self._clothMeets(pin, dt)
+        bears = self._clothMeets(pin, dt)
         self._wallsMeet(pin, dt)
         self._moved(pin, dt)
         if self._offTable(pin):
           continue
-        self._settled(pin, dt)
+        self._settled(pin, dt, bears)
+        if not pin.awake:
+          pin.propped = self._leaning(pin, balls)
 
   def rows(self, names: tuple) -> list:
     """The 'rows' method returns the pins as a sample holds them, each
@@ -252,7 +317,7 @@ class PinField:
     if pin.off:
       return False
     x, y, z = self.footAt(pin)
-    upright = self.tilt(pin) < math.radians(3.0) and z < 1.0
+    upright = self.tilt(pin) < _STANDS and z < 1.0
     return self.table.pinStands(pin.number, x, y, upright)
 
   def fallen(self, ) -> tuple[tuple[int, str], ...]:
@@ -268,9 +333,12 @@ class PinField:
 
   def _closing(self, balls: list, dt: float) -> float:
     """Returns the fastest a ball or a pin may meet a pin within 'dt'
-    s, mm/s, each pin taken as its axis fattened by its widest; nought
-    if none may."""
-    radius, fastest = self.table.table.radius, 0.0
+    s, mm/s, each pin taken as its axis fattened by its widest, or a
+    pin moving may knock a cushion's block, its surface that near one
+    ('_blockGap'); nought if none may. A pin off the table meets
+    nothing. The sums are the kernel's ('kegleRun')."""
+    carom = self.table.table
+    radius, fastest = carom.radius, 0.0
     for pin in self.pins:
       if pin.off:
         continue
@@ -280,18 +348,43 @@ class PinField:
       for row in balls:
         centre = (row[1], row[2], radius)
         gap = _toSegment(centre, foot, top) - radius - self.widest
-        both = math.hypot(row[4], row[5]) + speed
+        both = math.sqrt(row[4] * row[4] + row[5] * row[5]) + speed
         if gap < both * dt + 1.0:
           fastest = max(fastest, both, 1.0)
       if pin.awake:
         for other in self.pins:
-          if other is pin:
+          if other is pin or other.off:
             continue
           gap = _segments(foot, top, *self._axis(other)) - \
             2.0 * self.widest
           if gap < 2.0 * speed * dt + 1.0:
             fastest = max(fastest, 2.0 * speed, 1.0)
+        #  A cushion's block it is about to knock is met in steps as
+        #  fine: at a coarse one its stiff spring, a sphere each, gave
+        #  energy. Only within its reach of the noses' lines can it.
+        soon = speed * dt + 1.0
+        inside = min(min(pin.p[0], carom.width - pin.p[0]),
+                     min(pin.p[1], carom.length - pin.p[1]))
+        if inside - self.reach < soon and self._blockGap(pin) < soon:
+          fastest = max(fastest, speed, 1.0)
     return fastest
+
+  def _blockGap(self, pin: Pin) -> float:
+    """Returns how far the surface of 'pin' is from the nearest
+    cushion's block, as '_wallsMeet' meets them, in mm: below nought
+    where it presses into one."""
+    carom = self.table.table
+    out = carom.cushion + carom.rail
+    turn = _matrixOf(pin.q)
+    gap = carom.width + carom.length
+    for x, y, z, size in self.spheres:
+      place = self._world(pin, (x, y, z), turn)[0]
+      for beyond in (-place[0], place[0] - carom.width, -place[1],
+                     place[1] - carom.length):
+        du = beyond - min(max(beyond, 0.0), out)
+        dz = place[2] - min(place[2], carom.top)
+        gap = min(gap, math.sqrt(du * du + dz * dz) - size)
+    return gap
 
   def _axis(self, pin: Pin) -> tuple[tuple, tuple]:
     """Returns where 'pin's axis runs, from its foot to its top."""
@@ -346,9 +439,10 @@ class PinField:
                  for i in range(3))
     return 1.0 / self.shape.mass + _dot(_cross(spun, arm), way)
 
-  def _clothMeets(self, pin: Pin, dt: float) -> None:
+  def _clothMeets(self, pin: Pin, dt: float) -> bool:
     """Pushes 'pin' up off the cloth where its foot's edge or its
-    surface presses into it, with friction, and pulls it down."""
+    surface presses into it, with friction, and pulls it down; returns
+    whether it bears on the cloth."""
     contacts = self.contacts
     pin.v[2] -= GRAVITY * dt
     matrix = _matrixOf(pin.q)
@@ -385,29 +479,49 @@ class PinField:
                    inverse)
     if touching:
       self._rolledAgainst(pin, pressed)
+    return touching
 
   def _rolledAgainst(self, pin: Pin, pressed: float) -> None:
-    """Slows 'pin's turning across the cloth, as the felt pushing back
-    'rolling' ahead of where it bears, 'pressed' the cloth's push on it
-    this step; never turning it the other way."""
-    turning = (pin.w[0], pin.w[1], 0.0)
-    size = math.hypot(turning[0], turning[1])
-    if size <= 0.0:
-      return
+    """Slows 'pin's turning on the cloth, 'pressed' the cloth's push on
+    it this step. Its turning across the cloth, as the felt pushing
+    back 'rolling' ahead of where it bears, never turning it the other
+    way: where the felt takes nearly all of it the pin is balanced on
+    its foot's edge, creeping at most, and may sleep so once it does
+    not even creep ('_settled'). And its twisting on the
+    cloth, about the upright, as the felt's 'patch' under it gripping
+    it, as it does a ball spinning in place ('Cloth.spinDecay'): a
+    torque of two thirds of the grip times the patch times the push
+    (the user: the felt should damp the pin), never twisting it the
+    other way."""
+    contacts = self.contacts
     inverse = self._invInertia(pin)
-    torque = tuple(-self.contacts.rolling * pressed / size * value
-                   for value in turning)
-    resist = [sum(inverse[i][j] * torque[j] for j in range(3))
-              for i in range(3)]
-    lost = -_dot(resist, turning) / size
-    if lost > size:
-      resist = [value * size / lost for value in resist]
-    pin.w = [pin.w[k] + resist[k] for k in range(3)]
+    turning = (pin.w[0], pin.w[1], 0.0)
+    size = math.sqrt(_dot(turning, turning))
+    if size > 0.0:
+      torque = tuple(-contacts.rolling * pressed / size * value
+                     for value in turning)
+      resist = [sum(inverse[i][j] * torque[j] for j in range(3))
+                for i in range(3)]
+      lost = -_dot(resist, turning) / size
+      if lost >= size:
+        resist = [value * size / lost for value in resist]
+      pin.w = [pin.w[k] + resist[k] for k in range(3)]
+    twist = pin.w[2]
+    if twist != 0.0:
+      sense = math.copysign(1.0, twist)
+      drill = _TWIST * contacts.clothFriction * contacts.patch * pressed
+      brake = [-sense * drill * inverse[i][2] for i in range(3)]
+      slowed = -sense * brake[2]
+      if slowed > abs(twist):
+        brake = [value * abs(twist) / slowed for value in brake]
+      pin.w = [pin.w[k] + brake[k] for k in range(3)]
 
   def _wallsMeet(self, pin: Pin, dt: float) -> None:
     """Pushes 'pin' off the cushions and rails where it meets them,
     blocks the table's 'top' high reaching 'cushion' and 'rail' out past
-    the noses' lines: their faces, their tops, their edges."""
+    the noses' lines: their faces, their tops, their edges. (That far
+    out is never reached: a pin is off the table as its centre of mass
+    passes the noses' line.)"""
     carom = self.table.table
     contacts = self.contacts
     inverse = self._invInertia(pin)
@@ -464,9 +578,7 @@ class PinField:
         way = tuple((place[k] - centre[k]) / gap for k in range(3))
         reach = tuple(arm[k] - size * way[k] for k in range(3))
         ballArm = tuple(radius * way[k] for k in range(3))
-        ballSpeed = (row[4] + row[7] * ballArm[2] - row[8] * ballArm[1],
-                     row[5] + row[8] * ballArm[0] - row[6] * ballArm[2],
-                     row[6] * ballArm[1] - row[7] * ballArm[0])
+        ballSpeed = _ballPoint(row, ballArm)
         pinSpeed = self._pointSpeed(pin, reach)
         closing = _dot(tuple(ballSpeed[k] - pinSpeed[k]
                              for k in range(3)), way)
@@ -483,7 +595,9 @@ class PinField:
                      inverse)
         _ballPushed(row, ballArm, tuple(-push * value for value in way),
                     radius)
+        #  The rub is against both as the push leaves them.
         pinSpeed = self._pointSpeed(pin, reach)
+        ballSpeed = _ballPoint(row, ballArm)
         slip = tuple(ballSpeed[k] - pinSpeed[k] for k in range(3))
         across = _dot(slip, way)
         slip = tuple(slip[k] - across * way[k] for k in range(3))
@@ -556,6 +670,43 @@ class PinField:
         self._push(other, otherReach, tuple(push * value for value in way),
                    otherInverse)
 
+  def _leaning(self, pin: Pin, balls: list) -> bool:
+    """Tells whether 'pin', not upright as '_settled' lets a free pin
+    sleep, leans or lies on one of 'balls' or a pin on the table, or
+    leans on a cushion's block: one within 'slack' of its surface.
+    Lying, it may lie across a ball or a pin, an end in the air once
+    that is gone; a block it lies beside holds nothing of it."""
+    tilt = self.tilt(pin)
+    if tilt < _UPRIGHT:
+      return False
+    carom, slack = self.table.table, self.contacts.slack
+    radius = carom.radius
+    foot, top = self._axis(pin)
+    turn = _matrixOf(pin.q)
+    mine = [(self._world(pin, (x, y, z), turn)[0], size)
+            for x, y, z, size in self.spheres]
+    for row in balls:
+      centre = (row[1], row[2], radius)
+      if _toSegment(centre, foot, top) > radius + self.widest + slack:
+        continue
+      if any(_distance(place, centre) < radius + size + slack
+             for place, size in mine):
+        return True
+    for other in self.pins:
+      if other is pin or other.off:
+        continue
+      if _segments(foot, top, *self._axis(other)) > \
+          2.0 * self.widest + slack:
+        continue
+      otherTurn = _matrixOf(other.q)
+      for x, y, z, otherSize in self.spheres:
+        there = self._world(other, (x, y, z), otherTurn)[0]
+        if any(_distance(place, there) < size + otherSize + slack
+               for place, size in mine):
+          return True
+    #  The cushions' blocks, as '_wallsMeet' meets them: leaning only.
+    return tilt <= _LYING and self._blockGap(pin) < slack
+
   def _moved(self, pin: Pin, dt: float) -> None:
     """Moves 'pin' on 'dt' at its speed and spin."""
     for k in range(3):
@@ -575,21 +726,33 @@ class PinField:
     pin.awake, pin.off, pin.quiet = False, True, 0.0
     return True
 
-  def _settled(self, pin: Pin, dt: float) -> None:
+  def _settled(self, pin: Pin, dt: float, bears: bool) -> None:
     """Puts 'pin' to sleep once it has lain still 'settle' s: upright,
-    lying, or leaning on a cushion, a ball or a pin; leaning free it is
-    falling, or balanced on its foot's edge a moment, never asleep."""
+    lying, or 'held', leaning on a cushion, a ball or a pin; or once
+    it has stood balanced on the felt 'poise' s, if it 'bears' on the
+    cloth: not even creeping, its turning under 'creep' over its
+    height. One creeping yet is on its way to stand again or to fall,
+    and stays awake to; leaning free it is falling, never asleep.
+    That it 'bears' is a guard play does not reach, there so that no
+    pin sleeps hanging in the air: whatever lifts a pin off the cloth
+    holds it, and bearing on nothing it falls past 'still' within a
+    millisecond, 'poise' being half a second. Only a pin laid by hand
+    meets it: in the air, already still that long, it stays awake;
+    flush on the cloth, not yet pressing it, it sleeps a step later.
+    The kernel has it alike ('pinOnCloth')."""
     contacts = self.contacts
     speed = math.sqrt(_dot(pin.v, pin.v))
     spin = math.sqrt(_dot(pin.w, pin.w)) * self.shape.height()
     tilt = self.tilt(pin)
-    resting = (tilt < math.radians(2.0) or tilt > math.radians(80.0)
-               or pin.held)
+    due = contacts.settle
+    resting = tilt < _UPRIGHT or tilt > _LYING or pin.held
+    if not resting and bears and spin < contacts.creep:
+      resting, due = True, contacts.poise
     if resting and speed < contacts.still and spin < contacts.still:
       pin.quiet += dt
     else:
       pin.quiet = 0.0
-    if pin.quiet >= contacts.settle:
+    if pin.quiet >= due:
       pin.awake = False
       pin.v = [0.0, 0.0, 0.0]
       pin.w = [0.0, 0.0, 0.0]
@@ -609,10 +772,12 @@ def _spring(mass: float, time: float, lively: float) -> tuple:
   return mass * swing * swing, 2.0 * ratio * swing * mass
 
 
-def _rulesOf(field: PinField) -> object:
-  """Returns the kernel's 'PinRules' for 'field'."""
+def _rulesOf(field: PinField, cloth: Cloth) -> object:
+  """Returns the kernel's 'PinRules' for 'field', the balls moved on
+  'cloth', the motion's own ('KegleHits'); the pins fall under
+  'GRAVITY' whatever the cloth's, as in the plain Python
+  ('PinField')."""
   from . import _kegle_kernels as kernels
-  from ._cloth import Cloth
   rules = kernels.PinRules()
   contacts, shape = field.contacts, field.shape
   carom = field.table.table
@@ -624,7 +789,6 @@ def _rulesOf(field: PinField) -> object:
                               contacts.pinLively)
   wallStiff, wallDamp = _spring(shape.mass, contacts.ballTime,
                                 contacts.ballLively)
-  cloth = Cloth()
   #  The least the felt slows a pin moving on it, mm/s²: rolling like a
   #  log on its widest, against the felt's push 'rolling' ahead.
   slowest = GRAVITY * contacts.rolling * field.widest * shape.mass / (
@@ -635,15 +799,18 @@ def _rulesOf(field: PinField) -> object:
     'invAcross': 1.0 / across, 'foot': shape.foot(), 'gravity': GRAVITY,
     'cloth': contacts.cloth, 'clothDamping': contacts.clothDamping,
     'clothFriction': contacts.clothFriction, 'rolling': contacts.rolling,
-    'slowest': max(slowest, 1e-9), 'ballStiff': ballStiff,
-    'ballDamp': ballDamp,
+    'patch': contacts.patch, 'creep': contacts.creep,
+    'poise': contacts.poise, 'slowest': max(slowest, 1e-9),
+    'ballStiff': ballStiff, 'ballDamp': ballDamp,
     'ballFriction': contacts.ballFriction, 'pinStiff': pinStiff,
-    'pinDamp': pinDamp, 'pinFriction': contacts.pinFriction,
+    'pinDamp': pinDamp,
     'wallStiff': wallStiff, 'wallDamp': wallDamp, 'fine': contacts.fine,
     'coarse': contacts.coarse, 'closeBy': contacts.closeBy,
     'still': contacts.still, 'settle': contacts.settle,
+    'slack': contacts.slack,
     'radius': carom.radius, 'ballMass': _BALL_MASS,
-    'sliding': cloth.sliding, 'rollingDecay': cloth.rollingDecay(),
+    'sliding': cloth.sliding, 'ballGravity': cloth.gravity,
+    'rollingDecay': cloth.rollingDecay(),
     'spinDecay': cloth.spinDecay(carom.radius), 'spinTail': cloth.spinTail,
     'spinStop': cloth.spinStop, 'width': carom.width,
     'length': carom.length, 'top': carom.top,
@@ -651,6 +818,14 @@ def _rulesOf(field: PinField) -> object:
   for name, value in values.items():
     setattr(rules, name, float(value))
   return rules
+
+
+def _ballPoint(row: list, arm: tuple) -> tuple:
+  """Returns how fast the point of the ball in 'row' at 'arm' from its
+  middle moves: at its speed along the cloth and with its spin."""
+  return (row[4] + row[7] * arm[2] - row[8] * arm[1],
+          row[5] + row[8] * arm[0] - row[6] * arm[2],
+          row[6] * arm[1] - row[7] * arm[0])
 
 
 def _ballPushed(row: list, arm: tuple, impulse: tuple,
@@ -740,7 +915,9 @@ def _matrixOf(q: list) -> tuple:
 
 def _turned(q: list, w: list, dt: float) -> list:
   """Returns 'q' turned on by the spin 'w', rad/s about the table's
-  axes, for 'dt' s, kept of length one."""
+  axes, for 'dt' s, kept of length one: the exact turn, where the
+  kernel ('pinOnCloth') turns to the first order and makes it a unit,
+  a hair off (2e-8 a step at 77 rad/s)."""
   angle = math.sqrt(_dot(w, w)) * dt
   if angle < 1e-15:
     return q
