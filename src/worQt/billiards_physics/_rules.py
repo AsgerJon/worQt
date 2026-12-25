@@ -71,6 +71,12 @@ def hardRules() -> tuple[HardRule, ...]:
              'past the place where it touches a cushion.', _apart, 2e-5),
     HardRule('the same every time', 'The same table played twice goes '
              'the same way: nothing is left to chance.', _same, 0.0),
+    HardRule('no contact gives energy', 'No contact puts energy in. '
+             "Reckoned over a bounce or a meeting, the push of a "
+             "cushion's nose and the push between two balls give back "
+             'no more than they took, and no friction does work for '
+             'the slip it acts on: not at the nose, not at the slate '
+             'under the ball, not between two balls.', _gives, 2e-5),
   )
 
 
@@ -316,3 +322,32 @@ def _same(physics: Physics, chance: torch.Generator) -> Tensor:
   tables = _tables(physics, chance)
   return (physics.played(tables, 0.1, 0.002)
           - physics.played(tables, 0.1, 0.002)).abs().max()
+
+
+def _gives(physics: Physics, chance: torch.Generator) -> Tensor:
+  """The work of each contact over a bounce and over a meeting, its
+  impulse times the mean of its touching point's speed before and
+  after, as a share of the energy before: the nose's push, the nose's
+  friction, the slate's friction; the push between two balls and
+  their friction. The most of them."""
+  came = _coming(physics, chance)
+  push, up, along, _, toTable, slateAlong = physics.cushion.impulsesOf(
+    came).unbind(-1)
+  vt, vn, wt, wn, wz = (0.5 * (came + physics.cushion.struck(came))
+                        ).unbind(-1)
+  works = torch.stack((
+    push * COSINE * vn,
+    up * (vn * SINE - RADIUS * wt)
+    + along * (vt + RADIUS * (wn * SINE + wz * COSINE)),
+    toTable * (vn + RADIUS * wt) + slateAlong * (vt - RADIUS * wn)), -1)
+  worst = (works / _energyOf(came).unsqueeze(-1)).max()
+  one, other = _closing(physics, chance)
+  first, second = physics.collision.parted(one, other)
+  across, along, up = physics.collision.impulseOf(one, other).unbind(-1)
+  a, b = 0.5 * (one + first), 0.5 * (other + second)
+  works = torch.stack((
+    along * (b[..., 1] - a[..., 1]),
+    -across * (a[..., 0] - b[..., 0] - RADIUS * (a[..., 4] + b[..., 4]))
+    - up * RADIUS * (a[..., 2] + b[..., 2])), -1)
+  had = (_energyOf(one) + _energyOf(other)).unsqueeze(-1)
+  return torch.maximum(worst, (works / had).max())

@@ -11,9 +11,8 @@ import torch
 from torch import nn
 from torch.nn.functional import softplus
 
-from ._cushion_law import shareKept
 from ._measures import INERTIA, MASS, RADIUS
-from ._parts import denseNet, logit, withinDisc
+from ._parts import denseNet, logit, shareWorked, turnedBy, withinDisc
 
 if TYPE_CHECKING:  # pragma: no cover, no mutate
   from torch import Tensor
@@ -31,10 +30,11 @@ class CollisionLaw(nn.Module):
   The net tells three things of the meeting, from how fast the balls
   close and how the two surfaces slip past each other where they
   touch, across and up: how lively it is, the speed they part at as a
-  share of the speed they closed at, at most all of it; and how far
-  the friction between them is used, across and up, a point within a
-  disc. From those the push follows, then the friction as its share of
-  the push, at most 'grip', itself at most 'TIGHTEST'. What one ball
+  share of the speed they closed at, at most all of it; how far the
+  friction between them is used; and how far it is turned from
+  straight along that slip. From those the push follows, then the
+  friction as its share of the push, at most 'grip', itself at most
+  'TIGHTEST'. What one ball
   gets the other loses: the two trade momentum exactly, the impulse
   acting on each where they touch, so both are turned the same way by
   it, as two gears. A push up or down on a ball is taken by the slate:
@@ -43,19 +43,23 @@ class CollisionLaw(nn.Module):
   Whatever the net says, then: the balls only push each other apart;
   the friction is within its share; the two part; mirrored situations
   come out mirrored, and it makes no difference which ball is called
-  the first, the net averaged over those images of itself. No energy
-  comes of nothing: the outcome is drawn towards the plain meeting
-  without friction by as much as keeps the two balls' energy from
-  rising. Until taught, the law is plain: 'LIVELY' of the closing speed
-  back, the friction dragging each surface the way the other slips
-  past it, the more of its share the larger the slip beside the
-  closing speed ('hold').
+  the first, the net averaged over those images of itself. And no
+  contact gives energy: the balls part no faster than they closed; the
+  friction drags each surface within 'WIDEST' of the way the other
+  slips past it, and is used only as far as leaves its work on that
+  slip, reckoned over the whole meeting, at nought or below
+  ('shareWorked'). So the two balls' energy never rises. Until taught,
+  the law is plain: 'LIVELY' of the closing speed back, the friction
+  dragging each surface straight the way the other slips past it, the
+  more of its share the larger the slip beside the closing speed
+  ('hold').
   """
 
   LIVELY = 0.95
   TIGHTEST = 0.3
   GRIP = 0.06
   HOLD = 1.5
+  WIDEST = 1.3
 
   def __init__(self, width: int = 24) -> None:
     """The '__init__' method makes the net, 'width' wide, and the
@@ -66,8 +70,12 @@ class CollisionLaw(nn.Module):
     self.gripRaw = nn.Parameter(torch.tensor(
       logit(self.GRIP / self.TIGHTEST)))
     self.holdRaw = nn.Parameter(torch.tensor(self.HOLD))
+    #  What a mirror does to what the net sees, across the line of
+    #  middles and up; and what either does to what it tells: the
+    #  liveliness and the use stay, the turn goes the other way.
     for name, signs in (('flipAcross', (1.0, -1.0, 1.0)),
-                        ('flipUp', (1.0, 1.0, -1.0))):
+                        ('flipUp', (1.0, 1.0, -1.0)),
+                        ('flipTold', (1.0, 1.0, -1.0))):
       self.register_buffer(name, torch.tensor(signs))
 
   def grip(self, ) -> Tensor:
@@ -88,43 +96,52 @@ class CollisionLaw(nn.Module):
 
   def _settled(self, one: Tensor, other: Tensor) -> tuple:
     """Returns the two balls parting and the impulse on the second:
-    what the net tells, drawn towards the plain meeting without
-    friction by as much as keeps the energy of the two from rising."""
+    the plain push, and of the friction the net tells as much as
+    leaves its work on the slip between the balls at nought or
+    below."""
     wished = self._impulse(one, other, True)
     sure = self._impulse(one, other, False)
-    both = torch.cat((one, other), -1)
-    left = torch.cat(self._left(one, other, wished), -1)
-    plain = torch.cat(self._left(one, other, sure), -1)
-    share = shareKept(self._energy(both), plain, left - plain,
-                      self._energy).unsqueeze(-1)
-    out = plain + share * (left - plain)
-    return out[..., 0:5], out[..., 5:10], sure + share * (wished - sure)
+    #  The friction on the second ball works against how the first
+    #  slips past it: its impulse times the mean of that slip before
+    #  and after, so much times the share, so much times its square.
+    rub = torch.stack((wished[..., 0], wished[..., 2]), -1)
+    bare = self._slip(*self._left(one, other, sure))
+    full = self._slip(*self._left(one, other, wished))
+    first = -0.5 * (rub * (self._slip(one, other) + bare)).sum(-1)
+    second = -0.5 * (rub * (full - bare)).sum(-1)
+    share = shareWorked(first, second).unsqueeze(-1)
+    impulse = sure + share * (wished - sure)
+    first, second = self._left(one, other, impulse)
+    return first, second, impulse
 
   def _impulse(self, one: Tensor, other: Tensor, rubbing: bool) -> Tensor:
     """Returns the impulse on 'other', across, along and up, as the
     net tells it, or, not 'rubbing', the plain push without friction."""
     closing = (one[..., 1] - other[..., 1]).clamp_min(0.0)
-    #  How the first ball's surface slips past the second's where they
-    #  touch: across the line of middles and up.
-    slip = torch.stack((
-      one[..., 0] - other[..., 0] - RADIUS * (one[..., 4] + other[..., 4]),
-      RADIUS * (one[..., 2] + other[..., 2])), -1)
+    slip = self._slip(one, other)
     seen = torch.cat((closing.unsqueeze(-1), slip), -1)
     raw = 0.25 * (self.net(seen)
-                  + self.net(seen * self.flipAcross) * self.flipAcross
-                  + self.net(seen * self.flipUp) * self.flipUp
-                  + self.net(seen * self.flipAcross * self.flipUp)
-                  * self.flipAcross * self.flipUp)
+                  + self.net(seen * self.flipAcross) * self.flipTold
+                  + self.net(seen * self.flipUp) * self.flipTold
+                  + self.net(seen * self.flipAcross * self.flipUp))
     lively = torch.sigmoid(raw[..., 0] + self.lively)
     push = 0.5 * MASS * (1.0 + lively) * closing
     if not rubbing:
       return torch.stack((torch.zeros_like(push), push,
                           torch.zeros_like(push)), -1)
-    held = softplus(self.holdRaw) * slip / closing.clamp_min(
+    held = softplus(self.holdRaw + raw[..., 1:2]) * turnedBy(
+      slip, self.WIDEST * torch.tanh(raw[..., 2])) / closing.clamp_min(
       1e-4).unsqueeze(-1)
-    rub = withinDisc(raw[..., 1:3] + held) * (self.grip() * push
-                                              ).unsqueeze(-1)
+    rub = withinDisc(held) * (self.grip() * push).unsqueeze(-1)
     return torch.stack((rub[..., 0], push, rub[..., 1]), -1)
+
+  @staticmethod
+  def _slip(one: Tensor, other: Tensor) -> Tensor:
+    """Returns how the surface of the ball 'one' slips past that of
+    'other' where they touch: across the line of middles and up."""
+    return torch.stack((
+      one[..., 0] - other[..., 0] - RADIUS * (one[..., 4] + other[..., 4]),
+      RADIUS * (one[..., 2] + other[..., 2])), -1)
 
   @staticmethod
   def _left(one: Tensor, other: Tensor, impulse: Tensor) -> tuple:
@@ -139,12 +156,3 @@ class CollisionLaw(nn.Module):
                         torch.zeros_like(up), torch.zeros_like(up)),
                        -1) / MASS
     return one - push + turn, other + push + turn
-
-  @staticmethod
-  def _energy(both: Tensor) -> Tensor:
-    """Returns the energy of the two balls laid end to end in 'both',
-    their motions' and their spins'."""
-    moving = (both[..., 0:2] ** 2).sum(-1) + (both[..., 5:7] ** 2).sum(-1)
-    spinning = (both[..., 2:5] ** 2).sum(-1) + (
-      both[..., 7:10] ** 2).sum(-1)
-    return 0.5 * MASS * moving + 0.5 * INERTIA * spinning

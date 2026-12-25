@@ -112,7 +112,10 @@ def researchQuestions(count: int = 5, steps: int = 400, last: int = 3,
   each from different starts ('taughtTables'), and the balls at a
   cushion those that learned everything disagree most about are told
   through 'say', widest first, and added to 'rounds.md' in 'KEPT':
-  the next things to ask the user, or to measure. Returns them."""
+  the next things to ask the user, or to measure. The tables that
+  learned everything are kept there too, 'doubt-N-K.pt' for the Kth of
+  round N, so that what would tell them apart can be looked for
+  without teaching them again. Returns the questions."""
   torch.set_num_threads(1)
   began = time.perf_counter()
   say('Teaching %d tables from different starts, %d steps each (up to '
@@ -139,6 +142,9 @@ def researchQuestions(count: int = 5, steps: int = 400, last: int = 3,
   KEPT.mkdir(parents=True, exist_ok=True)
   with open(KEPT / 'rounds.md', 'a', encoding='utf-8') as file:
     file.write(told)
+  for member, table in enumerate(tables):
+    torch.save(table.state_dict(), KEPT / ('doubt-%d-%d.pt' % (
+      last, member)))
   return questions
 
 

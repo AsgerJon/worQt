@@ -12,7 +12,7 @@ from torch import nn
 from torch.nn.functional import softplus
 
 from ._measures import COSINE, INERTIA, MASS, RADIUS, SINE
-from ._parts import denseNet, logit, withinDisc
+from ._parts import denseNet, logit, shareWorked, turnedBy, withinDisc
 
 if TYPE_CHECKING:  # pragma: no cover, no mutate
   from torch import Tensor
@@ -31,45 +31,48 @@ class CushionLaw(nn.Module):
   The net does not tell the ball's state. It tells five things, and the
   rigid sphere's own sums do the rest ('impulsesOf', 'struck'): how
   lively the bounce is, the speed off the cushion as a share of the
-  speed into it, up to 'LIVELIEST'; how far the friction at the nose is
-  used, up the nose and along the cushion, a point within a disc; and
-  the same for the friction at the slate under the ball, towards the
-  table and along the cushion. The nose touches the ball above its
-  middle, so its push presses the ball into the slate, and the slate
-  pushes back and may rub. From those the push at the nose follows,
-  then the frictions as shares of the pushes they belong to, the
-  slate's upward push from the ball staying on the bed, and so the
-  changes of speed and spin, each impulse acting where it touches.
+  speed into it, at most all of it; how far the friction at the nose is
+  used, and how far it is turned from straight against the slip there;
+  and the same two for the friction at the slate under the ball. The
+  nose touches the ball above its middle, so its push presses the ball
+  into the slate, and the slate pushes back and may rub. From those the
+  push at the nose follows, then the frictions as shares of the pushes
+  they belong to, the slate's upward push from the ball staying on the
+  bed, and so the changes of speed and spin, each impulse acting where
+  it touches.
 
   So, whatever the net says: the cushion and the slate only push; each
   friction is at most its share of its push, 'noseGrip' and
   'slateGrip', themselves at most 'TIGHTEST'; the ball leaves the
   cushion; and a situation mirrored along the cushion comes out
-  mirrored, the net averaged with its own mirror image. And no energy
-  comes of nothing: the outcome is drawn towards the plain bounce
-  without friction, which never gains any, by exactly as much as keeps
-  the ball's energy from rising.
+  mirrored, the net averaged with its own mirror image. And no contact
+  gives energy. The nose gives back no more speed than it took. Each
+  friction is aimed within 'WIDEST' of straight against the slip its
+  touching point has, taken as the mean of before the bounce and after
+  it were there no friction; and the frictions are then used only as
+  far as leaves the work of each on its own slip, reckoned over the
+  whole bounce, at nought or below ('shareWorked'). The ball's energy
+  is what those works leave of it, so it never rises.
 
   Until taught the net says nothing, and the law is a plain one: a
-  bounce 'LIVELY' of the speed in, each friction working against the
-  slip where it acts, the more of its share the larger the slip is
-  beside the speed into the cushion ('noseHold', 'slateHold').
+  bounce 'LIVELY' of the speed in, each friction straight against its
+  slip, the more of its share the larger the slip is beside the speed
+  into the cushion ('noseHold', 'slateHold').
   """
 
   LIVELY = 0.9
-  LIVELIEST = 1.5
   TIGHTEST = 0.6
   NOSE_GRIP = 0.14
   SLATE_GRIP = 0.2
   HOLD = 1.5
+  WIDEST = 1.3
 
   def __init__(self, width: int = 32) -> None:
     """The '__init__' method makes the net, 'width' wide, and the
     law's own numbers, each as the plain law has it."""
     nn.Module.__init__(self)
     self.net = denseNet(5, width, 5)
-    self.lively = nn.Parameter(torch.tensor(
-      logit(self.LIVELY / self.LIVELIEST)))
+    self.lively = nn.Parameter(torch.tensor(logit(self.LIVELY)))
     self.noseGripRaw = nn.Parameter(torch.tensor(
       logit(self.NOSE_GRIP / self.TIGHTEST)))
     self.slateGripRaw = nn.Parameter(torch.tensor(
@@ -104,18 +107,23 @@ class CushionLaw(nn.Module):
     return self._settled(inward)[0]
 
   def _settled(self, inward: Tensor) -> tuple[Tensor, Tensor]:
-    """Returns the ball leaving and the impulses it took: what the net
-    tells, drawn towards the plain bounce without friction by as much
-    as keeps the ball's energy from rising."""
+    """Returns the ball leaving and the impulses it took: the bounce
+    without friction, and of the frictions the net tells as much as
+    leaves the work of each on its own slip at nought or below."""
     told = self._told(inward)
     plain = torch.zeros_like(told)
-    plain[..., 0] = told[..., 0].clamp_max(1.0)
+    plain[..., 0] = told[..., 0]
     wished = self._impulses(inward, told)
     sure = self._impulses(inward, plain)
     one, other = self._left(inward, wished), self._left(inward, sure)
-    share = shareKept(self._energy(inward), other, one - other,
-                      self._energy)
-    share = share.unsqueeze(-1)
+    #  Along the way from no friction to all of it, the work of each
+    #  friction is its impulse times the mean of its slip before and
+    #  after: so much times the share, so much times its square.
+    rubs = torch.stack((wished[..., 1:3], wished[..., 4:6]), -2)
+    bare = self._slips(other)
+    first = 0.5 * (rubs * (self._slips(inward) + bare)).sum(-1)
+    second = 0.5 * (rubs * (self._slips(one) - bare)).sum(-1)
+    share = shareWorked(first, second).min(-1).values.unsqueeze(-1)
     return other + share * (one - other), sure + share * (wished - sure)
 
   def _told(self, inward: Tensor) -> Tensor:
@@ -127,23 +135,26 @@ class CushionLaw(nn.Module):
     raw = 0.5 * (self.net(seen) + self.net(seen * self.mirrorIn)
                  * self.mirrorOut)
     vt, vn, wt, wn, wz = inward.unbind(-1)
-    into = (-vn).clamp_min(1e-4)
-    lively = self.LIVELIEST * torch.sigmoid(raw[..., 0] + self.lively)
-    #  The slip of the ball's surface at the nose, up the nose and
-    #  along the cushion, and at the slate, towards the table and along.
-    noseSlip = torch.stack((vn * SINE - RADIUS * wt,
-                            vt + RADIUS * (wn * SINE + wz * COSINE)), -1)
-    slateSlip = torch.stack((vn + RADIUS * wt, vt - RADIUS * wn), -1)
-    nose = withinDisc(raw[..., 1:3] - softplus(self.noseHoldRaw)
-                      * noseSlip / into.unsqueeze(-1))
-    slate = withinDisc(raw[..., 3:5] - softplus(self.slateHoldRaw)
-                       * slateSlip / into.unsqueeze(-1))
+    into = (-vn).clamp_min(1e-4).unsqueeze(-1)
+    lively = torch.sigmoid(raw[..., 0] + self.lively)
+    #  The ball half way through the bounce without friction, which
+    #  changes only its speed off the cushion: its slips are the means
+    #  of the slips before and after, and each friction is aimed
+    #  against its own.
+    half = 0.5 * (vn + lively * (-vn).clamp_min(0.0))
+    slips = self._slips(torch.stack((vt, half, wt, wn, wz), -1))
+    nose = withinDisc(
+      -softplus(self.noseHoldRaw + raw[..., 1:2]) * turnedBy(
+        slips[..., 0, :], self.WIDEST * torch.tanh(raw[..., 2])) / into)
+    slate = withinDisc(
+      -softplus(self.slateHoldRaw + raw[..., 3:4]) * turnedBy(
+        slips[..., 1, :], self.WIDEST * torch.tanh(raw[..., 4])) / into)
     #  The slate only pushes: the nose's friction up it lifts the ball
-    #  no more than its push presses it down.
+    #  no more than its push presses it down. Its aim is kept.
     most = 0.999 * SINE / (COSINE * self.noseGrip())
-    up = torch.minimum(nose[..., 0], most)
-    return torch.stack((lively, up, nose[..., 1], slate[..., 0],
-                        slate[..., 1]), -1)
+    nose = nose * (most / nose[..., 0:1].clamp_min(most))
+    return torch.stack((lively, nose[..., 0], nose[..., 1],
+                        slate[..., 0], slate[..., 1]), -1)
 
   def _impulses(self, inward: Tensor, told: Tensor) -> Tensor:
     """Returns the six impulses of the bounce 'told' of the ball
@@ -174,31 +185,12 @@ class CushionLaw(nn.Module):
       wz + reach * COSINE * along), -1)
 
   @staticmethod
-  def _energy(ball: Tensor) -> Tensor:
-    """Returns the energy of 'ball', its motion's and its spin's."""
-    moving = (ball[..., 0:2] ** 2).sum(-1)
-    spinning = (ball[..., 2:5] ** 2).sum(-1)
-    return 0.5 * MASS * moving + 0.5 * INERTIA * spinning
-
-
-def shareKept(had: Tensor, sure: Tensor, wish: Tensor,
-              energyOf: object) -> Tensor:
-  """Returns how much of 'wish', from nought to all of it, may be added
-  to the outcome 'sure' without the energy passing 'had': all of it
-  where that keeps under, else the share at which the energy is just
-  'had'. The energy is a square in the share, so the share is told
-  exactly. 'sure' itself never has more than 'had'."""
-  low = energyOf(sure)
-  high = energyOf(sure + wish)
-  square = energyOf(wish)
-  cross = high - low - square
-  room = (had - low).clamp_min(0.0)
-  root = (cross * cross + 4.0 * square * room).clamp_min(0.0).sqrt()
-  #  The larger root of the square, each way written so that nothing
-  #  near in size is taken from anything.
-  rising = 2.0 * room / (cross + root).clamp_min(1e-30)
-  falling = (root - cross) / (2.0 * square).clamp_min(1e-30)
-  share = torch.where(cross >= 0.0, rising, falling)
-  share = torch.where(high <= had, torch.ones_like(share), share)
-  #  A hair under, so that rounding never lets the energy rise.
-  return (share * (1.0 - 1e-6)).clamp(0.0, 1.0)
+  def _slips(ball: Tensor) -> Tensor:
+    """Returns how the surface of 'ball' slips where it is touched, two
+    rows of two along the last axes: at the nose, up it and along the
+    cushion; at the slate, towards the table and along the cushion."""
+    vt, vn, wt, wn, wz = ball.unbind(-1)
+    return torch.stack((
+      torch.stack((vn * SINE - RADIUS * wt,
+                   vt + RADIUS * (wn * SINE + wz * COSINE)), -1),
+      torch.stack((vn + RADIUS * wt, vt - RADIUS * wn), -1)), -2)

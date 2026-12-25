@@ -17,6 +17,11 @@ from ._cushion_law import CushionLaw
 from ._measures import CUSHIONS, INERTIA, MASS, RADIUS, REACH
 from ._parts import lengthOf
 
+#  How many times the balls' places are put right in a step at the
+#  most, and how little overlap is left alone, in metres.
+_PASSES = 16
+_AMISS = 1e-6
+
 if TYPE_CHECKING:  # pragma: no cover, no mutate
   from torch import Tensor
 
@@ -122,8 +127,7 @@ class Physics(nn.Module):
       for cushion in range(len(CUSHIONS)):
         each[k], left[k] = self._reached(each[k], left[k], cushion)
       each[k] = _moved(each[k], left[k])
-    balls = torch.stack(each, -2)
-    return _keptApart(_keptInside(balls))
+    return _keptRight(torch.stack(each, -2))
 
   def _met(self, one: Tensor, other: Tensor, oneLeft: Tensor,
            otherLeft: Tensor) -> tuple:
@@ -191,6 +195,31 @@ def _backFrom(ball: Tensor, seen: Tensor, nx: Tensor,
   return torch.stack((ball[..., 0], ball[..., 1], vt * tx + vn * nx,
                       vt * ty + vn * ny, wt * tx + wn * nx,
                       wt * ty + wn * ny, wz), -1)
+
+
+def _keptRight(balls: Tensor) -> Tensor:
+  """Returns 'balls' with no two overlapping and none past a cushion.
+  Moving two apart may push one of them past a cushion, and putting it
+  back brings them together again by half as much: so both are done
+  again, at most '_PASSES' times, until less than '_AMISS' is left."""
+  for _ in range(_PASSES):
+    balls = _keptInside(_keptApart(balls))
+    if float(_overlap(balls)) < _AMISS:
+      break
+  return balls
+
+
+def _overlap(balls: Tensor) -> Tensor:
+  """Returns how far any two of 'balls' overlap at the most, in
+  metres; below nought where none do."""
+  count = balls.shape[-2]
+  worst = None
+  for i in range(count):
+    for j in range(i + 1, count):
+      short = (2.0 * RADIUS - lengthOf(
+        balls[..., j, 0:2] - balls[..., i, 0:2])).max()
+      worst = short if worst is None else torch.maximum(worst, short)
+  return balls.new_tensor(-1.0) if worst is None else worst
 
 
 def _keptInside(balls: Tensor) -> Tensor:

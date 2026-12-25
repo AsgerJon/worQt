@@ -7,8 +7,10 @@ resistance and leaves its way straight; a ball square into a cushion
 comes back along its way with nine tenths of its speed; a full stun
 hit stops ball 1; right side on ball 1 sends ball 2 to the left and
 turns it the other way; a ball coming along a cushion with running
-side leaves it faster along it; the table is small; and a table
-played forward keeps its balls on the cloth, losing energy.
+side leaves it faster along it; a ball with draw or with side loses
+energy at a cushion, and its frictions work against its slips; the
+table is small; and a table played forward keeps its balls on the
+cloth, losing energy.
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen
@@ -76,6 +78,34 @@ class TestLaws(PhysicsTest):
                          float(physics.cushion.struck(plain)[0, 0]) + 0.05)
       away = torch.tensor(((0.3, 1.0, 5.0, 5.0, 5.0),))
       self.assertTrue(torch.equal(physics.cushion.struck(away), away))
+
+  def test_cushion_takes_energy(self) -> None:
+    """Fast balls with draw, sliding and rolling, with side and
+    without, square on and at an angle, each leave the cushion with
+    less energy than they came with, yet with most of it; and the
+    cushion pushes every one of them."""
+    physics = Physics()
+    rows = []
+    for angle in (0.0, 0.5, 1.0):
+      for roll in (-1.0, 0.0, 1.0):
+        for side in (-60.0, 0.0, 60.0):
+          across, into = 4.0 * math.sin(angle), 4.0 * math.cos(angle)
+          rows.append((across, -into, roll * into / RADIUS,
+                       roll * across / RADIUS, side))
+    came = torch.tensor(rows)
+    with torch.no_grad():
+      left = physics.cushion.struck(came)
+      impulses = physics.cushion.impulsesOf(came)
+
+    def energyOf(ball: torch.Tensor) -> torch.Tensor:
+      """The energy of balls seen from the cushion, over half the mass."""
+      return (ball[:, 0:2] ** 2).sum(-1) + 0.4 * RADIUS ** 2 * (
+        ball[:, 2:5] ** 2).sum(-1)
+
+    kept = energyOf(left) / energyOf(came)
+    self.assertLess(float(kept.max()), 0.999)
+    self.assertGreater(float(kept.min()), 0.3)
+    self.assertGreater(float(impulses[:, 0].min()), 0.0)
 
   def test_collision(self) -> None:
     """A full hit without spin stops ball 1 nearly dead; right side on
