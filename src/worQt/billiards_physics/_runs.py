@@ -146,10 +146,10 @@ def mainResearch() -> int:
   """The 'mainResearch' function runs the research as the command
   line asks: the last round, the steps a round, the first round, each
   if given; or, its first word 'questions', the open questions, with
-  how many tables and how many steps each if given; nought once
-  done."""
+  how many tables, how many steps each and the last round whose
+  predictions they are taught, each if given; nought once done."""
   if sys.argv[1:2] == ['questions']:
-    researchQuestions(*[int(word) for word in sys.argv[2:4]])
+    researchQuestions(*[int(word) for word in sys.argv[2:5]])
     return 0
   researchRounds(*[int(word) for word in sys.argv[1:4]])
   return 0

@@ -31,8 +31,11 @@ def predictions(last: int) -> tuple[Prediction, ...]:
   """The 'predictions' function returns the predictions of the rounds
   up to and with round 'last': round 0 the cloth, 1 two balls meeting,
   2 the cushion as the literature has it, 3 the cushion as the user
-  has seen it."""
-  rounds = (_cloth, _balls, _cushionByTheBook, _cushionAsSeen)
+  has seen it, 4 the user's answer to the first open questions: the
+  rotation persists, 5 the user's next two: side spin kicks a slow
+  ball out wide and faster, and most of the energy is kept."""
+  rounds = (_cloth, _balls, _cushionByTheBook, _cushionAsSeen,
+            _rotationPersists, _sideKicksEnergyKept)
   return tuple(each for build in rounds[:last + 1] for each in build())
 
 
@@ -377,3 +380,142 @@ def _spinSurvives(physics: Physics) -> Tensor:
   left = physics.cushion.struck(ball)
   return ((left[0, 2:5] ** 2).sum().sqrt()
           / (ball[0, 2:5] ** 2).sum().sqrt()).reshape(1)
+
+
+# # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+#  ROUND 4: THE ROTATION PERSISTS   # # # # # # # # # # # # # # # # # # # # #
+# # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+
+#  The balls the rotation is looked at on: how fast, how far off square,
+#  how they roll (a natural roll, or the draw of a stroke 0.4 of the
+#  radius low), and how much side, of the radius.
+_PERSIST = tuple((speed, angle, roll, side)
+                 for speed in (0.7, 1.5, 3.0, 5.0)
+                 for angle in (0.0, 30.0, 45.0, 60.0)
+                 for roll in (1.0, -1.0) for side in (-0.3, 0.0, 0.3))
+#  How much of its rotation a ball may lose or change at a cushion and
+#  still have it "mostly persisting": a third, as a vector. The user
+#  gave the words; the number is this file's, the user's to set.
+MOSTLY = 0.35
+
+
+def _rotationPersists() -> tuple:
+  """Returns the user's answer to the first open questions (tables
+  taught alike disagreed most about a ball going into a cushion at an
+  angle with draw): "Generally speaking, rotation is mostly persisting
+  through hitting a cushion", in the user's words."""
+  count = len(_PERSIST)
+  return (
+    Prediction('cushion: rotation mostly persists', '"Generally '
+               'speaking, rotation is mostly persisting through '
+               'hitting a cushion": rolling or with draw, with side or '
+               'without, from 0.7 to 5 m/s, square on to 60 degrees '
+               'off, a ball leaves with its spin changed, as a vector, '
+               'by at most %.0f %% of what it was.' % (100.0 * MOSTLY),
+               USER, _spinChanged, (0.0,) * count, (MOSTLY,) * count,
+               0.1),
+  )
+
+
+def _spinChanged(physics: Physics) -> Tensor:
+  """How much each ball of '_PERSIST' has its spin changed by the
+  cushion, the size of the change over the size of the spin."""
+  rows = []
+  for speed, angle, roll, side in _PERSIST:
+    across = speed * math.sin(math.radians(angle))
+    into = speed * math.cos(math.radians(angle))
+    rows.append((across, -into, roll * into / RADIUS,
+                 roll * across / RADIUS, 2.5 * side * speed / RADIUS))
+  came = _rows(physics, tuple(rows))
+  left = physics.cushion.struck(came)
+  changed = ((left[:, 2:5] - came[:, 2:5]) ** 2).sum(-1).add(1e-12).sqrt()
+  return changed / (came[:, 2:5] ** 2).sum(-1).sqrt()
+
+
+# # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+#  ROUND 5: SIDE KICKS A SLOW BALL OUT, AND THE ENERGY IS KEPT  # # # # # # #
+# # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+
+#  The slow balls with heavy side the user spoke of: how fast they come,
+#  square on, and how fast their rim turns about the upright, m/s: the
+#  side of a hard stroke left on a ball that has given its speed away.
+_KICKED = ((0.3, 3.0), (0.5, 3.0))
+#  How much of its energy, of motion and of spin, a ball keeps at a
+#  cushion at the least, "a reasonable loss taken away". The user gave
+#  the words; the number is this file's, the user's to set.
+KEPT = 0.7
+
+
+def _sideKicksEnergyKept() -> tuple:
+  """Returns the user's two further predictions about the cushion:
+  "If a ball has significant spin around the table perpendicular and
+  it *slowly* hits a cushion perpendicularly, it can depart from the
+  cushion at as much as 45 degrees *and* at speed that exceeds the
+  impact speed", and "Before cushion impact, a ball has energy in the
+  form of kinetic and rotational. After impact, it should *still* have
+  energy with a reasonable loss taken away"."""
+  count = len(_PERSIST) + len(_KICKED)
+  return (
+    Prediction('cushion: heavy side kicks a slow square ball out wide',
+               'A ball coming slowly and square at a cushion with '
+               'significant spin about the upright "can depart from '
+               'the cushion at as much as 45 degrees": at 0.3 and 0.5 '
+               'm/s, its rim turning at 3 m/s, it leaves 25 to 48 '
+               'degrees off square.', USER, _kickedWays, (25.0,) * 2,
+               (48.0,) * 2, 3.0),
+    Prediction('cushion: and faster than it came', 'The same balls '
+               'leave "at speed that exceeds the impact speed": 1.05 '
+               'to 3 times as fast.', USER, _kickedPaces, (1.05,) * 2,
+               (3.0,) * 2, 0.1),
+    Prediction('cushion: most of the energy is kept', '"Before cushion '
+               'impact, a ball has energy in the form of kinetic and '
+               'rotational. After impact, it should *still* have '
+               'energy with a reasonable loss taken away": every ball '
+               'the rotation was looked at on, and the slow ones with '
+               'heavy side, keeps %.0f %% of its energy at the least.'
+               % (100.0 * KEPT), USER, _energyKept, (KEPT,) * count,
+               (1.0,) * count, 0.1),
+  )
+
+
+def _kicked(physics: Physics) -> tuple[Tensor, Tensor]:
+  """Returns the slow square balls with heavy side as they come and
+  as they leave, a row each."""
+  came = _rows(physics, tuple(
+    (0.0, -speed, speed / RADIUS, 0.0, rim / RADIUS)
+    for speed, rim in _KICKED))
+  return came, physics.cushion.struck(came)
+
+
+def _kickedWays(physics: Physics) -> Tensor:
+  """How far off square the slow balls with heavy side leave, in
+  degrees."""
+  _, left = _kicked(physics)
+  return _degrees(left[:, 0].abs(), left[:, 1])
+
+
+def _kickedPaces(physics: Physics) -> Tensor:
+  """The speed out over the speed in of the slow balls with heavy
+  side."""
+  came, left = _kicked(physics)
+  return torch.hypot(left[:, 0], left[:, 1]) / (-came[:, 1])
+
+
+def _energyOf(ball: Tensor) -> Tensor:
+  """Returns the energy of balls seen as a law sees them, over half
+  the mass: the motion's and the spin's, a solid sphere's."""
+  return (ball[:, 0:2] ** 2).sum(-1) + 0.4 * RADIUS ** 2 * (
+    ball[:, 2:5] ** 2).sum(-1)
+
+
+def _energyKept(physics: Physics) -> Tensor:
+  """The share of its energy each ball keeps at the cushion: those of
+  '_PERSIST', then the slow ones with heavy side."""
+  rows = []
+  for speed, angle, roll, side in _PERSIST:
+    across = speed * math.sin(math.radians(angle))
+    into = speed * math.cos(math.radians(angle))
+    rows.append((across, -into, roll * into / RADIUS,
+                 roll * across / RADIUS, 2.5 * side * speed / RADIUS))
+  came = torch.cat((_rows(physics, tuple(rows)), _kicked(physics)[0]), 0)
+  return _energyOf(physics.cushion.struck(came)) / _energyOf(came)
