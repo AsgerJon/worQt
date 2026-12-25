@@ -173,6 +173,8 @@ WORDS = {
   'board.run': 'RUN',
   'board.clock': 'SHOT CLOCK',
   'board.due': 'PINS DUE',
+  'board.lag': 'LAG',
+  'board.cushion': 'CUSHION DUE',
   #  The room, over the view.
   'room.look': ('{0} {1} {2} {3} to walk  ·  Shift to hurry  ·  E '
                 'inventory  ·  Esc frees the mouse'),
@@ -189,6 +191,13 @@ WORDS = {
   'menu.debug': 'Debug',
   'menu.fling': 'Fling pins',
   'menu.language': 'Language',
+  'menu.opponent': 'Opponent',
+  'opponent.human': 'Another player',
+  'opponent.beginner': 'Computer: beginner',
+  'opponent.club': 'Computer: club player',
+  'opponent.master': 'Computer: master',
+  'player.computer': 'Computer',
+  'opponent.thinking': 'The computer is thinking: {0} %',
   'menu.File': 'File',
   'menu.New': 'New',
   'menu.Open': 'Open',
@@ -248,6 +257,7 @@ WORDS = {
   'hit.down': '{0} R down',
   'hit.right': '{0} R right',
   'hit.left': '{0} R left',
+  'hit.rise': 'butt up {0}°',
   'aim.ghost': ('Facing the way the cue ball leaves the ball after the '
                 'hit: turn the view to choose it, and the ghost moves to '
                 'the hit.'),
@@ -258,7 +268,9 @@ WORDS = {
   'aim.stroke': ('Hold the right button and pull back, the way the '
                  'camera faces: the further, the harder; let go to '
                  'strike. {0} {1} {2} {3} move the point struck '
-                 'meanwhile, the arrows any time.'),
+                 'meanwhile, the arrows any time. R and F, or Page Up '
+                 'and Page Down, raise and lower the butt of the cue; '
+                 'Home lays it level.'),
   #  The unfolded map's caption.
   'map.empty': ('Every line is a cushion. Aim from the cue ball to see '
                 'the arc.'),

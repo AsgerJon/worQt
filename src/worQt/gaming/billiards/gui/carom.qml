@@ -172,6 +172,9 @@ Item {
   property bool ghostLook: false
   property string counterText: ""
   property bool counterShown: false
+  //  'riseWords': how far the cue's butt is lifted, said over the view
+  //  while it is, empty while the cue is level.
+  property string riseWords: ""
   //  The speedometer over the ball while a stroke is made (the user):
   //  'gaugeSpeed', m/s, how fast the cue ball would go were the stroke,
   //  a spring, let go now, of 'gaugeMost'.
@@ -2075,6 +2078,38 @@ Item {
         }
       }
     }
+  }
+
+  //  The score, as television shows it, along the bottom of the view
+  //  (the user: "a more satisfactory GUI showing current score and
+  //  run"): the game the club board over the table shows, near; none
+  //  for a free table or the sandbox, a board without names, nor while
+  //  walking, when the hotbar has that edge and the wall has the board.
+  //  Lifted clear of the debug tag while that shows.
+  ScoreBar {
+    objectName: "scoreBar"
+    info: root.liveBoard
+    visible: manned && !root.walking
+    anchors.horizontalCenter: view.horizontalCenter
+    anchors.bottom: view.bottom
+    anchors.bottomMargin: root.flinging && root.kegler ? 42 : 10
+  }
+
+  //  The cue's butt lifted (the user: cue inclination): said over the
+  //  view's top left for as long as it is, so no shot is struck with a
+  //  lifted cue unawares; nothing while the cue is level.
+  Text {
+    objectName: "riseTag"
+    visible: root.riseWords !== "" && !root.walking
+    anchors.left: view.left
+    anchors.top: view.top
+    anchors.margins: 14
+    text: root.riseWords
+    color: "#ffd27a"
+    font.pixelSize: 18
+    font.bold: true
+    style: Text.Outline
+    styleColor: "#000000"
   }
 
   //  The cushions the cue ball has met, and the balls, over the view.

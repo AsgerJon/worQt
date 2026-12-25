@@ -50,6 +50,9 @@ BILLIARDS_TESTS = ('tests.test_gaming.test_billiards.test_carom_table',
                    'tests.test_gaming.test_billiards.test_kegle_referee',
                    'tests.test_gaming.test_billiards.test_kegle_match',
                    'tests.test_gaming.test_billiards.test_kegle_game',
+                   'tests.test_gaming.test_billiards.test_outcome',
+                   'tests.test_gaming.test_billiards.test_stance',
+                   'tests.test_gaming.test_billiards.test_opponent',
                    'tests.test_gaming.test_billiards.test_phrasebook',
                    'tests.test_gaming.test_billiards.test_boot',
                    'tests.test_gaming.test_billiards.test_pack',
@@ -85,11 +88,13 @@ def billiardsShow(filling: bool = False,
   asks for both: its window fills the screen, its smoke run arms
   itself)."""
   from worQt.gaming.billiards.gui import BilliardsApp, savedLanguage
+  from worQt.gaming.billiards.gui import savedOpponent
   with BilliardsApp(*sys.argv) as app:
     app.window.show()
     if filling:
       app.window.showMaximized()
     app.window.setLanguage(savedLanguage())
+    app.window.setOpponent(savedOpponent())
     app.window.enterRoom()
     if opened is not None:
       opened(app)

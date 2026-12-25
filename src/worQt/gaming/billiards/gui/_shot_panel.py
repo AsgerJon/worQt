@@ -199,6 +199,7 @@ class ShotPanel(PaintedWidget):
   lookName: Field[str] = Field()
   top: Field[float] = Field()
   side: Field[float] = Field()
+  rise: Field[float] = Field()
   speed: Field[float] = Field()
   ready: Field[bool] = Field()
   heading: Field[str] = Field()
@@ -246,6 +247,12 @@ class ShotPanel(PaintedWidget):
     """The 'side' getter returns how far right the point struck is, a
     share of the radius."""
     return self.picker.side
+
+  @rise.GET
+  def _getRise(self, ) -> float:
+    """The 'rise' getter returns how far the stick's butt is lifted, in
+    degrees, nought for a level stick."""
+    return self.picker.rise
 
   @speed.GET
   def _getSpeed(self, ) -> float:
@@ -438,6 +445,7 @@ class ShotPanel(PaintedWidget):
     self.distanceButton.clicked.connect(self.distanceAsked.emit)
     self.redButton.clicked.connect(self.placeAsked.emit)
     self.picker.hitChanged.connect(lambda *_: self.update())
+    self.picker.riseChanged.connect(lambda *_: self.update())
     self.chooseCue('white')
     self.chooseLook('white')
     self.setGhostAvailable(False)
@@ -694,10 +702,11 @@ class ShotPanel(PaintedWidget):
     book = self.__panel_book__
     share, comma = book.number(0.0, 2), book.said('join.comma')
     texts = [book.said('hit.middle')]
+    lifted = book.said('hit.rise', book.number(88.0, 0))
     for tall in ('hit.up', 'hit.down'):
       for wide in ('hit.right', 'hit.left'):
         texts.append(comma.join((book.said(tall, share),
-                                 book.said(wide, share))))
+                                 book.said(wide, share), lifted)))
     return max(_ROW, *(self._wrappedHeight(text, across)
                        for text in texts))
 
@@ -778,10 +787,15 @@ class ShotPanel(PaintedWidget):
   def hitWords(self, ) -> str:
     """The 'hitWords' method says the point struck: how far up or down
     and right or left of the middle, a share of the radius, written as
-    the language writes a number ('Phrasebook.number')."""
+    the language writes a number ('Phrasebook.number'); and, while the
+    stick's butt is lifted, by how many degrees."""
     top, side, book = self.top, self.side, self.__panel_book__
+    rise = self.rise
+    lifted = [book.said('hit.rise', book.number(rise, 0))] if (
+      rise > 0.0) else []
     if abs(top) < 0.005 and abs(side) < 0.005:
-      return book.said('hit.middle')
+      return book.said('join.comma').join(
+        [book.said('hit.middle')] + lifted)
     parts = []
     if abs(top) >= 0.005:
       way = 'hit.up' if top > 0.0 else 'hit.down'
@@ -789,7 +803,7 @@ class ShotPanel(PaintedWidget):
     if abs(side) >= 0.005:
       way = 'hit.right' if side > 0.0 else 'hit.left'
       parts.append(book.said(way, book.number(abs(side), 2)))
-    return book.said('join.comma').join(parts)
+    return book.said('join.comma').join(parts + lifted)
 
   def aimWords(self, ) -> str:
     """The 'aimWords' method says how the shot is aimed, or what a mark

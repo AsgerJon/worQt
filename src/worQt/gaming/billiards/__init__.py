@@ -24,6 +24,20 @@ carambole first: the table and its balls, needing no Qt;
 - Recorder, Recording, Stretch, STATE, PIN_STATE: a shot played at
   once and sampled, streamed a stretch at a time, and shown from the
   samples, keglebillard's pins with the balls.
+- Outcome, DECIDING, LOOKS: from when in a shot recorded its outcome is
+  settled as a player at the table sees it: no touch of a kind in
+  'DECIDING' to come, the pins counted as they end, and no ball moving
+  towards a ball, a pin or a pocket, looked at 'LOOKS' times a second.
+- Stance, PIN_AIR: the way the player first faces at the cue ball as
+  the view comes back to it: at the nearest ball no pin is in the way
+  of, or past the pins, 'PIN_AIR' of a ball's width clear of them.
+- Skill, LEVELS, Deliberation, KINDS, NICENESS, Imagination, Candidate,
+  Decision, Neighbourhood, CaromIdeas, KegleIdeas, CaromOpponent,
+  KegleOpponent, LagFinder: the computer opponent: a hand of a level
+  thinking a stroke out on the real engine, the strokes a player would
+  think of played in its head and rated by how forgiving they are, the
+  stroke then executed with the hand's own slips; thought out a step
+  at a time, by a 'ShotWorker' in a process of its own.
 - Trails, ribbonMesh: the way each ball of a shot went, as far as it is
   shown, and the flat ribbon it is drawn with on the cloth.
 - Trench, Trenches, trenchMesh: the way ball 1 sets off along the aim
@@ -94,6 +108,19 @@ from ._kegle_referee import PIN_POINTS, RED_POINTS, KegleShot, Streak
 from ._kegle_referee import KegleCall, KegleReferee
 from ._kegle_match import DISTANCES, KEGLE_PHASES, KegleMatch
 from ._kegle_game import KegleGame
+from ._outcome import DECIDING, LOOKS, Outcome
+from ._stance import PIN_AIR, Stance
+from ._skill import LEVELS, Skill
+from ._candidate import Candidate
+from ._decision import Decision
+from ._neighbourhood import Neighbourhood
+from ._imagination import Imagination
+from ._carom_ideas import CaromIdeas
+from ._kegle_ideas import KegleIdeas
+from ._carom_opponent import CaromOpponent
+from ._kegle_opponent import KegleOpponent
+from ._lag_finder import LagFinder
+from ._deliberation import KINDS, NICENESS, Deliberation
 from ._table_shapes import prismMesh, tableMeshes, diamondMesh
 from ._table_shapes import latheMesh
 
@@ -157,6 +184,25 @@ __all__ = (
   'KEGLE_PHASES',
   'KegleMatch',
   'KegleGame',
+  'DECIDING',
+  'LOOKS',
+  'Outcome',
+  'PIN_AIR',
+  'Stance',
+  'LEVELS',
+  'Skill',
+  'Candidate',
+  'Decision',
+  'Neighbourhood',
+  'Imagination',
+  'CaromIdeas',
+  'KegleIdeas',
+  'CaromOpponent',
+  'KegleOpponent',
+  'LagFinder',
+  'KINDS',
+  'NICENESS',
+  'Deliberation',
   'prismMesh',
   'tableMeshes',
   'diamondMesh',

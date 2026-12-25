@@ -172,6 +172,8 @@ WORDS = {
   'board.run': 'REEKS',
   'board.clock': 'STOOTKLOK',
   'board.due': 'KEGELS NODIG',
+  'board.lag': 'UITSTOTEN',
+  'board.cushion': 'BAND NODIG',
   #  The room, over the view.
   'room.look': ('{0} {1} {2} {3} om te wandelen  ·  Shift om te haasten  '
                 '·  E inventaris  ·  Esc laat de muis los'),
@@ -188,6 +190,13 @@ WORDS = {
   'menu.debug': 'Debug',
   'menu.fling': 'Kegels gooien',
   'menu.language': 'Taal',
+  'menu.opponent': 'Tegenstander',
+  'opponent.human': 'Een andere speler',
+  'opponent.beginner': 'Computer: beginner',
+  'opponent.club': 'Computer: clubspeler',
+  'opponent.master': 'Computer: meester',
+  'player.computer': 'Computer',
+  'opponent.thinking': 'De computer denkt na: {0} %',
   'menu.File': 'Bestand',
   'menu.New': 'Nieuw',
   'menu.Open': 'Openen',
@@ -247,6 +256,7 @@ WORDS = {
   'hit.down': '{0} R laag',
   'hit.right': '{0} R rechts',
   'hit.left': '{0} R links',
+  'hit.rise': 'achterkant {0}° omhoog',
   'aim.ghost': ('Gericht naar waar de speelbal na de botsing weggaat: '
                 'draai het beeld om die richting te kiezen, en de geest '
                 'schuift naar de botsing.'),
@@ -257,7 +267,9 @@ WORDS = {
   'aim.stroke': ('Houd de rechterknop ingedrukt en trek terug, in de '
                  'richting van de camera: hoe verder, hoe harder; laat los '
                  'om te stoten. {0} {1} {2} {3} verplaatsen ondertussen '
-                 'het raakpunt, de pijltjes altijd.'),
+                 'het raakpunt, de pijltjes altijd. R en F, of Page Up '
+                 'en Page Down, heffen en laten de achterkant van de keu '
+                 'zakken; Home legt hem vlak.'),
   #  The unfolded map's caption.
   'map.empty': ('Elke lijn is een band. Richt vanaf de speelbal om de boog '
                 'te zien.'),

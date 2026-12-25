@@ -416,6 +416,7 @@ class UnfoldedMap(PaintedWidget):
   __map_still__: tuple | None = None
   __map_backdrop__: tuple | None = None
   __map_speed__: float = 3000.0
+  __map_rise__: float = 0.0
   #  While dragging: the pointer's and the aim's angles as pressed.
   __map_grab__: tuple | None = None
 
@@ -444,6 +445,7 @@ class UnfoldedMap(PaintedWidget):
   side: Field[float] = Field()
   fanned: Field[bool] = Field()
   speed: Field[float] = Field()
+  rise: Field[float] = Field()
   clothColor: Field[Color] = Field()
   copyColor: Field[Color] = Field()
   lineColor: Field[Color] = Field()
@@ -504,6 +506,12 @@ class UnfoldedMap(PaintedWidget):
     """The 'speed' getter returns how fast the cue ball is sent, in
     mm/s."""
     return self.__map_speed__
+
+  @rise.GET
+  def _getRise(self, ) -> float:
+    """The 'rise' getter returns how far the stick's butt is lifted for
+    the shot, in degrees, nought for a level stick."""
+    return self.__map_rise__
 
   @clothColor.GET
   def _getClothColor(self, ) -> Color:
@@ -601,24 +609,27 @@ class UnfoldedMap(PaintedWidget):
 
   def showShot(self, balls: tuple[Ball, ...], cueName: str,
                aim: tuple[float, float] | None, top: float, side: float,
-               speed: float) -> None:
+               speed: float, rise: float = 0.0) -> None:
     """The 'showShot' method shows 'balls', 'cueName' the cue ball, and
     the arc of a shot along 'aim', struck 'top' and 'side', at 'speed'
-    mm/s, or none while 'aim' is 'None'; painted again only if any of it
-    changed."""
-    shot = (tuple(balls), cueName, aim, top, side, speed)
+    mm/s, the butt lifted 'rise' degrees, or none while 'aim' is
+    'None'; painted again only if any of it changed."""
+    shot = (tuple(balls), cueName, aim, top, side, speed, rise)
     if shot == (self.__map_balls__, self.__map_cue__, self.__map_aim__,
-                self.__map_top__, self.__map_side__, self.__map_speed__):
+                self.__map_top__, self.__map_side__, self.__map_speed__,
+                self.__map_rise__):
       return
     (self.__map_balls__, self.__map_cue__, self.__map_aim__,
-     self.__map_top__, self.__map_side__, self.__map_speed__) = shot
+     self.__map_top__, self.__map_side__, self.__map_speed__,
+     self.__map_rise__) = shot
     self._changed()
 
   def shotKey(self, ) -> tuple:
     """The 'shotKey' method returns what the shot shown is: the balls,
-    the cue ball, the aim, the point struck and the speed."""
+    the cue ball, the aim, the point struck, the speed and the stick's
+    rise."""
     return (self.balls, self.cueName, self.aim, self.top, self.side,
-            self.speed)
+            self.speed, self.rise)
 
   def showRuns(self, key: tuple, runs: tuple[Run, ...],
                words: str) -> None:
@@ -676,7 +687,7 @@ class UnfoldedMap(PaintedWidget):
     run shown of the shot as aimed changed: another run shown for the
     same shot is figured anew, the same one shown again is not."""
     key = (self.unfolded, self.balls, self.cueName, self.aim, self.top,
-           self.side, self.speed, self.fanned)
+           self.side, self.speed, self.rise, self.fanned)
     run = next(iter(self.runs()), None)
     kept = self.__map_figure__
     if kept is not None and kept[0] == key and kept[1] is run:
@@ -924,7 +935,7 @@ class UnfoldedMap(PaintedWidget):
     runs = self.runs()
     if runs:
       return self._figuredRun(runs[0])
-    state = unfolded.stateOf(self.top, self.side, self.speed)
+    state = unfolded.stateOf(self.top, self.side, self.speed, self.rise)
     points = unfolded.arcOf(ball.x, ball.y, aim[0], aim[1], self.side,
                             self.speed, state)
     hit, fan = None, None

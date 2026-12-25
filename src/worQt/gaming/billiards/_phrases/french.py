@@ -181,6 +181,8 @@ WORDS = {
   'board.run': 'SÉRIE',
   'board.clock': 'CHRONO',
   'board.due': 'QUILLES DUES',
+  'board.lag': 'TIRAGE',
+  'board.cushion': 'BANDE DUE',
   #  The room, over the view.
   'room.look': ('{0} {1} {2} {3} pour marcher  ·  Maj pour se presser  '
                 '·  E inventaire  ·  Échap libère la souris'),
@@ -197,6 +199,13 @@ WORDS = {
   'menu.debug': 'Débogage',
   'menu.fling': 'Lancer les quilles',
   'menu.language': 'Langue',
+  'menu.opponent': 'Adversaire',
+  'opponent.human': 'Un autre joueur',
+  'opponent.beginner': 'Ordinateur : débutant',
+  'opponent.club': 'Ordinateur : joueur de club',
+  'opponent.master': 'Ordinateur : maître',
+  'player.computer': 'Ordinateur',
+  'opponent.thinking': "L'ordinateur réfléchit : {0} %",
   'menu.File': 'Fichier',
   'menu.New': 'Nouveau',
   'menu.Open': 'Ouvrir',
@@ -256,6 +265,7 @@ WORDS = {
   'hit.down': '{0} R en bas',
   'hit.right': '{0} R à droite',
   'hit.left': '{0} R à gauche',
+  'hit.rise': 'talon levé de {0}°',
   'aim.ghost': ('Face à la direction où la bille du joueur quitte la bille '
                 'après le choc : tournez la vue pour la choisir, et le '
                 'fantôme se place au choc.'),
@@ -267,7 +277,10 @@ WORDS = {
   'aim.stroke': ('Maintenez le bouton droit et tirez en arrière, dans la '
                  'direction de la caméra : plus loin, plus fort ; relâchez '
                  'pour frapper. {0} {1} {2} {3} déplacent le point de '
-                 'frappe pendant ce temps, les flèches à tout moment.'),
+                 'frappe pendant ce temps, les flèches à tout moment. R '
+                 'et F, ou Page précédente et Page suivante, lèvent et '
+                 'baissent le talon de la queue ; Début la remet à '
+                 'plat.'),
   #  The unfolded map's caption.
   'map.empty': ('Chaque ligne est une bande. Visez depuis la bille du '
                 'joueur pour voir la trajectoire.'),

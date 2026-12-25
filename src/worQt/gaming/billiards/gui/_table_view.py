@@ -559,6 +559,14 @@ class TableView(QQuickWidget, WidgetMixin):
       root.setProperty('counterText', words)
       root.setProperty('counterShown', True if words else False)
 
+  def setRiseWords(self, words: str) -> None:
+    """The 'setRiseWords' method says 'words' over the view's top left,
+    how far the cue's butt is lifted; nothing for empty words, the cue
+    level."""
+    root = self.rootObject()
+    if root is not None:
+      root.setProperty('riseWords', words)
+
   def faceCamera(self, x: float, y: float) -> None:
     """The 'faceCamera' method turns the camera round what it looks at
     to face the way 'x', 'y' on the table along the cloth, its tilt
@@ -822,26 +830,33 @@ class TableView(QQuickWidget, WidgetMixin):
       root.setProperty('impactShown', False)
 
   def setStick(self, ball: Ball, aim: tuple[float, float], back: float,
-               top: float, side: float) -> None:
+               top: float, side: float, rise: float = 0.0) -> None:
     """The 'setStick' method shows the cue in the scene, laid behind
-    'ball' along 'aim' on the cloth, 'aim' of length one, held
-    '__stick_rise__' degrees up, its tip on the point struck, 'top' up
-    and 'side' to the right as shares of the radius, 'back' mm short of
-    it: as the stroke draws it back and drives it through."""
+    'ball' along 'aim' on the cloth, 'aim' of length one, its butt
+    lifted 'rise' degrees, its tip on the point struck, 'top' up and
+    'side' to the right as shares of the radius on the face the ball
+    shows the stick, 'back' mm short of it along the stick: as the
+    stroke draws it back and drives it through. It is drawn at its
+    rise, never flatter than '__stick_rise__': a level stick would be
+    drawn through the rail."""
     root = self.rootObject()
     if root is None:
       return
     radius = self.table.radius
     hx, hy = aim
     rx, ry = hy, -hx
+    lean = math.radians(rise)
+    sine, cosine = math.sin(lean), math.cos(lean)
     deep = math.sqrt(max(1.0 - top * top - side * side, 0.0))
-    reach = radius * deep + back
-    x = ball.x - hx * reach + rx * side * radius
-    y = ball.y - hy * reach + ry * side * radius
-    z = radius + top * radius
-    rise = math.radians(self.__stick_rise__)
-    way = QVector3D(-hx * math.cos(rise), math.sin(rise),
-                    hy * math.cos(rise))
+    #  The point struck, forward of the ball's middle and above it, and
+    #  from there 'back' along the stick, back and up.
+    forward = (top * sine - deep * cosine) * radius - back * cosine
+    x = ball.x + hx * forward + rx * side * radius
+    y = ball.y + hy * forward + ry * side * radius
+    z = radius + (deep * sine + top * cosine) * radius + back * sine
+    drawn = math.radians(max(rise, self.__stick_rise__))
+    way = QVector3D(-hx * math.cos(drawn), math.sin(drawn),
+                    hy * math.cos(drawn))
     root.setProperty('stickPlace', self.scenePlace(x, y, z))
     root.setProperty('stickTurn', QQuaternion.rotationTo(
       QVector3D(0.0, 1.0, 0.0), way))

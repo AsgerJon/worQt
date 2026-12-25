@@ -23,7 +23,13 @@ cushion, leaving it, is seen coming back when its spin turns it round;
 the energy counted in a cushion's spring is what the spring gives
 back; and a ball the felt pushes back into a cushion is pushed back
 once, not for ever. Should a glide ever leave a moving ball sunk into a
-cushion, a contact missed, it raises.
+cushion, a contact missed, it raises. And the user's other half of the
+bent way (the first is the stick inclined, 'test_cue'): a ball played
+into a cushion at an angle with follow or with draw comes off it with
+its spin out of line with its new way, and the cloth, taking that spin
+away, bends its way while it slides: with follow along the cushion,
+with draw back towards square, and with the little draw that leaves it
+no such spin, not at all.
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen
@@ -31,8 +37,8 @@ from __future__ import annotations
 
 import math
 
-from worQt.gaming.billiards import STILL, Ball, Cloth, Cushion, Motion
-from worQt.gaming.billiards import mathavanRebound
+from worQt.gaming.billiards import STILL, Ball, Cloth, Cue, Cushion
+from worQt.gaming.billiards import Motion, Recorder, mathavanRebound
 from worQt.gaming.billiards._motion import Hits, Touch, _fixedOf
 from worQt.gaming.billiards._motion import _nosePushed
 
@@ -96,6 +102,36 @@ def offFoot(side: float, speed: float) -> tuple[float, float]:
   rolled = rolledOn(MOTION, after)
   return angleOf(after[0].vx, after[0].vy), angleOf(rolled[0].vx,
                                                     rolled[0].vy)
+
+
+def bendOff(angle: float, speed: float, top: float) -> float:
+  """How far the way of a lone ball turns after the right long cushion,
+  in degrees: sent with a level stick at 'speed' mm/s, struck 'top' up,
+  250 mm of travel before the cushion, its way 'angle' degrees off
+  square to it, up the table; from the way it comes clear of the
+  cushion along to the way it rolls once the cloth has taken its slip:
+  above nought it bends along the cushion, away from square, below
+  nought back towards square."""
+  lean = math.radians(angle)
+  aimX, aimY = math.cos(lean), math.sin(lean)
+  table = MOTION.table
+  start = Ball('white', table.width - REACH - 250.0 * aimX, 700.0)
+  sent = Cue().sent(start, aimX, aimY, speed, top, 0.0, RADIUS)
+  recording = Recorder(MOTION, 2000.0, 50, 20.0).recorded((sent,))
+  met = min(when for when, touch in recording.touches
+            if touch.kind == 'cushion')
+  index = int(met * 2000.0)
+  while True:
+    off = recording.ballsAt(index / 2000.0)[0]
+    if off.vx < 0.0 and off.x < table.width - REACH - 0.5:
+      break
+    index += 1
+  cloth = MOTION.cloth
+  phase = cloth.phaseOf(off, RADIUS)
+  slid = cloth.phaseTime(off, phase, RADIUS) if phase == 'sliding' else 0.0
+  rolls = cloth.motionAt(off, phase, slid, RADIUS)
+  leaves = math.degrees(math.atan2(off.vy, -off.vx))
+  return math.degrees(math.atan2(rolls[3], -rolls[2])) - leaves
 
 
 class TestCushion(BilliardsTest):
@@ -416,6 +452,22 @@ class TestCushion(BilliardsTest):
       self.assertTrue(after[0].settling)
       self.assertGreater(after[0].x, REACH)
       self.assertLess(after[0].x, REACH + 2.0)
+
+  def test_bends_after_the_cushion(self) -> None:
+    """The user: the bent way comes of an inclined cue, "*or* playing
+    the cue ball into a cushion with draw/forward". Rolling into a
+    cushion 45 degrees off square at 2 m/s, a ball comes off with its
+    follow no longer square to its way, and the cloth bends it some 15
+    degrees along the cushion while it slides; struck with draw, 14
+    back towards square; at 30 degrees, struck with the little draw
+    that leaves it sliding plainly as it comes off, it runs straight."""
+    follow = bendOff(45.0, 2000.0, Cue().rollHeight())
+    self.assertGreater(follow, 10.0)
+    self.assertLess(follow, 20.0)
+    draw = bendOff(45.0, 2000.0, -0.5)
+    self.assertLess(draw, -8.0)
+    self.assertGreater(draw, -20.0)
+    self.assertLess(abs(bendOff(30.0, 2000.0, -0.3)), 2.0)
 
   def test_missed_contact_raises(self) -> None:
     """A glide ends as a ball touches a cushion; one that leaves a

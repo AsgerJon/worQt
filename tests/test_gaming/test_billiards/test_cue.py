@@ -152,6 +152,166 @@ class TestCue(BilliardsTest):
     self.assertAlmostEqual(top / side, 0.75, 12)
     self.assertEqual(cue.hitOf(0.1, -0.2), (0.1, -0.2))
 
+  def test_level_unchanged(self) -> None:
+    """A level stroke is the same whether the rise is left out or given
+    as nought, number for number, over the whole face: the stick that
+    can be lifted strikes level as the stick that could not."""
+    cue, ball = Cue(), Ball('white', 300.0, 400.0)
+    for i in range(-6, 7):
+      for j in range(-6, 7):
+        top, side = 0.1 * i, 0.1 * j
+        if math.hypot(top, side) > cue.limit:
+          continue
+        self.assertEqual(cue.strokeOf(top, side, 0.0),
+                         cue.strokeOf(top, side))
+        self.assertEqual(
+          cue.sent(ball, 3.0, 4.0, 2500.0, top, side, RADIUS, 0.0),
+          cue.sent(ball, 3.0, 4.0, 2500.0, top, side, RADIUS))
+        self.assertEqual(
+          cue.struck(ball, 3.0, 4.0, 2500.0, top, side, RADIUS, 0.0),
+          cue.struck(ball, 3.0, 4.0, 2500.0, top, side, RADIUS))
+    self.assertEqual(cue.rollHeight(0.0), cue.rollHeight())
+    self.assertEqual(cue.squirtOf(0.2, 0.3, 0.0), cue.squirtOf(0.2, 0.3))
+
+  def test_rise_without_a_cliff(self) -> None:
+    """Lifting the butt next to nothing changes the stroke next to
+    nothing: no number of it moves more than 0.025 for each degree of
+    rise, at a thousand millionth of a degree, a thousandth and one."""
+    cue = Cue()
+    for top, side in ((0.3, 0.3), (0.0, 0.6), (-0.4, 0.2), (0.0, 0.0)):
+      level = cue.strokeOf(top, side)
+      for rise in (1e-9, 1e-3, 1.0):
+        lifted = cue.strokeOf(top, side, rise)
+        for was, now in zip(level, lifted):
+          self.assertLessEqual(abs(now - was), 0.025 * rise)
+
+  def test_rise_turns_the_stroke(self) -> None:
+    """With the butt up the stroke is the level one turned down with
+    the stick: a ball struck in the middle leaves along the cloth as the
+    cosine of the rise; the side spin leans over into a spin about the
+    line the ball leaves along, as the sine, and what is left about the
+    upright as the cosine."""
+    cue = Cue()
+    level = cue.strokeOf(0.0, 0.3)
+    for rise in (2.0, 10.0, 45.0, 80.0):
+      lean = math.radians(rise)
+      middle = cue.strokeOf(0.0, 0.0, rise)
+      self.assertAlmostEqual(middle[1],
+                             cue.centreShare() * math.cos(lean), 12)
+      lifted = cue.strokeOf(0.0, 0.3, rise)
+      self.assertAlmostEqual(lifted[3], level[4] * math.sin(lean), 12)
+      self.assertAlmostEqual(lifted[4], level[4] * math.cos(lean), 12)
+      self.assertEqual(lifted[0], level[0])
+      self.assertEqual(lifted[2], level[2])
+
+  def test_stiff_stick_raised(self) -> None:
+    """A stick whose end is next to weightless pushes along its own
+    line, and what a lifted one gives is known in closed form: the spin
+    about the line of travel is 5/2 of the side struck times the sine
+    of the rise times the ball's speed along the stick; and the way the
+    ball ends up rolling is Coriolis' masse rule, towards where the
+    stick's line through the point struck meets the cloth."""
+    stiff = Cue(510.0, 210.0, 0.05)
+    for rise in (5.0, 20.0, 45.0, 85.0):
+      lean = math.radians(rise)
+      for top, side in ((0.0, 0.3), (0.2, 0.3), (-0.2, 0.5)):
+        right, forward, wr, wf, wz = stiff.strokeOf(top, side, rise)
+        along = stiff.strokeOf(top, side)[1]
+        closed = 2.5 * side * math.sin(lean) * along
+        self.assertAlmostEqual(wf / closed, 1.0, 2)
+        rolls = math.atan2(5.0 * right + 2.0 * wf,
+                           5.0 * forward - 2.0 * wr)
+        rule = math.atan2(side * math.sin(lean), top + math.cos(lean))
+        self.assertLess(abs(math.degrees(rolls - rule)), 0.1)
+
+  def test_raised_bends(self) -> None:
+    """Sent with the butt up and left side, the ball leaves along the
+    aim, slower than the power asked by the stick's lean, spinning
+    about its own way, and the cloth bends it to the LEFT while it
+    slides, as a masse goes; then it rolls on straight, 2.7 degrees
+    left of the aim. Right side is the mirror. Level, it runs straight."""
+    cue, cloth = Cue(), Cloth()
+    ball = Ball('white', 0.0, 0.0)
+    left = cue.sent(ball, 0.0, 1.0, 2000.0, 0.0, -0.3, RADIUS, 10.0)
+    self.assertAlmostEqual(left.vx, 0.0, 9)
+    self.assertAlmostEqual(left.vy, 1969.645853, 5)
+    self.assertLess(left.wy, 0.0)
+    early = cloth.advanced(left, 0.2, RADIUS)
+    self.assertEqual(cloth.phaseOf(early, RADIUS), 'sliding')
+    self.assertLess(early.x, -1.0)
+    rolling = cloth.advanced(left, 1.0, RADIUS)
+    self.assertEqual(cloth.phaseOf(rolling, RADIUS), 'rolling')
+    turned = math.degrees(math.atan2(rolling.vx, rolling.vy))
+    self.assertAlmostEqual(turned, -2.727, 2)
+    self.assertAlmostEqual(rolling.x, -56.926, 2)
+    right = cue.sent(ball, 0.0, 1.0, 2000.0, 0.0, 0.3, RADIUS, 10.0)
+    mirrored = cloth.advanced(right, 1.0, RADIUS)
+    self.assertAlmostEqual(mirrored.x, -rolling.x, 9)
+    self.assertAlmostEqual(mirrored.y, rolling.y, 9)
+    level = cue.sent(ball, 0.0, 1.0, 2000.0, 0.0, -0.3, RADIUS)
+    straight = cloth.advanced(level, 1.0, RADIUS)
+    self.assertAlmostEqual(straight.x, 0.0, 6)
+
+  def test_sent_raised(self) -> None:
+    """Sent with the butt up, 'speed' is the arm's power: the ball
+    leaves along the aim as fast as the lifted stroke leaves it against
+    the level one, the same stick speed for both; and it is the ball
+    'struck' gives with the stick laid as 'laid' lays it."""
+    cue, ball = Cue(), Ball('white', 0.0, 0.0)
+    for rise in (10.0, 45.0, 80.0):
+      for top, side in ((0.0, 0.3), (0.38, -0.26), (-0.3, 0.5)):
+        sent = cue.sent(ball, 3.0, 4.0, 4000.0, top, side, RADIUS, rise)
+        level = cue.strokeOf(top, side)
+        lifted = cue.strokeOf(top, side, rise)
+        share = math.hypot(lifted[0], lifted[1]) / math.hypot(level[0],
+                                                              level[1])
+        self.assertAlmostEqual(sent.vx, 2400.0 * share, 8)
+        self.assertAlmostEqual(sent.vy, 3200.0 * share, 8)
+        layX, layY = cue.laid(3.0, 4.0, top, side, rise)
+        self.assertAlmostEqual(math.hypot(layX, layY), 1.0, 12)
+        power = 4000.0 * cue.centreShare() / math.hypot(level[0],
+                                                        level[1])
+        struck = cue.struck(ball, layX, layY, power, top, side, RADIUS,
+                            rise)
+        for name in ('vx', 'vy', 'wx', 'wy', 'wz'):
+          self.assertAlmostEqual(getattr(sent, name),
+                                 getattr(struck, name), 8)
+    slower = cue.sent(ball, 0.0, 1.0, 2000.0, 0.0, 0.3, RADIUS, 10.0)
+    self.assertAlmostEqual(slower.vy / 2000.0, 0.9848, 4)
+
+  def test_roll_height_falls(self) -> None:
+    """The height a ball is struck at to roll at once falls as the butt
+    rises, the ball leaving slower along the cloth for the same spin:
+    0.4418 level, 0.4318 at ten degrees, 0.3042 at forty five; struck
+    there with that rise the ball's lowest point does not slip."""
+    cue = Cue()
+    heights = [cue.rollHeight(rise) for rise in (0.0, 10.0, 45.0)]
+    self.assertAlmostEqual(heights[0], 0.4418, 4)
+    self.assertAlmostEqual(heights[1], 0.4318, 4)
+    self.assertAlmostEqual(heights[2], 0.3042, 4)
+    for rise, height in zip((0.0, 10.0, 45.0), heights):
+      right, forward, wr, wf, wz = cue.strokeOf(height, 0.0, rise)
+      self.assertAlmostEqual((forward + wr) / forward, 0.0, 9)
+
+  def test_bad_rise(self) -> None:
+    """A rise below nought, past ninety or not a number is refused, the
+    value named; and a ball struck straight down in the middle cannot
+    be sent anywhere: there is nothing to aim by."""
+    cue, ball = Cue(), Ball('white', 0.0, 0.0)
+    for rise in (-1.0, 90.5, math.nan):
+      with self.assertRaises(ValueError) as caught:
+        cue.strokeOf(0.0, 0.3, rise)
+      self.assertIn("'rise'", str(caught.exception))
+      with self.assertRaises(ValueError):
+        cue.sent(ball, 0.0, 1.0, 1000.0, 0.0, 0.0, RADIUS, rise)
+      with self.assertRaises(ValueError):
+        cue.rollHeight(rise)
+    with self.assertRaises(ValueError):
+      cue.sent(ball, 0.0, 1.0, 1000.0, 0.0, 0.0, RADIUS, 90.0)
+    with self.assertRaises(ValueError):
+      cue.laid(0.0, 1.0, 0.0, 0.0, 90.0)
+    self.assertAlmostEqual(cue.strokeOf(0.0, 0.0, 90.0)[1], 0.0, 12)
+
   def test_bad_values(self) -> None:
     """A cue a stroke cannot be followed with is refused, the value
     named: no weight, no end, a liveliness of nought or past one, a

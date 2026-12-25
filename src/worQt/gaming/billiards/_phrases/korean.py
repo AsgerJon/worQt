@@ -167,6 +167,8 @@ WORDS = {
   'board.run': '런',
   'board.clock': '샷 클락',
   'board.due': '핀 필요',
+  'board.lag': '뱅킹',
+  'board.cushion': '쿠션 필요',
   #  The room, over the view.
   'room.look': ('{0} {1} {2} {3} 걷기  ·  Shift 빨리  ·  E 인벤토리  ·  '
                 'Esc 마우스 놓기'),
@@ -182,6 +184,13 @@ WORDS = {
   'menu.debug': '디버그',
   'menu.fling': '핀 날리기',
   'menu.language': '언어',
+  'menu.opponent': '상대',
+  'opponent.human': '다른 플레이어',
+  'opponent.beginner': '컴퓨터: 초보',
+  'opponent.club': '컴퓨터: 동호인',
+  'opponent.master': '컴퓨터: 고수',
+  'player.computer': '컴퓨터',
+  'opponent.thinking': '컴퓨터가 생각 중: {0} %',
   'menu.File': '파일',
   'menu.New': '새로 만들기',
   'menu.Open': '열기',
@@ -241,6 +250,7 @@ WORDS = {
   'hit.down': '아래로 {0} R',
   'hit.right': '오른쪽 {0} R',
   'hit.left': '왼쪽 {0} R',
+  'hit.rise': '큐 뒤쪽 {0}° 올림',
   'aim.ghost': ('맞은 뒤 수구가 공을 떠나는 방향을 봅니다: 시점을 돌려 '
                 '고르면, 고스트가 맞는 자리로 옮겨 갑니다.'),
   'aim.mark': ('이 공이 가야 할 방향으로 돌아보세요: 표시는 수구가 이 '
@@ -249,7 +259,9 @@ WORDS = {
               '테이블에서 치세요.'),
   'aim.stroke': ('오른쪽 버튼을 누른 채 카메라가 보는 방향으로 뒤로 '
                  '당기세요: 멀리 당길수록 세게, 놓으면 칩니다. 그동안 '
-                 '{0} {1} {2} {3}로 당점을 옮기고, 화살표는 언제든지.'),
+                 '{0} {1} {2} {3}로 당점을 옮기고, 화살표는 언제든지. '
+                 'R과 F, 또는 Page Up과 Page Down으로 큐 뒤쪽을 올리고 '
+                 '내리며, Home은 큐를 수평으로 되돌립니다.'),
   #  The unfolded map's caption.
   'map.empty': '선마다 쿠션입니다. 수구에서 조준하면 궤적이 보입니다.',
   'map.working': '테이블에서 샷을 계산하는 중...',

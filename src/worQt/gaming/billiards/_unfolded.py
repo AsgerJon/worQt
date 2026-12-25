@@ -301,13 +301,15 @@ class Unfolded(NamedTuple):
     return Run(recording.rate, cue,
                tuple((name, ways[name]) for name in names), tuple(meets))
 
-  def stateOf(self, top: float, side: float, speed: float) -> State:
+  def stateOf(self, top: float, side: float, speed: float,
+              rise: float = 0.0) -> State:
     """The 'stateOf' method returns the cue ball sent at 'speed' mm/s,
-    struck 'top' up and 'side' right, as it sets off: how fast it goes,
-    and how fast its spin alone would roll it the same way."""
+    struck 'top' up and 'side' right, the butt lifted 'rise' degrees,
+    as it sets off: how fast it goes, and how fast its spin alone would
+    roll it the same way."""
     radius = self.table.radius
     ball = Cue().sent(Ball('cue', 0.0, 0.0), 0.0, 1.0, speed, top, side,
-                      radius)
+                      radius, rise)
     return ball.vy, -ball.wx * radius
 
   def rolledOn(self, state: State, distance: float) -> tuple[State, float]:

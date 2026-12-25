@@ -39,8 +39,15 @@ stroke is the only way a player makes a shot (the user), a spring: the
 right button pulled back draws the cue, the speedometer showing how
 hard; let go, the cue ball is struck so, watched from where the player
 stands; a left click or Escape calls it off. The next shot may be set up
-as soon as its cue ball lies still, a stroke begun before all rest
-refused behind a barrier. The arrow keys move the point struck, End
+as soon as its cue ball lies still and the shot's outcome is settled, a
+stroke begun before all rest refused behind a barrier: not before the
+last ball meeting has been shown, though the ball played next lay still
+from the start, nor while a ball rolls at a pin it stops short of. As
+the view comes back to the cue ball after a shot, the camera heads at
+the nearest ball no pin is in the way of, or past the pins, its pitch
+kept, also gliding back from a stroke's shot; a replay, a mulligan and
+red in hand leave the player's heading; and facing the foot keeps the
+pitch as well. The arrow keys move the point struck, End
 takes the middle again. 'Sound' turns the sounds off and on. After
 'Mark' when it shows, '▸▸ Fast' held down plays the shot under way five
 times as fast, as long as it is held; greyed out between shots. The full
@@ -109,7 +116,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QPointF, QSettings, Qt
+from PySide6.QtCore import QEvent, QObject, QPointF, QSettings, Qt
 from PySide6.QtGui import QMouseEvent, QVector3D
 from PySide6.QtWidgets import QApplication
 from PySide6.QtTest import QTest
@@ -117,7 +124,7 @@ from PySide6.QtTest import QTest
 from worQt.gaming.billiards import STILL, Ball, Call, CaromTable
 from worQt.gaming.billiards import KegleCall, KegleGame, KegleRecorder
 from worQt.gaming.billiards import KegleReferee, KegleTable, Phrasebook
-from worQt.gaming.billiards import Recorder
+from worQt.gaming.billiards import Recorder, Skill
 from worQt.gaming.billiards import Streak, turnOf
 from worQt.gaming.billiards.gui import BilliardsApp, BilliardsWindow, Prism
 from worQt.gaming.billiards.gui import STROKE_MOST, savedLanguage
@@ -152,7 +159,7 @@ def hasHangul(text: str) -> bool:
 class RunBilliardsWindow(BilliardsWidgetTest):
   """Tests for 'BilliardsWindow' and its 'TableView'."""
 
-  #  Fifty-nine tests, a window each ('run_language_kept' two, one
+  #  Sixty-three tests, a window each ('run_language_kept' two, one
   #  after the other), each loading its scene and spawning its shot
   #  worker, its three previewers and its sounds, some playing shots
   #  out. Offscreen, where nothing is drawn, thirty-seven of them took
@@ -163,10 +170,13 @@ class RunBilliardsWindow(BilliardsWidgetTest):
   #  average 4 to 12, and all fifty-eight 229 s, the load average 4 to
   #  9 (2026-12-24). The real display, drawing each scene, has not been
   #  timed since they were twenty-seven ('some four seconds apiece',
-  #  270 s allowed, ten a window): 855 s allows each window that and
-  #  some, as 780 s did the fifty-five and 840 s the fifty-eight. A test
-  #  added here adds a window.
-  __time_out__ = 855.0
+  #  270 s allowed, ten a window): 915 s allows each window that and
+  #  some, as 780 s did the fifty-five, 840 s the fifty-eight and 855 s
+  #  the fifty-nine; the four added last (2026-12-25: the outcome
+  #  settled, a ball rolling at a pin, the first aim, the pitch kept
+  #  facing the foot) took 4 to 14 s each offscreen, 31 s together, the
+  #  load average 4 to 9. A test added here adds a window.
+  __time_out__ = 975.0
 
   #  The windows a test opened ('openWindow'): 'tearDown' closes those
   #  it left showing.
@@ -1285,17 +1295,284 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     self.assertTrue(window.walking)
     window.close()
 
+  def run_cue_rise(self) -> None:
+    """The butt of the cue is lifted and lowered by Page Up and Page
+    Down, or R and F, a degree a press, between level and the most
+    (the user: cue inclination); Home lays it level. The panel says the
+    rise with the point struck, the mark where the ball rolls at once
+    sinks on the face, the map's shot is another with another rise, the
+    cue drawn during a pull leans as far, and a shot struck so is the
+    one 'Cue.sent' gives with that rise: struck to the side it leaves
+    along the aim and is bent off it by the cloth. As the balls rest
+    the cue is level again and the point struck the middle."""
+    window = self.openWindow()
+    window.frameTimer.stop()
+    window.setMode('sandbox')
+    panel, view = window.panel, window.view
+    self.assertEqual(panel.rise, 0.0)
+    level = panel.hitWords()
+    rolls = panel.picker.rollTop()
+    self.tapKey(window, Qt.Key.Key_PageUp)
+    self.assertEqual(panel.rise, window.__rise_step__)
+    self.tapKey(window, Qt.Key.Key_R)
+    self.assertEqual(panel.rise, 2.0 * window.__rise_step__)
+    self.tapKey(window, Qt.Key.Key_F)
+    self.tapKey(window, Qt.Key.Key_PageDown)
+    self.tapKey(window, Qt.Key.Key_PageDown)
+    self.assertEqual(panel.rise, 0.0)
+    window.raiseBy(1000.0)
+    self.assertEqual(panel.rise, window.__rise_most__)
+    self.tapKey(window, Qt.Key.Key_Home)
+    self.assertEqual(panel.rise, 0.0)
+    self.assertEqual(panel.hitWords(), level)
+    key = window.unfoldedMap.shotKey()
+    window.toggleUnfolded()
+    window.tick()
+    key = window.unfoldedMap.shotKey()
+    window.raiseBy(12.0)
+    window.tick()
+    self.assertNotEqual(window.unfoldedMap.shotKey(), key)
+    self.assertEqual(window.unfoldedMap.rise, 12.0)
+    window.toggleUnfolded()
+    self.assertIn('12', panel.hitWords())
+    self.assertNotEqual(panel.hitWords(), level)
+    self.assertEqual(view.sceneValue('riseWords'), 'Butt up 12°')
+    window.setLanguage('da')
+    self.assertEqual(view.sceneValue('riseWords'), 'Bagenden løftet 12°')
+    window.setLanguage('en')
+    self.assertLess(panel.picker.rollTop(), rolls)
+    window.pullPressed(400.0, 300.0)
+    window.pullMoved(400.0, 420.0)
+    self.assertTrue(view.sceneValue('stickShown'))
+    up = QVector3D(0.0, 1.0, 0.0)
+    leans = view.sceneValue('stickTurn').rotatedVector(up).y()
+    self.assertAlmostEqual(leans, math.sin(math.radians(12.0)), 5)
+    self.tapKey(window, Qt.Key.Key_PageUp)
+    leans = view.sceneValue('stickTurn').rotatedVector(up).y()
+    self.assertAlmostEqual(leans, math.sin(math.radians(13.0)), 5)
+    self.tapKey(window, Qt.Key.Key_Home)
+    leans = view.sceneValue('stickTurn').rotatedVector(up).y()
+    self.assertAlmostEqual(
+      leans, math.sin(math.radians(view.__stick_rise__)), 5)
+    self.assertEqual(view.sceneValue('riseWords'), '')
+    self.tapKey(window, Qt.Key.Key_Escape)
+    window.pullReleased()
+    self.assertFalse(window.playing)
+    panel.picker.setHit(0.0, 0.4)
+    window.raiseBy(10.0)
+    before = {ball.name: ball for ball in view.balls}
+    white = before[panel.cueName]
+    window.shoot(0.0, -1.0)
+    self.assertTrue(window.playing)
+    self.assertTrue(self.waitUntil(
+      lambda: window.recording().count() > 0, 60000))
+    struck = {ball.name: ball
+              for ball in window.recording().ballsAt(0.0)}[white.name]
+    sent = window.cue.sent(white, 0.0, -1.0, panel.speed, 0.0, 0.4,
+                           view.table.radius, 10.0)
+    for name in ('vx', 'vy', 'wx', 'wy', 'wz'):
+      self.assertAlmostEqual(getattr(struck, name), getattr(sent, name),
+                             6)
+    self.assertAlmostEqual(struck.vx, 0.0, 6)
+    flat = window.cue.sent(white, 0.0, -1.0, panel.speed, 0.0, 0.4,
+                           view.table.radius)
+    self.assertLess(abs(struck.vy), abs(flat.vy))
+    self.assertGreater(abs(struck.wy), abs(flat.wy) + 1.0)
+    window.finish()
+    self.assertFalse(window.playing)
+    self.assertEqual(panel.rise, 0.0)
+    self.assertEqual((panel.top, panel.side), (0.0, 0.0))
+    window.enterRoom()
+    self.assertFalse(window.raiseKey.isEnabled())
+    self.assertFalse(window.lowerKey.isEnabled())
+    self.assertFalse(window.levelKey.isEnabled())
+
+  def run_score_bar(self) -> None:
+    """The score shows over the view as television shows it (the user:
+    a more satisfactory GUI showing current score and run): a bar along
+    the bottom with both players, lit for the one at the table, the run
+    under way beside his points. It is fed the club board's own facts:
+    at a lag it says so and lights no one; in play it lights the player
+    at the table and counts his run; in keglebillard it knows pins may
+    be due. A sandbox, a board without names, has no bar, and neither
+    has the room while walking."""
+    window = self.openWindow()
+    window.frameTimer.stop()
+    view = window.view
+    bar = view.rootObject().findChild(QObject, 'scoreBar')
+    self.assertIsNotNone(bar)
+    window.setMode('game')
+    window.newGame()
+    self.assertTrue(bar.property('manned'))
+    self.assertTrue(bar.property('visible'))
+    self.assertTrue(bar.property('lagging'))
+    self.assertEqual(bar.property('at'), -1)
+    self.assertFalse(bar.property('kegler'))
+    live = window.boards()[0]
+    self.assertEqual(live['phase'], 'lag')
+    self.assertEqual(live['lagLabel'], 'LAG')
+    window.skipLag('white')
+    self.assertFalse(bar.property('lagging'))
+    self.assertEqual(bar.property('at'), window.match().current)
+    self.assertEqual(bar.property('run'), 0)
+    self.assertGreater(bar.property('width'), 300.0)
+    self.assertEqual(bar.property('height'), 64.0)
+    window.setKind('kegler')
+    window.setMode('game')
+    window.newGame()
+    self.assertTrue(bar.property('kegler'))
+    self.assertTrue(bar.property('visible'))
+    self.assertFalse(window.boards()[0]['cushionDue'])
+    self.assertEqual(window.boards()[0]['cushionLabel'], 'CUSHION DUE')
+    window.setMode('sandbox')
+    self.assertFalse(bar.property('manned'))
+    self.assertFalse(bar.property('visible'))
+    window.setMode('game')
+    self.assertTrue(bar.property('visible'))
+    window.enterRoom()
+    self.assertFalse(bar.property('visible'))
+
+  def computerPlays(self, window: BilliardsWindow) -> None:
+    """Runs the window's frames until the computer has struck, the shot
+    under way: its thinking polled as the frames would poll it."""
+    def struck() -> bool:
+      window.tick()
+      return window.playing
+    self.assertTrue(self.waitUntil(struck, 240000))
+    self.assertTrue(self.waitUntil(
+      lambda: window.recording().count() > 0, 120000))
+
+  def run_computer_opponent(self) -> None:
+    """The second player may be the computer (the user: "An AI
+    opponent"), chosen in the menu 'Opponent' with its level: he is
+    then called Computer, on the board and the score bar too. When it
+    is his turn the player cannot strike for him; the computer has its
+    stroke thought out in a process of its own, the status telling how
+    far it is, turns the camera to its aim, shows the point struck and
+    the power, and strikes: its own ball, a stroke the cue can strike,
+    the game going on from it as from any shot. It lags once white's
+    lag is set, and breaks when it wins the lag. A new game drops what
+    it was thinking out; a person takes the seat again and the name
+    goes with the computer."""
+    window = self.openWindow()
+    window.frameTimer.stop()
+    panel = window.panel
+    self.assertEqual(window.opponent(), '')
+    self.assertFalse(window.computerDue())
+    window.__computer_skill__ = Skill('quick', 0.1, 0.02, 0.02, 60, 12)
+    window.__computer_seed__ = 40
+    window.__computer_beat__ = 0.0
+    window.setOpponent('club')
+    self.assertEqual(window.opponent(), 'club')
+    window.setMode('game')
+    window.newGame()
+    self.assertEqual(window.match().names, ('Player 1', 'Computer'))
+    self.assertEqual(window.boards()[0]['names'][1], 'Computer')
+    actions = window.__opponent_actions__
+    self.assertTrue(actions['club'].isChecked())
+    self.assertFalse(actions[''].isChecked())
+    self.assertEqual(actions['master'].text(), 'Computer: master')
+    #  The lag: white's is the player's to set, then the computer lags.
+    self.assertFalse(window.computerDue())
+    window.tick()
+    self.assertIsNone(window.computerThinking())
+    window.shoot(0.0, -1.0)
+    self.assertFalse(window.playing)
+    self.assertTrue(window.computerDue())
+    self.computerPlays(window)
+    moving = {ball.name for ball in window.recording().ballsAt(0.0)
+              if math.hypot(ball.vx, ball.vy) > 0.0}
+    self.assertEqual(moving, {'white', 'yellow'})
+    window.finish()
+    #  It breaks when it wins the lag: thinking, then its own stroke.
+    window.newGame()
+    window.skipLag('yellow')
+    match = window.match()
+    self.assertEqual((match.phase, match.current), ('break', 1))
+    self.assertTrue(window.computerDue())
+    before = window.view.balls
+    window.shoot(0.0, -1.0)
+    self.assertFalse(window.playing)
+    self.assertEqual(window.view.balls, before)
+    window.pullPressed(400.0, 300.0)
+    window.pullMoved(400.0, 500.0)
+    window.pullReleased()
+    self.assertFalse(window.playing)
+    window.tick()
+    self.assertIsNotNone(window.computerThinking())
+    self.assertIn('%', panel.status)
+    self.assertTrue(window.opponentWorker.running)
+    self.computerPlays(window)
+    self.assertIsNone(window.computerThinking())
+    cue = match.cueBall()
+    struck = {ball.name: ball
+              for ball in window.recording().ballsAt(0.0)}
+    self.assertGreater(math.hypot(struck[cue].vx, struck[cue].vy), 300.0)
+    others = [ball for name, ball in struck.items() if name != cue]
+    self.assertTrue(all(ball.vx == 0.0 == ball.vy for ball in others))
+    window.finish()
+    after = window.match()
+    self.assertEqual(after.innings[1], 1)
+    #  A new game drops what it thinks out; a person takes the seat.
+    window.newGame()
+    window.skipLag('yellow')
+    window.tick()
+    self.assertIsNotNone(window.computerThinking())
+    window.newGame()
+    self.assertIsNone(window.computerThinking())
+    self.assertFalse(window.opponentWorker.running)
+    window.setOpponent('')
+    self.assertEqual(window.match().names, ('Player 1', 'Player 2'))
+    self.assertFalse(window.computerDue())
+    with self.assertRaises(ValueError):
+      window.setOpponent('wizard')
+
+  def run_computer_keglebillard(self) -> None:
+    """In keglebillard the computer lays out when it wins the lag, puts
+    red in hand down where the rules let it, and strikes red: the shot
+    is played and called as any, the series his."""
+    window = self.openWindow()
+    window.frameTimer.stop()
+    window.__computer_skill__ = Skill('quick', 0.1, 0.02, 0.02, 60, 12)
+    window.__computer_seed__ = 7
+    window.__computer_beat__ = 0.0
+    window.setOpponent('beginner')
+    window.setKind('kegler')
+    window.setMode('game')
+    window.newGame()
+    self.assertEqual(window.match().names[1], 'Computer')
+    window.skipLag('yellow')
+    match = window.match()
+    self.assertEqual((match.phase, match.current), ('play', 1))
+    self.assertTrue(window.computerDue())
+    self.computerPlays(window)
+    struck = {ball.name: ball
+              for ball in window.recording().ballsAt(0.0)}
+    self.assertGreater(math.hypot(struck['red'].vx, struck['red'].vy),
+                       300.0)
+    red = struck['red']
+    game = window.kegleGame()
+    lying = tuple(Ball(ball.name, ball.x, ball.y, ball.turn)
+                  for ball in struck.values())
+    if match.inHand:
+      self.assertIsNotNone(game.redPlaced(lying, red.x, red.y))
+    window.finish()
+    self.assertFalse(window.playing)
+    self.assertIn(window.match().phase, ('play', 'over'))
+
   def run_early_setup(self) -> None:
     """The next shot may be set up as soon as the ball it is played with
-    lies still, the others still rolling (the user): the view back from
-    above, the aim round that ball; a stroke begun then is refused, a
-    barrier flashed over the ball, nothing pulled back or struck; once
-    all rest, the stroke strikes. In a game the shot is called and the
-    game kept as that ball comes to lie still: a miss, and the other
-    player's ball, which never moved, is the cue ball while white
-    still rolls; the table left for the room then, the shot is let go,
-    nothing left playing or moving, and the game stays as it was kept,
-    on the board of the table left too."""
+    lies still and the outcome is settled, the others still rolling
+    (the user): the view back from above, the aim round that ball; a
+    stroke begun then is refused, a barrier flashed over the ball,
+    nothing pulled back or struck; once all rest, the stroke strikes.
+    In a game the shot is called and the game kept as that ball comes
+    to lie still, no ball moving towards another: a miss, white rolling
+    up and down the table past both balls, and the other player's ball,
+    which never moved, is the cue ball while white still rolls; the
+    table left for the room then, the shot is let go, nothing left
+    playing or moving, and the game stays as it was kept, on the board
+    of the table left too."""
     window = self.openWindow()
     window.frameTimer.stop()
     view, panel = window.view, window.panel
@@ -1358,6 +1635,329 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     for _ in range(3):
       window.tick()
     self.assertFalse(window.playing)
+    window.close()
+
+  def shownTo(self, window: BilliardsWindow, seconds: float) -> None:
+    """Shows the shot under way, played out by its worker, as far as
+    'seconds' into it."""
+    window.advance(seconds - window.__play_time__)
+
+  def assertHeads(self, window: BilliardsWindow, way: tuple) -> None:
+    """Holds that the camera heads 'way' along the cloth, given a
+    moment to have turned."""
+    self.wait(50)
+    heading = window.view.cameraHeading()
+    size = math.hypot(*way)
+    self.assertAlmostEqual(heading[0], way[0] / size, 3)
+    self.assertAlmostEqual(heading[1], way[1] / size, 3)
+
+  def run_early_outcome(self) -> None:
+    """The next shot is not set up before the outcome of the shot shown
+    is settled (the user: not while a ball moves towards a goal). In a
+    game white, breaking softly, meets red late and misses yellow, which
+    never moves and is the ball played next: it lay still from the
+    start. Until white has met red, and while it rolls on after red,
+    the view stays above, the game as it was and no call made; once
+    white has stopped behind red the game is kept, yellow the cue ball,
+    the call made, and the camera, turned aside before, heads at the
+    nearest ball as the balls will lie, white, while red rolls on; it
+    heads so still once all rest."""
+    window = self.openWindow()
+    window.frameTimer.stop()
+    view, panel = window.view, window.panel
+    window.skipLag('white')
+    named = {ball.name: ball for ball in view.balls}
+    white, red = named['white'], named['red']
+    view.faceCamera(1.0, 0.0)
+    self.assertHeads(window, (1.0, 0.0))
+    panel.picker.setHit(0.0, 0.0)
+    panel.powerSlider.quantity = 0.8
+    window.shoot(red.x - white.x, red.y - white.y)
+    self.assertTrue(self.waitUntil(lambda: window.recording().over,
+                                   60000))
+    recording = window.recording()
+    met = [when for when, touch in recording.touches
+           if touch.kind == 'ball']
+    self.assertEqual(len(met), 1)
+    self.assertGreater(met[0], 1.0)
+    for upto in (0.05, 0.5 * met[0], met[0] - 0.05, met[0] + 0.05):
+      self.shownTo(window, upto)
+      self.assertTrue(window.playing)
+      self.assertFalse(window.settingUp())
+      self.assertTrue(window.overhead)
+      self.assertFalse(window.callShown)
+      self.assertEqual(panel.cueName, 'white')
+      self.assertEqual(window.match().current, 0)
+    name, when = window.__early_at__
+    self.assertEqual(name, 'yellow')
+    self.assertGreater(when, met[0] + 0.5)
+    self.assertLess(when, recording.known() - 0.5)
+    self.shownTo(window, when - 0.03)
+    self.assertFalse(window.settingUp())
+    self.assertHeads(window, (1.0, 0.0))
+    self.shownTo(window, when + 0.03)
+    self.assertTrue(window.playing and window.settingUp())
+    self.assertFalse(window.resting())
+    self.assertFalse(window.overhead)
+    self.assertTrue(window.callShown)
+    self.assertEqual(panel.cueName, 'yellow')
+    self.assertEqual(window.match().current, 1)
+    lain = {ball.name: ball for ball in recording.last()}
+    moving = {ball.name: ball for ball in view.balls}
+    self.assertGreater(math.hypot(moving['red'].vx, moving['red'].vy), 10.0)
+    yellow, white, red = lain['yellow'], lain['white'], lain['red']
+    self.assertLess(math.hypot(white.x - yellow.x, white.y - yellow.y),
+                    math.hypot(red.x - yellow.x, red.y - yellow.y))
+    way = (white.x - yellow.x, white.y - yellow.y)
+    self.assertHeads(window, way)
+    self.settle(window)
+    self.assertHeads(window, way)
+    self.assertEqual(window.match().current, 1)
+    window.close()
+
+  def run_early_at_a_pin(self) -> None:
+    """The next shot is not set up while a ball rolls at a pin it stops
+    short of (the user: a ball moving towards the pins is the outcome
+    still open; turning away would tell it does not get there). In
+    keglebillard's sandbox red, the cue ball, meets a white softly and
+    stops soon; the white rolls on straight at a pin for over a second
+    more and stops a hand short of it, touching no pin: all that while
+    the view stays above and nothing is set up, though the ball played
+    next has lain still long since; at rest the pins stand and the
+    camera heads at the white."""
+    window = self.openWindow()
+    window.frameTimer.stop()
+    view, panel = window.view, window.panel
+    window.showKegler()
+    kegle = KegleTable(view.table)
+    x, y = kegle.pinSpots()[3]
+    view.balls = (Ball('white', x, 900.0), Ball('yellow', 300.0, 2500.0),
+                  Ball('red', x, 700.0))
+    window.refresh()
+    self.assertHeads(window, (0.0, -1.0))
+    panel.picker.setHit(0.0, 0.0)
+    panel.powerSlider.quantity = 0.45
+    window.shoot(0.0, 1.0)
+    self.assertTrue(self.waitUntil(lambda: window.recording().over,
+                                   60000))
+    recording = window.recording()
+    self.assertEqual([touch.kind for touch in recording.touchesOf()],
+                     ['ball'])
+    white, red = recording.names.index('white'), recording.names.index('red')
+    count = int(recording.known() * 100.0)
+    shown = [recording.ballsAt(k / 100.0) for k in range(count + 1)]
+    last = recording.last()
+    redLies = max(k for k, balls in enumerate(shown) if math.hypot(
+      balls[red].x - last[red].x, balls[red].y - last[red].y) > 0.01)
+    rolls = max(k for k, balls in enumerate(shown)
+                if balls[white].vy > 0.0)
+    redLies, rolls = (redLies + 1) / 100.0, rolls / 100.0
+    self.assertGreater(rolls, redLies + 1.0)
+    short = y - last[white].y - view.table.radius - 0.5 * kegle.pinBody
+    self.assertGreater(short, 80.0)
+    self.assertAlmostEqual(last[white].x, x, 6)
+    upto = 0.05
+    while upto < rolls:
+      self.shownTo(window, upto)
+      self.assertTrue(window.playing)
+      self.assertFalse(window.settingUp())
+      self.assertTrue(window.overhead)
+      self.assertFalse(view.sceneValue('aiming'))
+      upto += 0.05
+    self.assertGreaterEqual(window.__early_at__[1], rolls)
+    self.settle(window)
+    self.assertFalse(window.overhead)
+    self.assertEqual([upOf(row) for row in view.__pin_rows__], [1.0] * 5)
+    self.assertHeads(window, (0.0, 1.0))
+    window.close()
+
+  def pastPins(self, window: BilliardsWindow, way: tuple) -> float:
+    """How near the middle of the cue ball of 'window', going straight
+    along 'way' for ever from where it lies, comes to the nearest of
+    keglebillard's pin spots."""
+    own, size = window.cueBall(), math.hypot(*way)
+    wayX, wayY = way[0] / size, way[1] / size
+    out = math.inf
+    for x, y in KegleTable(window.view.table).pinSpots():
+      along = max((x - own.x) * wayX + (y - own.y) * wayY, 0.0)
+      out = min(out, math.hypot(x - own.x - along * wayX,
+                                y - own.y - along * wayY))
+    return out
+
+  def run_first_aim(self) -> None:
+    """As the view comes back to the cue ball after a shot the camera
+    heads at the nearest other ball no pin is in the way of (the user),
+    only its heading changed, never its pitch. In three-cushion's
+    sandbox at the nearest ball, after a shot watched from above and
+    after a stroke, the view then gliding back from watching the whole
+    table to the pitch it had; a replay and a mulligan leave the
+    player's own heading. In keglebillard's sandbox, the nearest ball
+    behind the cross, at the other, which no pin bars; both behind it,
+    past the pins, the cue ball's strip half a ball clear of the nearest
+    pin. In a keglebillard game after a shot without score at the
+    nearest ball free, for the player whose turn it is; and red gone
+    into a pocket, in hand, the camera stays as the player had it."""
+    window = self.openWindow()
+    window.frameTimer.stop()
+    view, panel = window.view, window.panel
+    radius = view.table.radius
+    window.setMode('sandbox')
+    yellow, red = Ball('yellow', 1000.0, 2400.0), Ball('red', 900.0, 900.0)
+    view.balls = (Ball('white', 400.0, 600.0), yellow, red)
+    window.refresh()
+    view.faceCamera(0.0, 1.0)
+    self.assertHeads(window, (0.0, 1.0))
+    pitch = view.sceneValue('cameraTurnNow').x()
+    panel.powerSlider.quantity = 0.3
+    window.shoot(-1.0, 0.0)
+    self.settle(window)
+    white = window.cueBall()
+    self.assertLess(white.x, 300.0)
+    self.assertHeads(window, (red.x - white.x, red.y - white.y))
+    self.assertAlmostEqual(view.sceneValue('cameraTurnNow').x(), pitch, 3)
+    view.faceCamera(0.6, 0.8)
+    self.assertHeads(window, (0.6, 0.8))
+    window.replay()
+    window.finish()
+    self.assertHeads(window, (0.6, 0.8))
+    window.mulligan()
+    self.assertEqual(window.cueBall().x, 400.0)
+    self.assertHeads(window, (0.6, 0.8))
+    view.faceCamera(-1.0, 0.0)
+    self.assertHeads(window, (-1.0, 0.0))
+    window.pullPressed(400.0, 300.0)
+    window.pullMoved(400.0, 300.0 + window.__pull_least__ + 60.0)
+    window.pullReleased()
+    self.assertTrue(window.playing)
+    self.assertFalse(window.overhead)
+    self.assertAlmostEqual(view.sceneValue('cameraView'), 60.0, 6)
+    self.wait(900)
+    watched = view.sceneValue('cameraTurnNow').x()
+    self.assertGreater(abs(watched - pitch), 5.0)
+    window.finish()
+    self.assertTrue(self.waitUntil(
+      lambda: not view.sceneValue('cameraGliding'), 5000))
+    white = window.cueBall()
+    self.assertNotEqual(white.x, 400.0)
+    self.assertHeads(window, (red.x - white.x, red.y - white.y))
+    self.assertAlmostEqual(view.sceneValue('cameraTurnNow').x(), pitch, 2)
+    view.balls = (Ball('white', 700.0, 1200.0), yellow,
+                  Ball('red', 680.0, 1100.0))
+    window.refresh()
+    view.faceCamera(0.0, -1.0)
+    self.assertHeads(window, (0.0, -1.0))
+    window.pullPressed(400.0, 300.0)
+    window.pullMoved(400.0, 300.0 + window.__pull_least__ + 110.0)
+    window.pullReleased()
+    self.wait(900)
+    self.assertTrue(self.waitUntil(lambda: window.recording().over,
+                                   60000))
+    while window.playing and not window.settingUp():
+      window.advance(0.02)
+    self.assertTrue(window.playing and window.settingUp())
+    self.assertFalse(window.resting())
+    self.assertTrue(self.waitUntil(
+      lambda: not view.sceneValue('cameraGliding'), 5000))
+    lain = {ball.name: ball for ball in window.recording().last()}
+    white, near = lain['white'], lain['red']
+    if math.hypot(yellow.x - white.x, yellow.y - white.y) < math.hypot(
+        near.x - white.x, near.y - white.y):
+      near = yellow
+    self.assertHeads(window, (near.x - white.x, near.y - white.y))
+    self.assertAlmostEqual(view.sceneValue('cameraTurnNow').x(), pitch, 2)
+    self.settle(window)
+    self.assertHeads(window, (near.x - white.x, near.y - white.y))
+    self.assertTrue(self.waitUntil(
+      lambda: not view.sceneValue('cameraGliding'), 5000))
+    window.showKegler()
+    kegle = KegleTable(view.table)
+    clear = radius + 0.5 * kegle.pinBody + radius
+    behind = Ball('white', 720.0, 2100.0)
+    for other, barred in ((Ball('yellow', 150.0, 2400.0), False),
+                          (Ball('yellow', 760.0, 2300.0), True)):
+      view.balls = (behind, other, Ball('red', 710.0, 700.0))
+      window.refresh()
+      view.faceCamera(1.0, 0.0)
+      self.assertHeads(window, (1.0, 0.0))
+      panel.powerSlider.quantity = 0.3
+      window.shoot(0.0, -1.0)
+      self.settle(window)
+      own = window.cueBall()
+      self.assertEqual(own.name, 'red')
+      self.assertLess(own.y, 500.0)
+      self.assertAlmostEqual(own.x, 710.0, 6)
+      if not barred:
+        self.assertHeads(window, (other.x - own.x, other.y - own.y))
+        self.assertGreater(self.pastPins(window, view.cameraHeading()),
+                           clear + 50.0)
+        continue
+      self.wait(50)
+      heading = view.cameraHeading()
+      self.assertAlmostEqual(self.pastPins(window, heading), clear, 1)
+      self.assertGreater(heading[0], 0.05)
+      self.assertGreater(heading[1], 0.9)
+      for ball in (behind, other):
+        self.assertLess(self.pastPins(
+          window, (ball.x - own.x, ball.y - own.y)), clear - radius)
+    window.setMode('game')
+    free = Ball('yellow', 150.0, 2400.0)
+    self.keglerInPlay(window, (behind, free, Ball('red', 710.0, 700.0)))
+    view.faceCamera(1.0, 0.0)
+    self.assertHeads(window, (1.0, 0.0))
+    panel.powerSlider.quantity = 0.3
+    window.shoot(0.0, -1.0)
+    self.settle(window)
+    match = window.match()
+    self.assertEqual((match.phase, match.current), ('play', 1))
+    self.assertFalse(match.inHand or match.layout)
+    own = window.cueBall()
+    self.assertHeads(window, (free.x - own.x, free.y - own.y))
+    view.balls = (behind, free, Ball('red', 200.0, 200.0))
+    window.refresh()
+    view.faceCamera(1.0, 0.0)
+    self.assertHeads(window, (1.0, 0.0))
+    panel.powerSlider.quantity = 1.0
+    window.shoot(-1.0, -1.0)
+    self.settle(window)
+    self.assertIn(('pocket', 'red', 'foot left'),
+                  window.recording().touchesOf())
+    self.assertTrue(window.match().inHand)
+    self.assertHeads(window, (1.0, 0.0))
+    window.close()
+
+  def run_foot_pitch(self) -> None:
+    """Where the rules turn the camera to the foot it keeps its pitch,
+    also while the view glides back from watching a stroke's shot
+    whole: a lag played by two strokes, watched whole, and the camera
+    turned to the foot as it ends, for the lag again or as the winner
+    chooses to break, comes back to the pitch the player had, facing
+    the foot (it stayed at the pitch the whole table was watched at)."""
+    window = self.openWindow()
+    window.frameTimer.stop()
+    view = window.view
+    self.assertEqual(window.match().phase, 'lag')
+    self.assertHeads(window, (0.0, -1.0))
+    window.turnAim(0.0, -40.0)
+    self.wait(50)
+    pitch = view.sceneValue('cameraTurnNow').x()
+    for back in (165.0, 160.0):
+      window.pullPressed(400.0, 300.0)
+      window.pullMoved(400.0, 300.0 + back)
+      window.pullReleased()
+    self.assertTrue(window.playing)
+    self.assertFalse(window.overhead)
+    self.assertAlmostEqual(view.sceneValue('cameraView'), 60.0, 6)
+    self.wait(900)
+    watched = view.sceneValue('cameraTurnNow').x()
+    self.assertGreater(abs(watched - pitch), 5.0)
+    window.finish()
+    if window.match().phase == 'choose':
+      window.chooseBreak(True)
+    self.assertIn(window.match().phase, ('lag', 'break'))
+    self.assertTrue(self.waitUntil(
+      lambda: not view.sceneValue('cameraGliding'), 5000))
+    self.assertHeads(window, (0.0, -1.0))
+    self.assertAlmostEqual(view.sceneValue('cameraTurnNow').x(), pitch, 2)
     window.close()
 
   def run_minimap_menu(self) -> None:
@@ -2435,18 +3035,28 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     bar, panel, view = window.toolBar, window.panel, window.view
     self.assertFalse(QSettings(*SETTINGS).contains('language'))
     menus = [action.text() for action in window.mainMenuBar.actions()]
-    self.assertEqual(menus[-2:], ['Debug', 'Language'])
+    self.assertEqual(menus[-3:], ['Debug', 'Language', 'Opponent'])
+    against = [action.text() for action in
+               window.mainMenuBar.actions()[-1].menu().actions()]
+    self.assertEqual(against, ['Another player', 'Computer: beginner',
+                               'Computer: club player',
+                               'Computer: master'])
     window.setLanguage('da')
     self.assertEqual(window.language(), 'da')
     menus = [action.text() for action in window.mainMenuBar.actions()]
     self.assertEqual(menus, ['Filer', 'Rediger', 'Vis', 'Hjælp', 'Debug',
-                             'Sprog'])
+                             'Sprog', 'Modstander'])
     names = [action.text() for action in
-             window.mainMenuBar.actions()[-1].menu().actions()]
+             window.mainMenuBar.actions()[-2].menu().actions()]
     self.assertEqual(names, ['English', 'Dansk', 'Français', '한국어',
                              'Vlaams'])
-    self.assertTrue(window.mainMenuBar.actions()[-1].menu().actions()[
+    self.assertTrue(window.mainMenuBar.actions()[-2].menu().actions()[
                       1].isChecked())
+    against = [action.text() for action in
+               window.mainMenuBar.actions()[-1].menu().actions()]
+    self.assertEqual(against, ['En anden spiller', 'Computer: begynder',
+                               'Computer: klubspiller',
+                               'Computer: mester'])
     self.assertEqual(bar.resetButton.text, 'Nyt spil')
     self.assertEqual(panel.heading, 'Kamp til 40')
     self.assertEqual(window.match().names, ('Spiller 1', 'Spiller 2'))
@@ -2488,7 +3098,7 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     english = [action.text() for action in bar.actions()]
     self.assertEqual(english[-1], 'Help')
     danish = ['Filer', 'Rediger', 'Vis', 'Hjælp', 'Debug', 'Sprog',
-              'Hjælp']
+              'Modstander', 'Hjælp']
     for language in ('da', 'fr', 'ko', 'da', 'nl-BE', 'en'):
       gc.collect()
       window.setLanguage(language)
@@ -2497,7 +3107,7 @@ class RunBilliardsWindow(BilliardsWidgetTest):
                          danish)
       kept = [action.property('englishTitle') for action in bar.actions()]
       self.assertEqual(kept, ['File', 'Edit', 'View', 'Help', None, None,
-                              'Help'])
+                              None, 'Help'])
     gc.collect()
     self.assertEqual([action.text() for action in bar.actions()], english)
     window.close()
@@ -2881,7 +3491,7 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     ask 'savedLanguage'."""
     window = self.openWindow()
     self.assertFalse(QSettings(*SETTINGS).contains('language'))
-    menu = window.mainMenuBar.actions()[-1].menu()
+    menu = window.mainMenuBar.actions()[-2].menu()
     self.assertEqual([action.text() for action in menu.actions()
                       if action.isChecked()], ['English'])
     for name, language, title in (('Dansk', 'da', '3-bande'),

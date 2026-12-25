@@ -369,6 +369,17 @@ class TestUnfolded(BilliardsTest):
     speed, spin = UNFOLDED.stateOf(Cue().rollHeight(), 0.0, 3000.0)
     self.assertAlmostEqual(spin / speed, 1.0, 6)
     self.assertLess(UNFOLDED.stateOf(-0.4, 0.0, 3000.0)[1], 0.0)
+    #  With the butt up the speed asked is the arm's power: the ball
+    #  sets off slower, as the stick's lean has it; level as before.
+    self.assertEqual(UNFOLDED.stateOf(0.2, 0.3, 3000.0, 0.0),
+                     UNFOLDED.stateOf(0.2, 0.3, 3000.0))
+    speed, spin = UNFOLDED.stateOf(0.0, 0.0, 3000.0, 60.0)
+    self.assertAlmostEqual(speed, 1500.0, 6)
+    lifted = Cue().sent(Ball('cue', 0.0, 0.0), 0.0, 1.0, 3000.0, 0.2,
+                        0.3, UNFOLDED.table.radius, 20.0)
+    speed, spin = UNFOLDED.stateOf(0.2, 0.3, 3000.0, 20.0)
+    self.assertAlmostEqual(speed, lifted.vy, 9)
+    self.assertAlmostEqual(spin, -lifted.wx * UNFOLDED.table.radius, 9)
 
   def test_half_ball(self) -> None:
     """At a half-ball hit the ball met leaves 30 degrees off the cue

@@ -173,6 +173,8 @@ WORDS = {
   'board.run': 'SERIE',
   'board.clock': 'STØDUR',
   'board.due': 'KEGLER KRÆVES',
+  'board.lag': 'TRILNING',
+  'board.cushion': 'BANDE KRÆVES',
   #  The room, over the view.
   'room.look': ('{0} {1} {2} {3} for at gå  ·  Shift for at skynde dig  '
                 '·  E inventar  ·  Esc slipper musen'),
@@ -189,6 +191,13 @@ WORDS = {
   'menu.debug': 'Debug',
   'menu.fling': 'Kast kegler',
   'menu.language': 'Sprog',
+  'menu.opponent': 'Modstander',
+  'opponent.human': 'En anden spiller',
+  'opponent.beginner': 'Computer: begynder',
+  'opponent.club': 'Computer: klubspiller',
+  'opponent.master': 'Computer: mester',
+  'player.computer': 'Computer',
+  'opponent.thinking': 'Computeren tænker: {0} %',
   'menu.File': 'Filer',
   'menu.New': 'Ny',
   'menu.Open': 'Åbn',
@@ -248,6 +257,7 @@ WORDS = {
   'hit.down': '{0} R ned',
   'hit.right': '{0} R højre',
   'hit.left': '{0} R venstre',
+  'hit.rise': 'bagenden løftet {0}°',
   'aim.ghost': ('Vendt den vej stødballen forlader ballen efter træffet: '
                 'drej udsigten for at vælge den, og spøgelset flytter til '
                 'træffet.'),
@@ -258,7 +268,8 @@ WORDS = {
   'aim.stroke': ('Hold højre knap nede og træk tilbage, den vej kameraet '
                  'vender: jo længere, jo hårdere; slip for at støde. '
                  '{0} {1} {2} {3} flytter træfpunktet imens, pilene når '
-                 'som helst.'),
+                 'som helst. R og F, eller Page Up og Page Down, løfter '
+                 'og sænker køens bagende; Home lægger køen vandret.'),
   #  The unfolded map's caption.
   'map.empty': 'Hver linje er en bande. Sigt fra stødballen for at se buen.',
   'map.working': 'Regner stødet ud på bordet...',

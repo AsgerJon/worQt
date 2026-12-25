@@ -6,6 +6,7 @@ cue sees it, the point to strike chosen on it with the mouse.
 #  Copyright (c) 2026 Asger Jon Vistisen
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt, QPointF, QSize, Signal
@@ -31,8 +32,9 @@ class PaintHitPicker(AbstractPaintOp):
   """
   PaintHitPicker subclasses 'AbstractPaintOp' and paints a 'HitPicker':
   the cue ball's face, lit from above; a dashed ring where a tip would
-  miscue; a faint mark where it rolls at once; and the point chosen, a
-  chalk blue spot.
+  miscue; a faint mark where it rolls at once, lower the more the butt
+  is lifted; the point chosen, a chalk blue spot; and, while the butt
+  is lifted, the stick's rise as an angle drawn in the corner.
   """
 
   #  Annotations
@@ -59,15 +61,31 @@ class PaintHitPicker(AbstractPaintOp):
                      QPointF(centre.x() + radius, centre.y()))
     painter.drawLine(QPointF(centre.x(), centre.y() - radius),
                      QPointF(centre.x(), centre.y() + radius))
-    roll = widget.pointOf(Cue().rollHeight(), 0.0)
+    roll = widget.pointOf(widget.rollTop(), 0.0)
     painter.setPen(QPen(widget.ringColor.Q, 1.5))
     painter.drawEllipse(roll, 3.0, 3.0)
+    if widget.rise > 0.0:
+      self._paintRise(painter)
     spot = widget.pointOf(widget.top, widget.side)
     painter.setPen(QPen(widget.spotEdgeColor.Q, 1.5))
     painter.setBrush(QBrush(widget.spotColor.Q))
     size = 0.09 * radius
     painter.drawEllipse(spot, size, size)
     return rect
+
+  def _paintRise(self, painter: WPainter) -> None:
+    """Paints the stick's rise in the widget's lower left corner, as an
+    angle is drawn: the cloth's line, and the stick's line lifted off
+    it by the rise, its butt to the left."""
+    widget = self.widget
+    arm = 0.3 * widget.faceRadius()
+    foot = QPointF(4.0 + arm, widget.height() - 5.0)
+    lean = math.radians(widget.rise)
+    painter.setPen(QPen(widget.ringColor.Q, 1.5))
+    painter.drawLine(foot, QPointF(foot.x() - arm, foot.y()))
+    painter.setPen(QPen(widget.spotColor.Q, 2.5))
+    painter.drawLine(foot, QPointF(foot.x() - arm * math.cos(lean),
+                                   foot.y() - arm * math.sin(lean)))
 
 
 class HitPicker(PaintedWidget):
@@ -77,7 +95,10 @@ class HitPicker(PaintedWidget):
   chooses the point to strike, 'top' up from the middle and 'side' to the
   right, each a share of the radius, kept where the cue would not
   miscue; 'hitChanged' tells of each change, top first. 'centre' takes
-  the middle again. The face is painted 'ballColor'.
+  the middle again. The face is painted 'ballColor'. It also holds how
+  far the stick's butt is lifted, 'rise', in degrees ('setRise',
+  'level', 'riseChanged'): the mark where the ball rolls at once moves
+  with it ('rollTop'), reckoned as the rise changes, never in a paint.
   """
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
@@ -98,6 +119,8 @@ class HitPicker(PaintedWidget):
   #  Private Variables
   __hit_top__: float = 0.0
   __hit_side__: float = 0.0
+  __hit_rise__: float = 0.0
+  __hit_roll__: float | None = None
   __hit_color__: Color | None = None
 
   #  Public Variables
@@ -107,6 +130,7 @@ class HitPicker(PaintedWidget):
   #  Virtual Variables
   top: Field[float] = Field()
   side: Field[float] = Field()
+  rise: Field[float] = Field()
   ballColor: Field[Color] = Field()
   ringColor: Field[Color] = Field()
   spotColor: Field[Color] = Field()
@@ -114,6 +138,7 @@ class HitPicker(PaintedWidget):
 
   #  Signals
   hitChanged = Signal(float, float)
+  riseChanged = Signal(float)
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   #  GETTERS  # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
@@ -130,6 +155,12 @@ class HitPicker(PaintedWidget):
     """The 'side' getter returns how far right of the middle the point
     is, a share of the radius."""
     return self.__hit_side__
+
+  @rise.GET
+  def _getRise(self, ) -> float:
+    """The 'rise' getter returns how far the stick's butt is lifted, in
+    degrees, nought for a level stick."""
+    return self.__hit_rise__
 
   @ballColor.GET
   def _getBallColor(self, ) -> Color:
@@ -243,3 +274,30 @@ class HitPicker(PaintedWidget):
   def centre(self, ) -> None:
     """The 'centre' method chooses the middle again."""
     self.setHit(0.0, 0.0)
+
+  def setRise(self, rise: float) -> None:
+    """The 'setRise' method lifts the stick's butt 'rise' degrees, from
+    nought, level, to ninety, and tells of it; a rise outside that
+    raises, as the cue refuses it."""
+    rise = float(rise)
+    if not 0.0 <= rise <= 90.0:
+      raise ValueError("a cue's 'rise' is from nought to ninety "
+                       "degrees, not %r" % (rise,))
+    if rise == self.__hit_rise__:
+      return
+    self.__hit_rise__ = rise
+    self.__hit_roll__ = None
+    self.update()
+    self.riseChanged.emit(rise)
+
+  def level(self, ) -> None:
+    """The 'level' method lays the stick level again."""
+    self.setRise(0.0)
+
+  def rollTop(self, ) -> float:
+    """The 'rollTop' method returns how far up the middle the ball is
+    struck to roll at once with the stick as it is lifted
+    ('Cue.rollHeight'), kept until the rise changes."""
+    if self.__hit_roll__ is None:
+      self.__hit_roll__ = Cue().rollHeight(self.__hit_rise__)
+    return self.__hit_roll__
