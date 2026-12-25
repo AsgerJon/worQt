@@ -193,10 +193,10 @@ WORDS = {
   'menu.language': 'Sprog',
   'menu.opponent': 'Modstander',
   'menu.opening': 'Udlæg',
-  'opening.drawn': 'Trukket blandt ni pletter, som på den koreanske tour',
+  'opening.told': 'Som på den koreanske tour: {0}',
+  'opening.drawn': 'Trukket blandt ni pletter for hver kamp',
   'opening.fixed': 'De faste pletter, rød først',
-  'opening.formation': (
-    'Udlægget er trukket til {0}: begge baller må rammes først.'),
+  'opening.formation': 'Udlægget er {0}: begge baller må rammes først.',
   'menu.balls': 'Baller',
   'balls.tour': 'Som på den koreanske tour',
   'balls.dotted': 'Seks prikker, som før',

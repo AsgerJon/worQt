@@ -192,11 +192,12 @@ WORDS = {
   'menu.language': 'Taal',
   'menu.opponent': 'Tegenstander',
   'menu.opening': 'Beginstand',
-  'opening.drawn': 'Geloot uit negen stippen, zoals op de Koreaanse tour',
+  'opening.told': 'Zoals op de Koreaanse tour: {0}',
+  'opening.drawn': 'Voor elke partij geloot uit negen stippen',
   'opening.fixed': 'De vaste stippen, rood eerst',
   'opening.formation': (
-    'De gelote beginstand is {0}: eender welke bal mag eerst '
-    'geraakt worden.'),
+    'De beginstand is {0}: eender welke bal mag eerst geraakt '
+    'worden.'),
   'menu.balls': 'Ballen',
   'balls.tour': 'Zoals op de Koreaanse tour',
   'balls.dotted': 'Zes stippen, zoals voorheen',

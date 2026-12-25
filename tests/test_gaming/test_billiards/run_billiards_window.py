@@ -1531,21 +1531,27 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     """A three-cushion game may open as the Korean tours open theirs
     (the user: "from Korean broadcasts, I have seen a frankly more
     compelling initial shot ... make that be the default"): the menu
-    'Opening' takes it and keeps it, and never told the entries take it
+    'Opening' takes it and keeps it, and never told otherwise the
+    entries take the formation the user showed from a broadcast, 2-4-8
     ('savedOpening'); a window opened bare keeps the fixed spots. Drawn,
     the balls lie as a formation of one spot of each three has them,
     the status tells its numbers, no side is offered, and the breaker
     may strike the other player's ball first, the foul it is from the
     fixed spots. The formation is kept for the match and drawn anew for
     the next; one told beforehand is laid at once; the sandbox draws at
-    each 'New game'. Keglebillard is laid out as ever."""
+    each 'New game'. Told, every match opens as the formation told,
+    2-4-8 until another is. Keglebillard is laid out as ever."""
     window = self.openWindow()
     window.frameTimer.stop()
     view, panel, table = window.view, window.panel, window.view.table
     self.assertEqual(window.opening(), 'fixed')
     self.assertIsNone(window.formation())
-    self.assertEqual(savedOpening(), 'drawn')
+    self.assertEqual(savedOpening(), 'told')
     menu = self.actionOf(window.mainMenuBar, 'Opening').menu()
+    self.assertEqual([action.text() for action in menu.actions()],
+                     ['As on the Korean tour: 2-4-8',
+                      'Drawn from nine spots for each match',
+                      'The fixed spots, red first'])
     self.assertEqual([action.text() for action in menu.actions()
                       if action.isChecked()],
                      ['The fixed spots, red first'])
@@ -1556,8 +1562,7 @@ class RunBilliardsWindow(BilliardsWidgetTest):
       window.setFormation(Formation(3, 4, 8))
     with self.assertRaises(ValueError):
       window.setOpening('scattered')
-    self.actionOf(
-      menu, 'Drawn from nine spots, as on the Korean tour').trigger()
+    self.actionOf(menu, 'Drawn from nine spots for each match').trigger()
     self.assertEqual(window.opening(), 'drawn')
     self.assertEqual(savedOpening(), 'drawn')
     self.assertEqual(QSettings(*SETTINGS).value('opening'), 'drawn')
@@ -1565,7 +1570,7 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     self.assertIn(drawn, Formation.every())
     self.assertEqual(view.balls, drawn.ballsOn(table, 'white'))
     self.assertTrue(panel.status.endswith(
-      'The opening drawn is %s: either ball may be struck first.'
+      'The opening is %s: either ball may be struck first.'
       % drawn.said()), panel.status)
     self.assertTrue(panel.spotFiveButton.isHidden())
     self.assertEqual(window.openingSpot(), 0)
@@ -1574,7 +1579,7 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     self.assertEqual(view.balls, Formation(3, 4, 8).ballsOn(table, 'white'))
     self.assertIn('3-4-8', panel.status)
     window.setLanguage('da')
-    self.assertIn('Udlægget er trukket til 3-4-8', panel.status)
+    self.assertIn('Udlægget er 3-4-8', panel.status)
     self.assertEqual(self.actionOf(window.mainMenuBar, 'Udlæg').menu(),
                      menu)
     window.setLanguage('en')
@@ -1596,6 +1601,32 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     window.shoot(yellow.x - white.x, yellow.y - white.y)
     window.finish()
     self.assertIn('2.2.03', panel.callWords)
+    self.actionOf(menu, 'As on the Korean tour: 2-4-8').trigger()
+    self.assertEqual((window.opening(), savedOpening()), ('told', 'told'))
+    for _ in range(3):
+      window.newGame()
+      window.skipLag('white')
+      self.assertEqual(window.formation(), Formation(2, 4, 8))
+      self.assertEqual(view.balls,
+                       Formation(2, 4, 8).ballsOn(table, 'white'))
+      self.assertIn('The opening is 2-4-8', panel.status)
+      self.assertTrue(panel.spotFiveButton.isHidden())
+    white, yellow, red = view.balls
+    window.shoot(yellow.x - white.x, yellow.y - white.y)
+    window.finish()
+    self.assertNotIn('2.2.03', panel.callWords)
+    window.newGame()
+    window.skipLag('yellow')
+    self.assertEqual(view.balls, Formation(2, 4, 8).ballsOn(
+      table, window.match().cueBall()))
+    window.setFormation(Formation(1, 6, 8))
+    self.assertEqual(view.balls, Formation(1, 6, 8).ballsOn(
+      table, window.match().cueBall()))
+    self.assertEqual(menu.actions()[0].text(),
+                     'As on the Korean tour: 1-6-8')
+    window.newGame()
+    window.skipLag('white')
+    self.assertEqual(window.formation(), Formation(1, 6, 8))
     window.chooseOpening('drawn')
     seen = set()
     for _ in range(12):

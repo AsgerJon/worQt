@@ -18,6 +18,14 @@ if TYPE_CHECKING:  # pragma: no cover, no mutate
 #  the breaker's ball on the head string, the other player's across the
 #  middle of the table, red on the foot string.
 ROWS = ((1, 2, 3), (4, 5, 6), (7, 8, 9))
+#  The formation the user showed from a Korean broadcast, a player about
+#  to open her match (tmp/billards_initial_shot.png, measured): the
+#  breaker's ball on the head spot, the other player's across the
+#  middle on the breaker's left, 175 mm off the middle line in the
+#  picture, red on the foot spot. The tours tell the formation of an
+#  event beforehand and draw only for their last rounds; this is the
+#  one told unless another is.
+TOLD = (2, 4, 8)
 
 
 class Formation:
@@ -46,7 +54,10 @@ class Formation:
   each three, the numbering, that a formation holds for the match, and
   that either ball may be struck first (thebilliards.kr, 2023-08, on
   the team league's '3-4-8'; a Korean player's notes on the tour's
-  rules with its pictures).
+  rules with its pictures). The user's own picture of a broadcast
+  bears the spots out: the ball beside the middle line lies 175 mm off
+  it. The tours tell an event's formation beforehand, drawing only for
+  the last rounds: 'told' is the formation of that picture, 'TOLD'.
   """
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
@@ -75,6 +86,13 @@ class Formation:
     """The 'drawn' method returns a formation drawn with 'rng', one
     spot of each three, every one of the twenty-seven as likely."""
     return cls(*(rng.choice(row) for row in ROWS))
+
+  @classmethod
+  def told(cls, ) -> Self:
+    """The 'told' method returns the formation an opening is laid as
+    where none is drawn: 'TOLD', the one the user showed from a Korean
+    broadcast."""
+    return cls(*TOLD)
 
   @classmethod
   def every(cls, ) -> tuple:

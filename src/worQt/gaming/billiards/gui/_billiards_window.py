@@ -337,9 +337,12 @@ class BilliardsWindow(MainWindow):
   __opponent_actions__: dict | None = None
   #  How a three-cushion game opens (the user: the Korean broadcasts'
   #  opening as the default): 'fixed', the FFB's spots, red first, as a
-  #  window opened by itself has it, or 'drawn' from nine spots, as the
-  #  entries set it ('savedOpening'); and the formation drawn.
+  #  window opened by itself has it; 'told', a formation of the nine
+  #  spots told beforehand, as the entries set it ('savedOpening'); or
+  #  'drawn' from the nine spots for each match. The formation told,
+  #  the one the user showed unless another is; and the one in use.
   __opening_kind__: str = 'fixed'
+  __opening_told__: Formation | None = None
   __opening_formation__: Formation | None = None
   __opening_menu__: QMenu | None = None
   __opening_actions__: dict | None = None
@@ -590,9 +593,9 @@ class BilliardsWindow(MainWindow):
 
   def _buildOpeningMenu(self, ) -> None:
     """Builds the menu 'Opening' (the user: the Korean broadcasts'
-    opening as the default): drawn from nine spots, or the fixed spots,
-    the one in use ticked; choosing one takes it and keeps it
-    ('chooseOpening')."""
+    opening as the default): the formation told, drawn from nine spots
+    for each match, or the fixed spots, the one in use ticked; choosing
+    one takes it and keeps it ('chooseOpening')."""
     menu = self.__opening_menu__ = self.mainMenuBar.addMenu('Opening')
     group = QActionGroup(menu)
     group.setExclusive(True)
@@ -710,8 +713,10 @@ class BilliardsWindow(MainWindow):
       action.setChecked(level == self.__computer_level__)
     if self.__opening_menu__ is not None:
       self.__opening_menu__.setTitle(book.said('menu.opening'))
+    told = (self.__opening_told__ or Formation.told()).said()
     for kind, action in (self.__opening_actions__ or {}).items():
-      action.setText(book.said(_OPENING_WORDS[kind]))
+      action.setText(book.said('opening.told', told) if kind == 'told'
+                     else book.said(_OPENING_WORDS[kind]))
       action.setChecked(kind == self.__opening_kind__)
     self._wordBalls()
 
@@ -881,22 +886,27 @@ class BilliardsWindow(MainWindow):
 
   def opening(self, ) -> str:
     """The 'opening' method returns how a three-cushion game opens,
-    one of 'OPENINGS': 'drawn' from nine spots as the Korean tours
-    draw it, or 'fixed', the FFB's spots."""
+    one of 'OPENINGS': 'told', a formation of the Korean tours' nine
+    spots told beforehand; 'drawn' from them for each match; or
+    'fixed', the FFB's spots."""
     return self.__opening_kind__
 
   def setOpening(self, kind: str) -> None:
     """The 'setOpening' method has three-cushion games open as
     'kind', one of 'OPENINGS' (the user: "from Korean broadcasts, I
     have seen a frankly more compelling initial shot ... make that be
-    the default"); another raises. 'drawn': before a match one spot of
-    each three is drawn for the breaker's ball, the other player's and
-    red ('Formation'), that formation opening every set of the match,
-    and the breaker may strike either ball first; the sandbox draws
-    anew at each 'New game'. 'fixed': the FFB's opening, the cue ball
-    on the side chosen, red to be struck first (2.2.03). Balls lying
-    as an opening not yet played are laid anew, the other way. It does
-    not keep the choice ('chooseOpening' does)."""
+    the default"); another raises. 'told': the balls are laid as a
+    formation of the Korean tours' nine spots told beforehand
+    ('Formation'): the one the user showed from a broadcast, 2-4-8,
+    the breaker's ball on the head spot, the other player's across the
+    middle on his left, red on the foot spot, unless another is told
+    ('setFormation'); the breaker may strike either ball first.
+    'drawn': one spot of each three is drawn before a match, that
+    formation opening every set of it, and the sandbox draws anew at
+    each 'New game'. 'fixed': the FFB's opening, the cue ball on the
+    side chosen, red to be struck first (2.2.03). Balls lying as an
+    opening not yet played are laid anew, the other way. It does not
+    keep the choice ('chooseOpening' does)."""
     if kind not in OPENINGS:
       raise ValueError('a game opens as one of %r, not %r'
                        % (OPENINGS, kind))
@@ -916,23 +926,28 @@ class BilliardsWindow(MainWindow):
     self.setOpening(kind)
 
   def formation(self, ) -> Formation | None:
-    """The 'formation' method returns the opening drawn for the match,
-    or for the sandbox; none under the fixed spots, in keglebillard,
-    or before one is drawn."""
+    """The 'formation' method returns the formation the balls are
+    laid as when a three-cushion game opens: the one told, or the one
+    drawn for the match or for the sandbox; none under the fixed
+    spots, in keglebillard, or before an opening is laid."""
     return self.__opening_formation__
 
   def setFormation(self, formation: Formation) -> None:
-    """The 'setFormation' method has the openings to come in the
-    match under way, or in the sandbox until its next 'New game', be
-    'formation', as a tournament's director tells one instead of
-    drawing it; balls lying as an opening not yet played are laid so
-    at once. A new match draws anew. Under the fixed spots it raises:
-    there is nothing drawn."""
-    if self.__opening_kind__ != 'drawn':
-      raise ValueError('a formation is for the opening drawn, not the '
-                       'fixed spots')
+    """The 'setFormation' method has the openings to come be
+    'formation', as a tournament's director tells one; balls lying as
+    an opening not yet played are laid so at once. Where the opening
+    is told it is the formation told from now on; where it is drawn,
+    it holds for the match under way, or in the sandbox until its next
+    'New game', and a new match draws anew. Under the fixed spots it
+    raises: no formation is laid there."""
+    if self.__opening_kind__ == 'fixed':
+      raise ValueError('a formation is for an opening told or drawn, '
+                       'not the fixed spots')
     lies = self._liesAsOpening()
+    if self.__opening_kind__ == 'told':
+      self.__opening_told__ = formation
     self.__opening_formation__ = formation
+    self._wordMenus()
     self._layOpeningAnew(lies)
 
   def ballDesign(self, ) -> BallDesign:
@@ -1016,7 +1031,7 @@ class BilliardsWindow(MainWindow):
       return self.match().needsOpening() and self.__shot_record__ is None
     if self.panel.cueName not in ('white', 'yellow'):
       return False
-    if self.__opening_kind__ == 'drawn':
+    if self.__opening_kind__ != 'fixed':
       formation = self.__opening_formation__
       return formation is not None and self.view.balls == (
         formation.ballsOn(self.view.table, self.panel.cueName))
@@ -1035,11 +1050,16 @@ class BilliardsWindow(MainWindow):
 
   def _openingBalls(self, cue: str) -> tuple[Ball, ...]:
     """Returns the balls as a three-cushion game opens for the breaker
-    playing 'cue': the formation drawn, one drawn now if none is, or
-    the fixed spots, the cue ball on the side last chosen."""
+    playing 'cue': the formation in use, which is the one told, or one
+    drawn now if none is yet; or the fixed spots, the cue ball on the
+    side last chosen."""
     table = self.view.table
-    if self.__opening_kind__ != 'drawn' or cue not in ('white', 'yellow'):
+    if self.__opening_kind__ == 'fixed' or cue not in ('white', 'yellow'):
       return table.openingFor(cue, self.__opening_spot__)
+    if self.__opening_formation__ is None and (
+        self.__opening_kind__ == 'told'):
+      self.__opening_formation__ = (self.__opening_told__
+                                    or Formation.told())
     if self.__opening_formation__ is None:
       self.__opening_formation__ = Formation.drawn(random.SystemRandom())
     return self.__opening_formation__.ballsOn(table, cue)
@@ -1047,17 +1067,17 @@ class BilliardsWindow(MainWindow):
   def _redFirst(self, ) -> bool:
     """Tells whether the next shot is a break that must meet red
     first: a three-cushion game's shot from the fixed opening (FFB
-    2.2.03). From an opening drawn either ball may be struck first, as
-    the Korean tours have it."""
+    2.2.03). From a formation, told or drawn, either ball may be
+    struck first, as the Korean tours have it."""
     if self.__window_mode__ != 'game' or self.isKegler():
       return False
     return self.match().needsOpening() and (
       self.__opening_kind__ == 'fixed')
 
   def _formationWords(self, ) -> str:
-    """Returns what is said of the opening drawn while the balls lie
-    as it has them, not yet played: its numbers, and that either ball
-    may be struck first; nothing else."""
+    """Returns what is said of the formation while the balls lie as
+    it has them, not yet played: its numbers, and that either ball may
+    be struck first; nothing else."""
     formation = self.__opening_formation__
     if formation is None or not self._liesAsOpening():
       return ''
@@ -4054,11 +4074,13 @@ _OPPONENT_WORDS = {'': 'opponent.human', 'beginner': 'opponent.beginner',
                    'club': 'opponent.club', 'master': 'opponent.master'}
 
 
-#  How a three-cushion game may open: drawn from nine spots, as the
-#  Korean tours draw it, or the FFB's fixed spots; and the phrase that
-#  names each in the menu 'Opening'.
-OPENINGS = ('drawn', 'fixed')
-_OPENING_WORDS = {'drawn': 'opening.drawn', 'fixed': 'opening.fixed'}
+#  How a three-cushion game may open: as a formation of the Korean
+#  tours' nine spots told beforehand, as one drawn for each match, or
+#  from the FFB's fixed spots; and the phrase that names each in the
+#  menu 'Opening'.
+OPENINGS = ('told', 'drawn', 'fixed')
+_OPENING_WORDS = {'told': 'opening.told', 'drawn': 'opening.drawn',
+                  'fixed': 'opening.fixed'}
 #  The menu 'Balls': the phrase each kind of mark, each size, each
 #  shape and each ball's own colour goes by; how many marks a ball may
 #  be given; a mark's length in mm at each size, by kind (a circle's
@@ -4128,10 +4150,11 @@ def _sized(design: BallDesign, size: int, shape: int) -> BallDesign:
 def savedOpening() -> str:
   """Returns how the billiards were last told to open a three-cushion
   game, kept by 'BilliardsWindow.chooseOpening': 'fixed', the FFB's
-  spots, or, as when never told, 'drawn' from nine spots as the Korean
-  tours draw it (the user: "make that be the default")."""
+  spots, 'drawn' from the Korean tours' nine spots, or, as when never
+  told, 'told', the formation the user showed from a Korean broadcast
+  (the user: "make that be the default")."""
   saved = QSettings(*_SETTINGS).value('opening', '')
-  return str(saved) if saved in OPENINGS else 'drawn'
+  return str(saved) if saved in OPENINGS else 'told'
 
 
 def savedBallDesign() -> BallDesign:

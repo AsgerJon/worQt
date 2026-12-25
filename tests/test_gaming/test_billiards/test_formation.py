@@ -61,6 +61,19 @@ class TestFormation(BilliardsTest):
     self.assertEqual(Formation(3, 4, 8).said(), '3-4-8')
     self.assertEqual(Formation(3, 4, 8).numbers(), (3, 4, 8))
 
+  def test_told(self) -> None:
+    """The formation told where none is drawn is the one the user
+    showed from a Korean broadcast: the breaker's ball on the head
+    spot, the other player's across the middle on the breaker's left,
+    the table's larger 'x', red on the foot spot; no three on a line."""
+    told = Formation.told()
+    self.assertEqual(told, Formation(2, 4, 8))
+    white, yellow, red = told.ballsOn(TABLE, 'white')
+    self.assertEqual((white.x, white.y), TABLE.headSpot())
+    self.assertEqual((yellow.x, yellow.y),
+                     (0.5 * WIDTH + APART, 0.5 * LENGTH))
+    self.assertEqual((red.x, red.y), TABLE.footSpot())
+
   def test_drawn(self) -> None:
     """A draw is one of the twenty-seven, each as likely, and the same
     again from the same seed."""

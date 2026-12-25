@@ -201,12 +201,12 @@ WORDS = {
   'menu.language': 'Langue',
   'menu.opponent': 'Adversaire',
   'menu.opening': 'Position de départ',
-  'opening.drawn': ('Tirée au sort parmi neuf mouches, comme sur le circuit '
-    'coréen'),
+  'opening.told': 'Comme sur le circuit coréen : {0}',
+  'opening.drawn': 'Tirée au sort parmi neuf mouches à chaque match',
   'opening.fixed': "Les mouches fixes, la rouge d'abord",
   'opening.formation': (
-    "Position tirée au sort : {0}. On peut jouer l'une ou "
-    "l'autre bille en premier."),
+    "Position de départ : {0}. On peut jouer l'une ou l'autre "
+    'bille en premier.'),
   'menu.balls': 'Billes',
   'balls.tour': 'Comme sur le circuit coréen',
   'balls.dotted': 'Six points, comme avant',

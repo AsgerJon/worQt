@@ -193,10 +193,11 @@ WORDS = {
   'menu.language': 'Language',
   'menu.opponent': 'Opponent',
   'menu.opening': 'Opening',
-  'opening.drawn': 'Drawn from nine spots, as on the Korean tour',
+  'opening.told': 'As on the Korean tour: {0}',
+  'opening.drawn': 'Drawn from nine spots for each match',
   'opening.fixed': 'The fixed spots, red first',
   'opening.formation': (
-    'The opening drawn is {0}: either ball may be struck first.'),
+    'The opening is {0}: either ball may be struck first.'),
   'menu.balls': 'Balls',
   'balls.tour': 'As on the Korean tour',
   'balls.dotted': 'Six dots, as before',
