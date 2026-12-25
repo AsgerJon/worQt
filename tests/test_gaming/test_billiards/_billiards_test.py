@@ -65,16 +65,23 @@ def rolledOn(motion: Motion, balls: tuple[Ball, ...]) -> tuple:
 #  measured 0.14, it scores from 1.1 to 1.35 (missing at 1.0 by 643 mm,
 #  running from the foot straight up to the head): this is the middle.
 BREAK_AIM = 1.2
+#  The same break as the window plays it since the cue respects the
+#  cushions: the stick lies over the head rail behind the cue ball, its
+#  butt lifted 1.1 degrees ('Clearance'), and the left side bends the
+#  ball's way some 7 mm by the red. So lifted it misses at 1.2 and
+#  scores from 1.325 to 1.675 at the least: this is the middle.
+LIFTED_BREAK_AIM = 1.5
 
 
-def breakAim(white: Ball, red: Ball, radius: float) -> tuple[float, float]:
+def breakAim(white: Ball, red: Ball, radius: float,
+             off: float = BREAK_AIM) -> tuple[float, float]:
   """The 'breakAim' function returns the way 'white' is aimed in the
-  user's first break: past the red's right, 'BREAK_AIM' of a radius
-  from its middle, the way not of length one."""
+  user's first break: past the red's right, 'off' of a radius from its
+  middle, 'BREAK_AIM' if not given, the way not of length one."""
   dx, dy = red.x - white.x, red.y - white.y
   apart = math.hypot(dx, dy)
-  return (red.x + dy / apart * radius * BREAK_AIM - white.x,
-          red.y - dx / apart * radius * BREAK_AIM - white.y)
+  return (red.x + dy / apart * radius * off - white.x,
+          red.y - dx / apart * radius * off - white.y)
 
 
 def firstBreak() -> tuple[Ball, Ball, Ball]:

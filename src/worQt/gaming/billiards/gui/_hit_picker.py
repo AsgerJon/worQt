@@ -34,7 +34,8 @@ class PaintHitPicker(AbstractPaintOp):
   the cue ball's face, lit from above; a dashed ring where a tip would
   miscue; a faint mark where it rolls at once, lower the more the butt
   is lifted; the point chosen, a chalk blue spot; and, while the butt
-  is lifted, the stick's rise as an angle drawn in the corner.
+  is lifted, the stick's rise as an angle drawn in the corner, the part
+  of it a cushion behind the ball forces filled in under it.
   """
 
   #  Annotations
@@ -76,11 +77,21 @@ class PaintHitPicker(AbstractPaintOp):
   def _paintRise(self, painter: WPainter) -> None:
     """Paints the stick's rise in the widget's lower left corner, as an
     angle is drawn: the cloth's line, and the stick's line lifted off
-    it by the rise, its butt to the left."""
+    it by the rise, its butt to the left; under it, filled in, the
+    angle a cushion behind the ball takes up, which the stick cannot
+    lie in ('least')."""
     widget = self.widget
     arm = 0.3 * widget.faceRadius()
     foot = QPointF(4.0 + arm, widget.height() - 5.0)
     lean = math.radians(widget.rise)
+    if widget.least > 0.0:
+      barred = math.radians(widget.least)
+      painter.setPen(Qt.PenStyle.NoPen)
+      painter.setBrush(QBrush(widget.ringColor.Q))
+      painter.drawPolygon([foot, QPointF(foot.x() - arm, foot.y()),
+                           QPointF(foot.x() - arm * math.cos(barred),
+                                   foot.y() - arm * math.sin(barred))])
+      painter.setBrush(Qt.BrushStyle.NoBrush)
     painter.setPen(QPen(widget.ringColor.Q, 1.5))
     painter.drawLine(foot, QPointF(foot.x() - arm, foot.y()))
     painter.setPen(QPen(widget.spotColor.Q, 2.5))
@@ -96,8 +107,12 @@ class HitPicker(PaintedWidget):
   right, each a share of the radius, kept where the cue would not
   miscue; 'hitChanged' tells of each change, top first. 'centre' takes
   the middle again. The face is painted 'ballColor'. It also holds how
-  far the stick's butt is lifted, 'rise', in degrees ('setRise',
-  'level', 'riseChanged'): the mark where the ball rolls at once moves
+  far the stick's butt is lifted, 'rise', in degrees: as far as the
+  player lifted it, 'lifted' ('setRise', 'level'), and never less than
+  a cushion behind the ball makes it, 'least' ('setLeast', told by
+  whoever knows the table: the lower the point, the more); 'forced'
+  tells that the cushion is what holds it up. 'riseChanged' tells of
+  each change of 'rise'. The mark where the ball rolls at once moves
   with it ('rollTop'), reckoned as the rise changes, never in a paint.
   """
 
@@ -120,6 +135,7 @@ class HitPicker(PaintedWidget):
   __hit_top__: float = 0.0
   __hit_side__: float = 0.0
   __hit_rise__: float = 0.0
+  __hit_least__: float = 0.0
   __hit_roll__: float | None = None
   __hit_color__: Color | None = None
 
@@ -131,6 +147,9 @@ class HitPicker(PaintedWidget):
   top: Field[float] = Field()
   side: Field[float] = Field()
   rise: Field[float] = Field()
+  lifted: Field[float] = Field()
+  least: Field[float] = Field()
+  forced: Field[bool] = Field()
   ballColor: Field[Color] = Field()
   ringColor: Field[Color] = Field()
   spotColor: Field[Color] = Field()
@@ -159,8 +178,28 @@ class HitPicker(PaintedWidget):
   @rise.GET
   def _getRise(self, ) -> float:
     """The 'rise' getter returns how far the stick's butt is lifted, in
-    degrees, nought for a level stick."""
+    degrees, nought for a level stick: as far as the player lifted it,
+    and no less than a cushion behind the ball makes it."""
+    return max(self.__hit_rise__, self.__hit_least__)
+
+  @lifted.GET
+  def _getLifted(self, ) -> float:
+    """The 'lifted' getter returns how far the player lifted the
+    stick's butt, in degrees, whatever a cushion makes of it."""
     return self.__hit_rise__
+
+  @least.GET
+  def _getLeast(self, ) -> float:
+    """The 'least' getter returns how far a cushion behind the ball
+    makes the stick's butt be lifted, in degrees, nought where a level
+    stick passes."""
+    return self.__hit_least__
+
+  @forced.GET
+  def _getForced(self, ) -> bool:
+    """The 'forced' getter tells whether a cushion is what holds the
+    stick's butt up: lifted further than the player lifted it."""
+    return self.__hit_least__ > self.__hit_rise__
 
   @ballColor.GET
   def _getBallColor(self, ) -> Color:
@@ -276,28 +315,57 @@ class HitPicker(PaintedWidget):
     self.setHit(0.0, 0.0)
 
   def setRise(self, rise: float) -> None:
-    """The 'setRise' method lifts the stick's butt 'rise' degrees, from
-    nought, level, to ninety, and tells of it; a rise outside that
-    raises, as the cue refuses it."""
-    rise = float(rise)
-    if not 0.0 <= rise <= 90.0:
-      raise ValueError("a cue's 'rise' is from nought to ninety "
-                       "degrees, not %r" % (rise,))
-    if rise == self.__hit_rise__:
-      return
-    self.__hit_rise__ = rise
-    self.__hit_roll__ = None
-    self.update()
-    self.riseChanged.emit(rise)
+    """The 'setRise' method has the player lift the stick's butt
+    'rise' degrees, from nought, level, to ninety, and tells of it if
+    the stick's rise changes, which a cushion may hold higher
+    ('least'); a rise outside that raises, as the cue refuses it."""
+    self._lay(_degrees(rise), self.__hit_least__)
+
+  def setLeast(self, least: float) -> None:
+    """The 'setLeast' method tells how far a cushion behind the ball
+    makes the stick's butt be lifted, 'least' degrees, nought where a
+    level stick passes, and tells of it if the stick's rise changes; a
+    rise outside nought to ninety raises."""
+    self._lay(self.__hit_rise__, _degrees(least))
 
   def level(self, ) -> None:
-    """The 'level' method lays the stick level again."""
+    """The 'level' method lays the stick level again, as level as a
+    cushion behind the ball lets it lie."""
     self.setRise(0.0)
 
   def rollTop(self, ) -> float:
     """The 'rollTop' method returns how far up the middle the ball is
     struck to roll at once with the stick as it is lifted
-    ('Cue.rollHeight'), kept until the rise changes."""
+    ('Cue.rollHeight'), kept until the rise changes; reckoned at the
+    rise to the nearest whole degree, near enough for a mark and no
+    new reckoning for every tenth a cushion lifts the stick."""
     if self.__hit_roll__ is None:
-      self.__hit_roll__ = Cue().rollHeight(self.__hit_rise__)
+      self.__hit_roll__ = Cue().rollHeight(float(round(self.rise)))
     return self.__hit_roll__
+
+  # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+  #  PRIVATE METHODS  # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+  # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+
+  def _lay(self, lifted: float, least: float) -> None:
+    """Keeps how far the player lifted the stick's butt and how far a
+    cushion makes it be lifted, and tells of the stick's rise if it
+    changed."""
+    if (lifted, least) == (self.__hit_rise__, self.__hit_least__):
+      return
+    before = self.rise
+    self.__hit_rise__, self.__hit_least__ = lifted, least
+    self.update()
+    if self.rise != before:
+      self.__hit_roll__ = None
+      self.riseChanged.emit(self.rise)
+
+
+def _degrees(rise: float) -> float:
+  """Returns 'rise' as the degrees a stick's butt is lifted; raises
+  outside nought to ninety, as the cue refuses it."""
+  rise = float(rise)
+  if not 0.0 <= rise <= 90.0:
+    raise ValueError("a cue's 'rise' is from nought to ninety "
+                     "degrees, not %r" % (rise,))
+  return rise

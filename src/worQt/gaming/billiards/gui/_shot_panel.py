@@ -513,6 +513,15 @@ class ShotPanel(PaintedWidget):
       return self.__ball_colors__['white']
     return self.__ball_colors__[name]
 
+  def setBallColors(self, colours: dict) -> None:
+    """The 'setBallColors' method has the panel show the balls in
+    'colours', each by its name a 'Color' (the user: the balls' own
+    colours to choose): the face of the point struck is the cue
+    ball's."""
+    self.__ball_colors__ = {**self.__ball_colors__, **colours}
+    self.picker.ballColor = self.colourOf(self.__cue_name__)
+    self.update()
+
   def setKegler(self, kegler: bool) -> None:
     """The 'setKegler' method has the panel speak of keglebillard's
     balls, two whites, one marked, and of who lays out after the lag,
@@ -702,7 +711,8 @@ class ShotPanel(PaintedWidget):
     book = self.__panel_book__
     share, comma = book.number(0.0, 2), book.said('join.comma')
     texts = [book.said('hit.middle')]
-    lifted = book.said('hit.rise', book.number(88.0, 0))
+    lifted = max((book.said(key, book.number(88.8, 1))
+                  for key in ('hit.rise', 'hit.cushion')), key=len)
     for tall in ('hit.up', 'hit.down'):
       for wide in ('hit.right', 'hit.left'):
         texts.append(comma.join((book.said(tall, share),
@@ -788,11 +798,9 @@ class ShotPanel(PaintedWidget):
     """The 'hitWords' method says the point struck: how far up or down
     and right or left of the middle, a share of the radius, written as
     the language writes a number ('Phrasebook.number'); and, while the
-    stick's butt is lifted, by how many degrees."""
+    stick's butt is lifted, by how many degrees ('riseWords')."""
     top, side, book = self.top, self.side, self.__panel_book__
-    rise = self.rise
-    lifted = [book.said('hit.rise', book.number(rise, 0))] if (
-      rise > 0.0) else []
+    lifted = [self.riseWords()] if self.rise > 0.0 else []
     if abs(top) < 0.005 and abs(side) < 0.005:
       return book.said('join.comma').join(
         [book.said('hit.middle')] + lifted)
@@ -804,6 +812,19 @@ class ShotPanel(PaintedWidget):
       way = 'hit.right' if side > 0.0 else 'hit.left'
       parts.append(book.said(way, book.number(abs(side), 2)))
     return book.said('join.comma').join(parts + lifted)
+
+  def riseWords(self, ) -> str:
+    """The 'riseWords' method says how far the stick's butt is lifted,
+    in the language spoken: by how many degrees, a tenth told where it
+    is no whole number, and, where a cushion behind the ball is what
+    holds it up ('HitPicker.forced'), that it is lifted over the
+    cushion; nothing while the stick is level."""
+    rise, book = self.rise, self.__panel_book__
+    if not rise > 0.0:
+      return ''
+    places = 0 if rise == round(rise) else 1
+    key = 'hit.cushion' if self.picker.forced else 'hit.rise'
+    return book.said(key, book.number(rise, places))
 
   def aimWords(self, ) -> str:
     """The 'aimWords' method says how the shot is aimed, or what a mark

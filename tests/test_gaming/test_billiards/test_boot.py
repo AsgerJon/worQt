@@ -42,12 +42,16 @@ def standIn(log: list) -> ModuleType:
   """A stand-in for the billiards' gui, no Qt in it: its 'BilliardsApp'
   a context whose window keeps what is asked of it in 'log' and whose
   event loop, run as the context is left, ends with 'LOOPED'; its
-  'savedLanguage' saying 'xx' and its 'savedOpponent' 'yy'."""
+  'savedLanguage' saying 'xx', its 'savedOpponent' 'yy', its
+  'savedOpening' 'zz' and its 'savedBallDesign' 'ww'."""
   window = SimpleNamespace()
   window.show = lambda: log.append('show')
   window.showMaximized = lambda: log.append('showMaximized')
   window.setLanguage = lambda code: log.append('setLanguage %s' % code)
   window.setOpponent = lambda level: log.append('setOpponent %s' % level)
+  window.setOpening = lambda kind: log.append('setOpening %s' % kind)
+  window.setBallDesign = lambda design: log.append('setBallDesign %s'
+                                                   % design)
   window.enterRoom = lambda: log.append('enterRoom')
 
   @contextmanager
@@ -63,6 +67,8 @@ def standIn(log: list) -> ModuleType:
   module.BilliardsApp = application
   module.savedLanguage = lambda: 'xx'
   module.savedOpponent = lambda: 'yy'
+  module.savedOpening = lambda: 'zz'
+  module.savedBallDesign = lambda: 'ww'
   return module
 
 
@@ -111,8 +117,8 @@ class TestBoot(BilliardsTest):
     event loop runs; its exit code comes back.
     Nothing fills the screen unasked. 'mainBilliards' opens it so."""
     self.assertEqual(_runs.billiardsShow(), LOOPED)
-    opening = ['show', 'setLanguage xx', 'setOpponent yy', 'enterRoom',
-               'loop']
+    opening = ['show', 'setLanguage xx', 'setOpponent yy',
+               'setOpening zz', 'setBallDesign ww', 'enterRoom', 'loop']
     self.assertEqual(self.__boot_log__, opening)
     self.assertEqual(_runs.mainBilliards(), LOOPED)
     self.assertEqual(self.__boot_log__, opening + opening)
@@ -130,13 +136,15 @@ class TestBoot(BilliardsTest):
 
     self.assertEqual(_runs.billiardsShow(True, opened), LOOPED)
     self.assertEqual(log, ['show', 'showMaximized', 'setLanguage xx',
-                           'setOpponent yy', 'enterRoom', 'opened',
+                           'setOpponent yy', 'setOpening zz',
+                           'setBallDesign ww', 'enterRoom', 'opened',
                            'loop'])
     self.assertEqual(len(handed), 1)
     self.assertEqual(handed[0].returnCode, LOOPED)
     log.clear()
     self.assertEqual(_runs.billiardsShow(False, opened), LOOPED)
     self.assertEqual(log, ['show', 'setLanguage xx', 'setOpponent yy',
+                           'setOpening zz', 'setBallDesign ww',
                            'enterRoom', 'opened', 'loop'])
 
   def test_entry(self) -> None:

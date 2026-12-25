@@ -22,6 +22,7 @@ more than it has.
 #  Copyright (c) 2026 Asger Jon Vistisen
 from __future__ import annotations
 
+import math
 import tempfile
 from pathlib import Path
 
@@ -220,7 +221,11 @@ class RunBilliardsPanel(BilliardsWidgetTest):
     needs, wrapped across the panel, in the middle and off it; nothing
     below moves as the point does (the power is clicked more often than
     read); and its numbers are written as the language writes them, a
-    comma before the decimals in Danish, French and Flemish."""
+    comma before the decimals in Danish, French and Flemish. Where a
+    cushion holds the stick's butt up the words say so, to a tenth of a
+    degree, in the room they have; lifted further by the player they
+    say the rise alone; and the picker fills in the angle the cushion
+    takes up, in its corner."""
     for language in LANGUAGES:
       panel = panelOf(language, False)
       panel.setControlsLive(True)
@@ -240,6 +245,49 @@ class RunBilliardsPanel(BilliardsWidgetTest):
       self.assertIn('0%s25' % mark, words)
       self.assertEqual(words.count(mark), 3 if mark == ',' else 2, words)
       self.assertEqual(panel.phrasebook().number(0.25, 2), '0%s25' % mark)
+      picker, book = panel.picker, panel.phrasebook()
+      self.assertEqual(panel.riseWords(), '')
+      picker.setLeast(25.8)
+      self.assertTrue(picker.forced)
+      self.assertEqual((panel.rise, picker.lifted), (25.8, 0.0))
+      self.assertEqual(panel.riseWords(),
+                       book.said('hit.cushion', '25%s8' % mark))
+      forced = panel.hitWords()
+      self.assertTrue(forced.endswith(panel.riseWords()), forced)
+      box = panel.font.metrics.boundingRect(0, 0, across, 100000, WRAP,
+                                            forced)
+      self.assertLessEqual(box.height(), room, language)
+      self.assertLessEqual(box.width(), across, language)
+      self.assertEqual(panel.places(), places, language)
+      picker.setRise(30.0)
+      self.assertFalse(picker.forced)
+      self.assertEqual((panel.rise, picker.least), (30.0, 25.8))
+      self.assertEqual(panel.riseWords(), book.said('hit.rise', '30'))
+      picker.level()
+      self.assertEqual(panel.rise, 25.8)
+    picker = panelOf('en', False).picker
+    picker.resize(180, 180)
+    arm = 0.3 * picker.faceRadius()
+    lean = math.radians(10.0)
+    x = int(4.0 + arm - 0.6 * arm * math.cos(lean))
+    y = int(picker.height() - 5.0 - 0.6 * arm * math.sin(lean))
+    ground = QWidget.grab(picker).toImage().pixelColor(x, y).name()
+    self.assertNotEqual(ground, picker.ringColor.Q.name())
+    picker.setLeast(25.8)
+    filled = QWidget.grab(picker).toImage().pixelColor(x, y).name()
+    self.assertEqual(filled, picker.ringColor.Q.name())
+    spied = []
+    picker.riseChanged.connect(spied.append)
+    picker.setRise(10.0)
+    self.assertEqual(spied, [])
+    picker.setRise(40.0)
+    picker.setLeast(0.0)
+    picker.setRise(0.0)
+    self.assertEqual(spied, [40.0, 0.0])
+    with self.assertRaises(ValueError):
+      picker.setLeast(-1.0)
+    with self.assertRaises(ValueError):
+      picker.setLeast(91.0)
 
   def run_least_height(self) -> None:
     """The panel is never allowed smaller than what it shows needs:

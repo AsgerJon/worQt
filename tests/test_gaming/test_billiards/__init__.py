@@ -11,11 +11,13 @@ from __future__ import annotations
 from ._billiards_test import BilliardsTest, BilliardsWidgetTest
 from ._billiards_test import BREAK_AIM, aroundContact, ballAt, breakAim
 from ._billiards_test import firstBreak, rolledOn, throughThePins
+from ._billiards_test import LIFTED_BREAK_AIM
 
 __all__ = (
   'BilliardsTest',
   'BilliardsWidgetTest',
   'BREAK_AIM',
+  'LIFTED_BREAK_AIM',
   'breakAim',
   'aroundContact',
   'ballAt',

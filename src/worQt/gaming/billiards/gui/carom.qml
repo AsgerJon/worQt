@@ -64,12 +64,28 @@ Item {
   property real tableLength: 2840
   property real tableWidth: 1420
   property real ballRadius: 30.75
-  //  The dots black and clear (the user); a dot's radius, mm.
-  property real dotRadius: 3.75
-  property color dotBlack: "#0e0e0e"
-  //  Keglebillard's marked white: white, its black dots its mark (the
+  //  How the balls look (the user: marks and colours to choose;
+  //  'BallDesign', pushed by 'TableView.setBallDesign'): 'dotCount'
+  //  marks a ball, each 'dotLong' by 'dotWide' mm from its middle
+  //  along the surface, its corners rounded 'dotRound' mm, each long
+  //  side turned 'dotTwist' radians from the one before, of
+  //  'dotShade'; the balls' own colours, and what each is drawn with
+  //  where it is flat, a trail, a halo. ('mark' is the ghost ball's.)
+  property int dotCount: 6
+  property real dotLong: 13
+  property real dotWide: 2.5
+  property real dotRound: 2.5
+  property real dotTwist: 1.0471975511965976
+  property color dotShade: "#0e0e0e"
+  property color whiteBody: "#f2ecd9"
+  property color yellowBody: "#f5b21b"
+  property color redBody: "#c4141b"
+  property color whiteTint: "#f2ecd9"
+  property color yellowTint: "#f5b21b"
+  property color redTint: "#e0262d"
+  //  Keglebillard's marked white: white, its marks its mark (the
   //  user); its trail and halo a pale grey to tell it from the white.
-  readonly property color markedTint: kegler ? "#cfcfcf" : "#f5b21b"
+  readonly property color markedTint: kegler ? "#cfcfcf" : root.yellowTint
   property real noseHeight: 37
   property real cushionDepth: 50
   property real cushionTop: 45
@@ -219,8 +235,13 @@ Item {
   //  Each ball's trench, its tint and how clear, on the cloth (the user:
   //  white too faint at 0.3 and still at 0.55, red too dark at 0.3, right
   //  lightened at 0.4): white nearly solid, red lightened, its own red.
+  //  A ball given another colour has its trench a lighter one of it.
   readonly property var trenchTints: ({
-    "white": "#ffffff", "yellow": root.markedTint, "red": "#ff5c5c"
+    "white": Qt.colorEqual(root.whiteBody, "#f2ecd9")
+             ? "#ffffff" : Qt.lighter(root.whiteTint, 1.25),
+    "yellow": root.markedTint,
+    "red": Qt.colorEqual(root.redBody, "#c4141b")
+           ? "#ff5c5c" : Qt.lighter(root.redTint, 1.3)
   })
   readonly property var trenchOpacities: ({
     "white": 0.85, "yellow": 0.7, "red": 0.4
@@ -242,7 +263,8 @@ Item {
   property real handLength: 700
   property real handWidth: 240
   property var ballTints: ({
-    "white": "#f2ecd9", "yellow": root.markedTint, "red": "#e0262d"
+    "white": root.whiteTint, "yellow": root.markedTint,
+    "red": root.redTint
   })
   readonly property vector3d cameraForward: camera.forward
   readonly property real overheadHeight: 12000
@@ -738,7 +760,9 @@ Item {
   component Ball: Model {
     id: ball
     property color body
-    property color spot
+    //  Whether the ball carries the marks: keglebillard's plain white
+    //  carries none.
+    property bool marked: true
     source: "#Sphere"
     pickable: true
     scale: Qt.vector3d(root.ballScale, root.ballScale, root.ballScale)
@@ -747,8 +771,12 @@ Item {
       vertexShader: "ball.vert"
       fragmentShader: "ball.frag"
       property vector3d bodyColor: root.linear(ball.body)
-      property vector3d dotColor: root.linear(ball.spot)
-      property real dotSize: root.dotRadius / root.ballRadius
+      property vector3d dotColor: root.linear(root.dotShade)
+      property int markCount: ball.marked ? root.dotCount : 0
+      property real markLong: root.dotLong / root.ballRadius
+      property real markWide: root.dotWide / root.ballRadius
+      property real markRound: root.dotRound / root.ballRadius
+      property real markTwist: root.dotTwist
       property vector3d bounceColor: root.linear(root.clothBounce)
       property real bounceStrength: 0.45
     }
@@ -1492,20 +1520,18 @@ Item {
     Ball {
       position: root.whitePlace
       rotation: root.whiteTurn
-      body: "#f2ecd9"
-      spot: root.kegler ? "#f2ecd9" : root.dotBlack
+      body: root.whiteBody
+      marked: !root.kegler
     }
     Ball {
       position: root.yellowPlace
       rotation: root.yellowTurn
-      body: root.kegler ? "#f2ecd9" : "#f5b21b"
-      spot: root.dotBlack
+      body: root.kegler ? root.whiteBody : root.yellowBody
     }
     Ball {
       position: root.redPlace
       rotation: root.redTurn
-      body: "#c4141b"
-      spot: root.dotBlack
+      body: root.redBody
     }
 
     //  The mark: a ghost of the cue ball, clear, where it must be.
@@ -1730,9 +1756,9 @@ Item {
       //  colour, the diamonds large, crosshairs under what the camera
       //  looks from (no view cone: the user).
       Node {
-        Halo { position: root.whitePlace; tint: "#f2ecd9" }
+        Halo { position: root.whitePlace; tint: root.whiteTint }
         Halo { position: root.yellowPlace; tint: root.markedTint }
-        Halo { position: root.redPlace; tint: "#e0262d" }
+        Halo { position: root.redPlace; tint: root.redTint }
         Repeater3D {
           model: root.diamondPlaces
           delegate: Diamond {

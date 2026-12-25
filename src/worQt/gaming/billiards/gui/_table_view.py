@@ -24,10 +24,12 @@ from worktoy.desc import AttriBox, Field
 from worktoy.dispatch import overload
 
 from ....widgets import WidgetMixin
-from .. import Ball, CaromTable, KeglePin, KegleTable, Turn, latheMesh
+from .. import Ball, BallDesign, CaromTable, KeglePin, KegleTable, Turn
+from .. import latheMesh
 from .. import ribbonMesh, trenchMesh
 from .._table_shapes import APRON_DEPTH, APRON_INSET, RAIL_DEPTH
 from .._table_shapes import CUE_BUTT, CUE_FERRULE, CUE_SHAFT, CUE_TIP
+from .._ball_design import TWIST
 from .._phrasebook import ENGLISH, Phrasebook
 from .._table_shapes import kegleMeshes, tableMeshes
 from ._hand_picture import HAND_LENGTH, HAND_WIDTH, cuePicture
@@ -120,8 +122,7 @@ class TableView(QQuickWidget, WidgetMixin):
   __trail_widths__ = {True: (24.0, 3.0), False: (12.0, 2.0)}
   __trail_lift__ = 0.5
   __trail_moved__ = 1.0  # mm a ball is off its start to have moved
-  __ball_bodies__ = {'white': '#f2ecd9', 'yellow': '#f5b21b',
-                     'red': '#c4141b'}
+  __ball_design__: BallDesign | None = None
 
   #  Private Variables
   __view_table__: CaromTable | None = None
@@ -137,7 +138,6 @@ class TableView(QQuickWidget, WidgetMixin):
   __pin_mesh__: numpy.ndarray | None = None
   __pin_shapes__: tuple = ()
   __sunk_depth__ = 45.0  # mm a ball gone into a pocket sits down in it
-  __stick_rise__ = 3.0  # degrees the cue is held up from the cloth
   __watch_view__ = 60.0  # degrees taken in while a shot is watched whole
   __watch_pitch__ = 40.0  # degrees down while a shot is watched whole
   __trail_shapes__: dict[str, Prism] | None = None
@@ -446,11 +446,50 @@ class TableView(QQuickWidget, WidgetMixin):
       self._pushKegler(root)
 
   def bodyOf(self, name: str) -> str:
-    """The 'bodyOf' method returns the colour of the ball 'name': in
-    keglebillard the marked white, 'yellow', is white (the user)."""
+    """The 'bodyOf' method returns the colour of the ball 'name', as
+    the balls' design has it ('ballDesign'): in keglebillard the marked
+    white, 'yellow', is white (the user)."""
+    design = self.ballDesign()
     if self.__view_kegler__ and name == 'yellow':
-      return self.__ball_bodies__['white']
-    return self.__ball_bodies__[name]
+      return design.bodyOf('white')
+    return design.bodyOf(name)
+
+  def ballDesign(self, ) -> BallDesign:
+    """The 'ballDesign' method returns how the balls look, their
+    colours and the marks that show how they turn: the Korean tours'
+    ball until told otherwise ('BallDesign')."""
+    if self.__ball_design__ is None:
+      return BallDesign()
+    return self.__ball_design__
+
+  def setBallDesign(self, design: BallDesign) -> None:
+    """The 'setBallDesign' method has the balls look as 'design' has
+    them (the user: marks of any kind, colour, size, shape and number,
+    and the balls' own colours to choose): the scene's balls, their
+    trails, halos and ghosts. In keglebillard the white stays without
+    marks and the marked white white: the marks are how they are told
+    apart."""
+    self.__ball_design__ = design
+    root = self.rootObject()
+    if root is not None:
+      self._pushDesign(root)
+
+  def _pushDesign(self, root: object) -> None:
+    """Hands the scene the balls' design: how many marks a ball
+    shows, a mark's half length, half width and corner radius in mm,
+    how far each is turned from the one before, the marks' colour, the
+    balls' own colours and what each is drawn flat with."""
+    design = self.ballDesign()
+    half, wide, corner = design.halves()
+    root.setProperty('dotCount', design.shown())
+    root.setProperty('dotLong', half)
+    root.setProperty('dotWide', wide)
+    root.setProperty('dotRound', corner)
+    root.setProperty('dotTwist', TWIST)
+    root.setProperty('dotShade', QColor(design.color()))
+    for name in ('white', 'yellow', 'red'):
+      root.setProperty('%sBody' % name, QColor(design.bodyOf(name)))
+      root.setProperty('%sTint' % name, QColor(design.tintOf(name)))
 
   def setPins(self, rows: object = None) -> None:
     """The 'setPins' method shows keglebillard's pins as 'rows' has them,
@@ -837,8 +876,8 @@ class TableView(QQuickWidget, WidgetMixin):
     'side' to the right as shares of the radius on the face the ball
     shows the stick, 'back' mm short of it along the stick: as the
     stroke draws it back and drives it through. It is drawn at its
-    rise, never flatter than '__stick_rise__': a level stick would be
-    drawn through the rail."""
+    rise, which whoever lays it keeps high enough to pass over the
+    cushion and rail behind the ball ('Clearance')."""
     root = self.rootObject()
     if root is None:
       return
@@ -854,9 +893,7 @@ class TableView(QQuickWidget, WidgetMixin):
     x = ball.x + hx * forward + rx * side * radius
     y = ball.y + hy * forward + ry * side * radius
     z = radius + (deep * sine + top * cosine) * radius + back * sine
-    drawn = math.radians(max(rise, self.__stick_rise__))
-    way = QVector3D(-hx * math.cos(drawn), math.sin(drawn),
-                    hy * math.cos(drawn))
+    way = QVector3D(-hx * cosine, sine, hy * cosine)
     root.setProperty('stickPlace', self.scenePlace(x, y, z))
     root.setProperty('stickTurn', QQuaternion.rotationTo(
       QVector3D(0.0, 1.0, 0.0), way))
@@ -1082,6 +1119,7 @@ class TableView(QQuickWidget, WidgetMixin):
                              for key in QML_WORDS}
     root.setProperty('words', self.__view_words__)
     root.setProperty('walkKeys', self.walkKeys())
+    self._pushDesign(root)
     table = self.table
     root.setProperty('tableLength', table.length)
     root.setProperty('tableWidth', table.width)

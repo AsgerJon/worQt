@@ -31,6 +31,15 @@ carambole first: the table and its balls, needing no Qt;
 - Stance, PIN_AIR: the way the player first faces at the cue ball as
   the view comes back to it: at the nearest ball no pin is in the way
   of, or past the pins, 'PIN_AIR' of a ball's width clear of them.
+- Formation: a three-cushion opening drawn from nine spots, one of
+  each three, as the Korean tours draw it for a match: '3-4-8'.
+- BallDesign, MARKS, MOST, BODIES: how the balls look: their own
+  colours and the marks that show how they turn, none, circles or
+  rectangles, of any colour, size, shape and number.
+- Clearance, AIR, STICK: how far the stick's butt must be lifted to
+  pass over the cushion and rail behind the cue ball, 'AIR' mm clear
+  of them, the stick as wide as 'STICK': the lower the point struck,
+  the more.
 - Skill, LEVELS, Deliberation, KINDS, NICENESS, Imagination, Candidate,
   Decision, Neighbourhood, CaromIdeas, KegleIdeas, CaromOpponent,
   KegleOpponent, LagFinder: the computer opponent: a hand of a level
@@ -110,6 +119,9 @@ from ._kegle_match import DISTANCES, KEGLE_PHASES, KegleMatch
 from ._kegle_game import KegleGame
 from ._outcome import DECIDING, LOOKS, Outcome
 from ._stance import PIN_AIR, Stance
+from ._clearance import AIR, STICK, Clearance
+from ._formation import Formation
+from ._ball_design import BODIES, MARKS, MOST, BallDesign
 from ._skill import LEVELS, Skill
 from ._candidate import Candidate
 from ._decision import Decision
@@ -189,6 +201,14 @@ __all__ = (
   'Outcome',
   'PIN_AIR',
   'Stance',
+  'AIR',
+  'STICK',
+  'Clearance',
+  'Formation',
+  'BODIES',
+  'MARKS',
+  'MOST',
+  'BallDesign',
   'LEVELS',
   'Skill',
   'Candidate',

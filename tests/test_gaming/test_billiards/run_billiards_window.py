@@ -117,19 +117,22 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QSettings, Qt
-from PySide6.QtGui import QMouseEvent, QVector3D
+from PySide6.QtGui import QColor, QMouseEvent, QVector3D
 from PySide6.QtWidgets import QApplication
 from PySide6.QtTest import QTest
 
 from worQt.gaming.billiards import STILL, Ball, Call, CaromTable
+from worQt.gaming.billiards import BODIES, BallDesign, Clearance
+from worQt.gaming.billiards import Formation
 from worQt.gaming.billiards import KegleCall, KegleGame, KegleRecorder
 from worQt.gaming.billiards import KegleReferee, KegleTable, Phrasebook
 from worQt.gaming.billiards import Recorder, Skill
 from worQt.gaming.billiards import Streak, turnOf
 from worQt.gaming.billiards.gui import BilliardsApp, BilliardsWindow, Prism
 from worQt.gaming.billiards.gui import STROKE_MOST, savedLanguage
+from worQt.gaming.billiards.gui import savedBallDesign, savedOpening
 
-from . import BilliardsWidgetTest, breakAim
+from . import LIFTED_BREAK_AIM, BilliardsWidgetTest, breakAim
 
 #  The names the window keeps its settings under, the language chosen
 #  among them ('BilliardsWindow.chooseLanguage').
@@ -388,7 +391,8 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     white, yellow, red = view.balls
     panel.picker.setHit(0.38, -0.26)
     panel.powerSlider.quantity = 4.0
-    window.shoot(*breakAim(white, red, view.table.radius))
+    window.shoot(*breakAim(white, red, view.table.radius,
+                           LIFTED_BREAK_AIM))
     self.assertFalse(window.toolBar.replayButton.isEnabled())
     self.assertTrue(self.waitUntil(lambda: window.recording().over, 10000))
     called = 0.0
@@ -1063,6 +1067,9 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     heading = view.cameraHeading()
     self.assertIsNotNone(heading)
     panel.powerSlider.quantity = 2.0
+    sent = window.cue.sent(window.cueBall(), *heading, 2000.0, panel.top,
+                           panel.side, view.table.radius,
+                           window.leastRise(heading))
     window.shoot(*heading)
     self.assertTrue(window.playing)
     self.assertTrue(window.overhead)
@@ -1080,7 +1087,10 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     named = {ball.name: ball for ball in window.recording().ballsAt(0.0)}
     struck = named[panel.cueName]
     speed = math.hypot(struck.vx, struck.vy)
-    self.assertAlmostEqual(speed, 2000.0, 3)
+    #  The stick lies over the rail behind the ball, its butt lifted a
+    #  little: the ball leaves a hair slower along the cloth.
+    self.assertAlmostEqual(speed, math.hypot(sent.vx, sent.vy), 3)
+    self.assertLess(2000.0 - speed, 5.0)
     self.assertAlmostEqual(struck.vx / speed, heading[0], 3)
     self.assertAlmostEqual(struck.vy / speed, heading[1], 3)
     self.settle(window)
@@ -1304,11 +1314,19 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     cue drawn during a pull leans as far, and a shot struck so is the
     one 'Cue.sent' gives with that rise: struck to the side it leaves
     along the aim and is bent off it by the cloth. As the balls rest
-    the cue is level again and the point struck the middle."""
+    the cue is level again and the point struck the middle. The cue
+    ball lies where the stick's butt reaches no rail, so nothing but
+    the keys lifts it ('run_cue_over_cushion' has the cushions)."""
     window = self.openWindow()
     window.frameTimer.stop()
     window.setMode('sandbox')
     panel, view = window.panel, window.view
+    view.balls = (Ball('white', 700.0, 1000.0),
+                  Ball('yellow', 300.0, 2500.0),
+                  Ball('red', 1000.0, 300.0))
+    view.faceCamera(0.0, -1.0)
+    self.assertEqual(window.leastRise(), 0.0)
+    window.tick()
     self.assertEqual(panel.rise, 0.0)
     level = panel.hitWords()
     rolls = panel.picker.rollTop()
@@ -1352,8 +1370,7 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     self.assertAlmostEqual(leans, math.sin(math.radians(13.0)), 5)
     self.tapKey(window, Qt.Key.Key_Home)
     leans = view.sceneValue('stickTurn').rotatedVector(up).y()
-    self.assertAlmostEqual(
-      leans, math.sin(math.radians(view.__stick_rise__)), 5)
+    self.assertAlmostEqual(leans, 0.0, 5)
     self.assertEqual(view.sceneValue('riseWords'), '')
     self.tapKey(window, Qt.Key.Key_Escape)
     window.pullReleased()
@@ -1380,12 +1397,347 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     self.assertGreater(abs(struck.wy), abs(flat.wy) + 1.0)
     window.finish()
     self.assertFalse(window.playing)
-    self.assertEqual(panel.rise, 0.0)
+    self.assertEqual(panel.picker.lifted, 0.0)
     self.assertEqual((panel.top, panel.side), (0.0, 0.0))
     window.enterRoom()
     self.assertFalse(window.raiseKey.isEnabled())
     self.assertFalse(window.lowerKey.isEnabled())
     self.assertFalse(window.levelKey.isEnabled())
+
+  def run_cue_over_cushion(self) -> None:
+    """The cue respects the cushions (the user: "if the cue ball is
+    near the cushion and a shot happens perpendicularly from the
+    cushion, the horizontal cue can impact only at the top of the cue
+    ball. To make a 'center' shot in this position, the cue would have
+    to be inclined"). Frozen to the foot cushion and aimed straight up
+    the table, the butt is lifted as far as passes over the cushion
+    ('Clearance.leastRise'): well up for the middle, more for a point
+    below it, next to nothing for the top of what the chalk holds; the
+    player lifted nothing, and the panel and the view say the cushion
+    did, in the language spoken. R lifts on from where the stick lies
+    and F lowers it no further than that; turned along the cushion it
+    is the far rail across the table that lifts the stick, a little.
+    The stick drawn during a pull leans so and
+    comes down as the point is moved up; and a shot struck is the one
+    'Cue.sent' gives with that rise."""
+    window = self.openWindow()
+    window.frameTimer.stop()
+    window.setMode('sandbox')
+    panel, view = window.panel, window.view
+    picker, table = panel.picker, view.table
+    reach = math.sqrt(table.radius ** 2
+                      - (table.nose - table.radius) ** 2)
+    white = Ball('white', 700.0, reach)
+    view.balls = (white, Ball('yellow', 300.0, 2500.0),
+                  Ball('red', 1000.0, 2000.0))
+    view.faceCamera(0.0, 1.0)
+    heading = view.cameraHeading()
+    self.assertAlmostEqual(heading[1], 1.0, 6)
+    clearance = Clearance(table)
+    middle = clearance.leastRise(white, *heading, 0.0, 0.0)
+    self.assertGreater(middle, 20.0)
+    self.assertNotEqual(middle, round(middle))
+    self.assertEqual(window.leastRise(), middle)
+    self.assertEqual(window.leastRise((0.0, 1.0)), middle)
+    window.tick()
+    self.assertEqual(panel.rise, middle)
+    self.assertEqual((picker.lifted, picker.least), (0.0, middle))
+    self.assertTrue(picker.forced)
+    said = 'butt up %.1f° over the cushion' % middle
+    self.assertTrue(panel.hitWords().endswith(said), panel.hitWords())
+    self.assertEqual(view.sceneValue('riseWords'),
+                     said[:1].upper() + said[1:])
+    window.setLanguage('da')
+    self.assertEqual(
+      view.sceneValue('riseWords'),
+      'Bagenden løftet %s° over banden' % ('%.1f' % middle).replace(
+        '.', ','))
+    window.setLanguage('en')
+    picker.setHit(-0.3, 0.0)
+    window.tick()
+    self.assertGreater(panel.rise, middle + 10.0)
+    picker.setHit(1.0, 0.0)
+    window.tick()
+    self.assertEqual(panel.top, window.cue.limit)
+    self.assertGreater(panel.rise, 0.0)
+    self.assertLess(panel.rise, 4.0)
+    picker.centre()
+    window.tick()
+    self.assertEqual(panel.rise, middle)
+    self.tapKey(window, Qt.Key.Key_R)
+    self.assertEqual(panel.rise, math.floor(middle) + 1.0)
+    self.assertFalse(picker.forced)
+    self.assertEqual(view.sceneValue('riseWords'),
+                     'Butt up %d°' % (math.floor(middle) + 1))
+    self.tapKey(window, Qt.Key.Key_R)
+    self.assertEqual(panel.rise, math.floor(middle) + 2.0)
+    self.tapKey(window, Qt.Key.Key_F)
+    self.tapKey(window, Qt.Key.Key_F)
+    self.assertEqual(panel.rise, middle)
+    self.assertTrue(picker.forced)
+    self.tapKey(window, Qt.Key.Key_F)
+    self.assertEqual(panel.rise, middle)
+    self.tapKey(window, Qt.Key.Key_R)
+    self.assertEqual(panel.rise, math.floor(middle) + 1.0)
+    self.tapKey(window, Qt.Key.Key_Home)
+    self.assertEqual((panel.rise, picker.lifted), (middle, 0.0))
+    view.faceCamera(1.0, 0.0)
+    window.tick()
+    across = clearance.leastRise(white, *view.cameraHeading(), 0.0, 0.0)
+    self.assertLess(across, 3.0)
+    self.assertEqual(panel.rise, across)
+    view.faceCamera(0.0, 1.0)
+    heading = view.cameraHeading()
+    window.pullPressed(400.0, 300.0)
+    window.pullMoved(400.0, 420.0)
+    self.assertTrue(view.sceneValue('stickShown'))
+    up = QVector3D(0.0, 1.0, 0.0)
+    leans = view.sceneValue('stickTurn').rotatedVector(up).y()
+    self.assertAlmostEqual(leans, math.sin(math.radians(middle)), 5)
+    for _ in range(4):
+      self.tapKey(window, Qt.Key.Key_W)
+    self.assertAlmostEqual(panel.top, 4.0 * window.__spin_step__, 9)
+    lower = clearance.leastRise(white, *heading, panel.top, 0.0)
+    self.assertLess(lower, middle - 5.0)
+    self.assertEqual(panel.rise, lower)
+    leans = view.sceneValue('stickTurn').rotatedVector(up).y()
+    self.assertAlmostEqual(leans, math.sin(math.radians(lower)), 5)
+    self.tapKey(window, Qt.Key.Key_Escape)
+    window.pullReleased()
+    self.assertFalse(window.playing)
+    picker.setHit(0.0, 0.3)
+    rise = clearance.leastRise(white, *heading, 0.0, 0.3)
+    self.assertGreater(rise, 20.0)
+    window.shoot(*heading)
+    self.assertTrue(window.playing)
+    self.assertTrue(self.waitUntil(
+      lambda: window.recording().count() > 0, 60000))
+    struck = {ball.name: ball
+              for ball in window.recording().ballsAt(0.0)}['white']
+    sent = window.cue.sent(white, *heading, panel.speed, 0.0, 0.3,
+                           table.radius, rise)
+    flat = window.cue.sent(white, *heading, panel.speed, 0.0, 0.3,
+                           table.radius)
+    for name in ('vx', 'vy', 'wx', 'wy', 'wz'):
+      self.assertAlmostEqual(getattr(struck, name), getattr(sent, name),
+                             6)
+    self.assertLess(abs(struck.vy), abs(flat.vy))
+    self.assertGreater(abs(struck.wy), abs(flat.wy) + 1.0)
+    window.finish()
+    self.assertFalse(window.playing)
+    self.assertEqual(picker.lifted, 0.0)
+
+  def run_drawn_opening(self) -> None:
+    """A three-cushion game may open as the Korean tours open theirs
+    (the user: "from Korean broadcasts, I have seen a frankly more
+    compelling initial shot ... make that be the default"): the menu
+    'Opening' takes it and keeps it, and never told the entries take it
+    ('savedOpening'); a window opened bare keeps the fixed spots. Drawn,
+    the balls lie as a formation of one spot of each three has them,
+    the status tells its numbers, no side is offered, and the breaker
+    may strike the other player's ball first, the foul it is from the
+    fixed spots. The formation is kept for the match and drawn anew for
+    the next; one told beforehand is laid at once; the sandbox draws at
+    each 'New game'. Keglebillard is laid out as ever."""
+    window = self.openWindow()
+    window.frameTimer.stop()
+    view, panel, table = window.view, window.panel, window.view.table
+    self.assertEqual(window.opening(), 'fixed')
+    self.assertIsNone(window.formation())
+    self.assertEqual(savedOpening(), 'drawn')
+    menu = self.actionOf(window.mainMenuBar, 'Opening').menu()
+    self.assertEqual([action.text() for action in menu.actions()
+                      if action.isChecked()],
+                     ['The fixed spots, red first'])
+    window.skipLag('white')
+    self.assertEqual(view.balls, table.openingFor('white', 4))
+    self.assertFalse(panel.spotFiveButton.isHidden())
+    with self.assertRaises(ValueError):
+      window.setFormation(Formation(3, 4, 8))
+    with self.assertRaises(ValueError):
+      window.setOpening('scattered')
+    self.actionOf(
+      menu, 'Drawn from nine spots, as on the Korean tour').trigger()
+    self.assertEqual(window.opening(), 'drawn')
+    self.assertEqual(savedOpening(), 'drawn')
+    self.assertEqual(QSettings(*SETTINGS).value('opening'), 'drawn')
+    drawn = window.formation()
+    self.assertIn(drawn, Formation.every())
+    self.assertEqual(view.balls, drawn.ballsOn(table, 'white'))
+    self.assertTrue(panel.status.endswith(
+      'The opening drawn is %s: either ball may be struck first.'
+      % drawn.said()), panel.status)
+    self.assertTrue(panel.spotFiveButton.isHidden())
+    self.assertEqual(window.openingSpot(), 0)
+    window.setFormation(Formation(3, 4, 8))
+    self.assertEqual(window.formation(), Formation(3, 4, 8))
+    self.assertEqual(view.balls, Formation(3, 4, 8).ballsOn(table, 'white'))
+    self.assertIn('3-4-8', panel.status)
+    window.setLanguage('da')
+    self.assertIn('Udlægget er trukket til 3-4-8', panel.status)
+    self.assertEqual(self.actionOf(window.mainMenuBar, 'Udlæg').menu(),
+                     menu)
+    window.setLanguage('en')
+    white, yellow, red = view.balls
+    window.shoot(yellow.x - white.x, yellow.y - white.y)
+    self.assertTrue(window.playing)
+    window.finish()
+    self.assertNotIn('2.2.03', panel.callWords)
+    self.assertEqual(window.formation(), Formation(3, 4, 8))
+    self.assertEqual(panel.status.count('3-4-8'), 0)
+    self.actionOf(menu, 'The fixed spots, red first').trigger()
+    self.assertEqual((window.opening(), savedOpening()),
+                     ('fixed', 'fixed'))
+    self.assertIsNone(window.formation())
+    window.newGame()
+    window.skipLag('white')
+    white, yellow, red = view.balls
+    self.assertEqual(view.balls, table.openingFor('white', 4))
+    window.shoot(yellow.x - white.x, yellow.y - white.y)
+    window.finish()
+    self.assertIn('2.2.03', panel.callWords)
+    window.chooseOpening('drawn')
+    seen = set()
+    for _ in range(12):
+      window.newGame()
+      self.assertIsNone(window.formation())
+      window.skipLag('white')
+      seen.add(window.formation())
+      self.assertEqual(view.balls,
+                       window.formation().ballsOn(table, 'white'))
+    self.assertGreater(len(seen), 2)
+    window.setMode('sandbox')
+    window.newGame()
+    self.assertEqual(view.balls, window.formation().ballsOn(
+      table, panel.cueName))
+    self.assertIn(window.formation().said(), panel.status)
+    window.showKegler()
+    self.assertIsNone(window.formation())
+    self.assertEqual(view.balls, KegleTable(table).opening())
+    window.close()
+    other = self.openWindow()
+    self.assertEqual(other.opening(), 'fixed')
+    other.setOpening(savedOpening())
+    self.assertEqual(other.opening(), 'drawn')
+    other.close()
+
+  def run_ball_design(self) -> None:
+    """The balls look as chosen (the user: "make the rotation
+    indicators be customizable: no indicators, circular indicators,
+    rectangular indicators. Then for either, have variable colour,
+    shape, size and amount of indicators ... also make the colours of
+    the balls be customizable ... the default ... relatively large
+    rectangular black indicators as in Korea"). Never told, they are
+    the Korean tours': six long black bars with round ends. The menu
+    'Balls' changes one thing at a time, ticks what is in use, keeps
+    the design for the next run ('savedBallDesign') and hands it to
+    the scene, the panel, the maps and the boards: marks of each kind
+    or none, their number, size and shape, sharp corners, any colour
+    from a colour dialog, the red ball blue. In keglebillard the white
+    stays plain and the marked white white."""
+    window = self.openWindow()
+    window.frameTimer.stop()
+    view, panel = window.view, window.panel
+    self.assertEqual(window.ballDesign(), BallDesign())
+    self.assertEqual(savedBallDesign(), BallDesign())
+    self.assertEqual(view.sceneValue('dotCount'), 6)
+    self.assertEqual((view.sceneValue('dotLong'),
+                      view.sceneValue('dotWide'),
+                      view.sceneValue('dotRound')), BallDesign().halves())
+    self.assertEqual(view.sceneValue('dotShade').name(), '#0e0e0e')
+    for name in BODIES:
+      self.assertEqual(view.sceneValue('%sBody' % name).name(),
+                       BODIES[name])
+    menu = self.actionOf(window.mainMenuBar, 'Balls').menu()
+
+    def ticked(title: str) -> list:
+      """What is ticked in the submenu 'title' of the menu."""
+      return [action.text() for action in self.actionOf(
+        menu, title).menu().actions() if action.isChecked()]
+
+    def take(title: str, entry: str) -> None:
+      """Takes 'entry' of the submenu 'title'."""
+      self.actionOf(self.actionOf(menu, title).menu(), entry).trigger()
+
+    self.assertEqual(ticked('Marks'), ['Rectangles'])
+    self.assertEqual(ticked('Marks a ball'), ['6'])
+    self.assertEqual(ticked('Size'), ['Large'])
+    self.assertEqual(ticked('Shape'), ['Long bar', 'Round corners'])
+    take('Marks', 'Circles')
+    design = window.ballDesign()
+    self.assertEqual((design.marks(), design.halves()),
+                     ('circles', (5.5, 5.5, 5.5)))
+    self.assertEqual(savedBallDesign(), design)
+    self.assertEqual(view.sceneValue('dotLong'), 5.5)
+    self.assertFalse(self.actionOf(menu, 'Shape').isEnabled())
+    take('Size', 'Medium')
+    self.assertEqual(window.ballDesign(), BallDesign.dotted())
+    take('Marks a ball', '12')
+    self.assertEqual(view.sceneValue('dotCount'), 12)
+    self.assertEqual(ticked('Marks a ball'), ['12'])
+    take('Marks', 'None')
+    self.assertEqual(view.sceneValue('dotCount'), 0)
+    self.assertFalse(self.actionOf(menu, 'Size').isEnabled())
+    self.assertEqual(savedBallDesign().marks(), 'none')
+    take('Marks', 'Rectangles')
+    take('Marks a ball', '8')
+    take('Size', 'Small')
+    take('Shape', 'Square')
+    take('Shape', 'Round corners')
+    design = window.ballDesign()
+    self.assertEqual((design.marks(), design.count(), design.length(),
+                      design.width(), design.corners()),
+                     ('rectangles', 8, 14.0, 14.0, 0.0))
+    self.assertEqual((view.sceneValue('dotLong'),
+                      view.sceneValue('dotWide'),
+                      view.sceneValue('dotRound')), (7.0, 7.0, 0.0))
+    self.assertEqual(ticked('Shape'), ['Square'])
+    self.actionOf(menu, 'Blue instead of red').trigger()
+    self.assertEqual(window.ballDesign().bodyOf('red'), '#1b4fc4')
+    self.assertEqual(view.sceneValue('redBody').name(), '#1b4fc4')
+    self.assertEqual(view.sceneValue('redTint').name(), '#1b4fc4')
+    self.assertEqual(view.bodyOf('red'), '#1b4fc4')
+    self.assertEqual(panel.colourOf('red').Q.name(), '#1b4fc4')
+    self.assertEqual(window.unfoldedMap.colorOf('red').Q.name(),
+                     '#1b4fc4')
+    self.assertTrue(self.actionOf(menu, 'Blue instead of red').isChecked())
+    self.actionOf(menu, 'Mark colour…').trigger()
+    dialog = window.__colour_dialog__
+    self.assertEqual(dialog.currentColor().name(), '#0e0e0e')
+    dialog.colorSelected.emit(QColor('#b01020'))
+    dialog.close()
+    self.assertEqual(window.ballDesign().color(), '#b01020')
+    self.assertEqual(view.sceneValue('dotShade').name(), '#b01020')
+    self.actionOf(menu, 'Yellow ball…').trigger()
+    dialog = window.__colour_dialog__
+    self.assertEqual(dialog.currentColor().name(), BODIES['yellow'])
+    dialog.colorSelected.emit(QColor('#20a060'))
+    dialog.close()
+    self.assertEqual(window.ballDesign().bodyOf('yellow'), '#20a060')
+    self.assertEqual(panel.colourOf('yellow').Q.name(), '#20a060')
+    window.skipLag('white')
+    self.assertEqual(window.boards()[0]['balls'][1], '#20a060')
+    kept = window.ballDesign()
+    self.assertEqual(savedBallDesign(), kept)
+    window.setLanguage('da')
+    self.assertEqual(self.actionOf(window.mainMenuBar, 'Baller').menu(),
+                     menu)
+    self.assertEqual(ticked('Mærker'), ['Rektangler'])
+    window.setLanguage('en')
+    window.showKegler()
+    self.assertEqual(view.bodyOf('yellow'), view.bodyOf('white'))
+    self.assertEqual(view.sceneValue('dotCount'), 8)
+    self.actionOf(menu, 'As on the Korean tour').trigger()
+    self.assertEqual(window.ballDesign(), BallDesign())
+    self.assertEqual(savedBallDesign(), BallDesign())
+    self.actionOf(menu, 'Six dots, as before').trigger()
+    self.assertEqual(window.ballDesign(), BallDesign.dotted())
+    window.close()
+    other = self.openWindow()
+    self.assertEqual(other.ballDesign(), BallDesign())
+    other.setBallDesign(kept)
+    self.assertEqual(other.view.sceneValue('redBody').name(), '#1b4fc4')
+    other.close()
 
   def run_score_bar(self) -> None:
     """The score shows over the view as television shows it (the user:
@@ -3035,7 +3387,8 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     bar, panel, view = window.toolBar, window.panel, window.view
     self.assertFalse(QSettings(*SETTINGS).contains('language'))
     menus = [action.text() for action in window.mainMenuBar.actions()]
-    self.assertEqual(menus[-3:], ['Debug', 'Language', 'Opponent'])
+    self.assertEqual(menus[-5:], ['Debug', 'Opening', 'Balls',
+                                  'Language', 'Opponent'])
     against = [action.text() for action in
                window.mainMenuBar.actions()[-1].menu().actions()]
     self.assertEqual(against, ['Another player', 'Computer: beginner',
@@ -3045,7 +3398,7 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     self.assertEqual(window.language(), 'da')
     menus = [action.text() for action in window.mainMenuBar.actions()]
     self.assertEqual(menus, ['Filer', 'Rediger', 'Vis', 'Hjælp', 'Debug',
-                             'Sprog', 'Modstander'])
+                             'Udlæg', 'Baller', 'Sprog', 'Modstander'])
     names = [action.text() for action in
              window.mainMenuBar.actions()[-2].menu().actions()]
     self.assertEqual(names, ['English', 'Dansk', 'Français', '한국어',
@@ -3097,8 +3450,8 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     bar.addMenu('Help')
     english = [action.text() for action in bar.actions()]
     self.assertEqual(english[-1], 'Help')
-    danish = ['Filer', 'Rediger', 'Vis', 'Hjælp', 'Debug', 'Sprog',
-              'Modstander', 'Hjælp']
+    danish = ['Filer', 'Rediger', 'Vis', 'Hjælp', 'Debug', 'Udlæg',
+              'Baller', 'Sprog', 'Modstander', 'Hjælp']
     for language in ('da', 'fr', 'ko', 'da', 'nl-BE', 'en'):
       gc.collect()
       window.setLanguage(language)
@@ -3107,7 +3460,7 @@ class RunBilliardsWindow(BilliardsWidgetTest):
                          danish)
       kept = [action.property('englishTitle') for action in bar.actions()]
       self.assertEqual(kept, ['File', 'Edit', 'View', 'Help', None, None,
-                              None, 'Help'])
+                              None, None, None, 'Help'])
     gc.collect()
     self.assertEqual([action.text() for action in bar.actions()], english)
     window.close()

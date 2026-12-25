@@ -6,6 +6,7 @@ game kept and refereed by the FFB's rules, or a sandbox to try shots in.
 #  Copyright (c) 2026 Asger Jon Vistisen
 from __future__ import annotations
 
+import json
 import math
 import random
 import time
@@ -13,9 +14,9 @@ from typing import TYPE_CHECKING
 
 import numpy
 from PySide6.QtCore import QDir, QLocale, QPoint, QSettings, Qt, QTimer
-from PySide6.QtGui import QActionGroup, QKeySequence, QShortcut
+from PySide6.QtGui import QActionGroup, QColor, QKeySequence, QShortcut
 from PySide6.QtGui import QVector3D
-from PySide6.QtWidgets import QMenu
+from PySide6.QtWidgets import QColorDialog, QMenu
 from worktoy.core.sentinels import THIS
 from worktoy.desc import AttriBox
 
@@ -24,7 +25,7 @@ from .. import Ball, Cue, Match, Motion, Recorder, Recording, Referee
 from .. import KegleCall, KegleGame, KegleMatch, KegleMotion
 from .. import KegleRecorder, KegleReferee
 from .. import KegleShot, KegleTable, PinField, Rules, Shot, ShotWorker
-from .. import Outcome, Stance
+from .. import BODIES, BallDesign, Clearance, Formation, Outcome, Stance
 from .. import LEVELS, Deliberation, Skill
 from .._kegle_motion import flingOf
 from .._phrasebook import ENGLISH, Phrasebook
@@ -32,6 +33,7 @@ from .. import Room, Streak, Trails, Trenches, Unfolded
 from .._carom_table import isParked
 from . import BilliardsSounds, BilliardsToolBar, ShotPanel, TableView
 from . import FOLLOW_SECONDS, STROKE_MOST, UnfoldedMap, cueBackAt
+from ....utils import Color
 from ._dot_line import DOT_ROWS, dotsOf
 
 if TYPE_CHECKING:  # pragma: no cover, no mutate
@@ -189,6 +191,22 @@ class BilliardsWindow(MainWindow):
   and the cue drawn during a pull leans as far. Each new shot begins
   neutral, the point the middle and the cue level ('_neutral').
 
+  THE CUE RESPECTS THE CUSHIONS (the user: "if the cue ball is near
+  the cushion and a shot happens perpendicularly from the cushion, the
+  horizontal cue can impact only at the top of the cue ball. To make a
+  'center' shot in this position, the cue would have to be inclined").
+  The stick must pass over the cushion and rail behind the cue ball,
+  so its butt is lifted at least as far as that takes for the point
+  struck and the aim ('leastRise', 'Clearance'): the point stays the
+  player's, the rise is what gives. 'Level' is as level as the rail
+  lets the stick lie, a degree or two in the open, some twenty-five
+  for the middle of a ball frozen to the cushion behind it, next to
+  nothing for its top. Every stroke shown or struck is lifted so
+  ('_laidRise'): the stick drawn, the trench, the maps and their
+  previews, the hand, the shot itself, the computer's too. The view
+  and the panel say 'over the cushion' where the cushion is what holds
+  the butt up; R lifts from where the stick lies.
+
   A shot is made only by the stroke (the user). One struck otherwise,
   by 'shoot' (tests), is watched from above, the last shot's trails gone
   and the hand behind the cue ball, its cue following through as it
@@ -317,6 +335,19 @@ class BilliardsWindow(MainWindow):
   __language_menu__: QMenu | None = None
   __opponent_menu__: QMenu | None = None
   __opponent_actions__: dict | None = None
+  #  How a three-cushion game opens (the user: the Korean broadcasts'
+  #  opening as the default): 'fixed', the FFB's spots, red first, as a
+  #  window opened by itself has it, or 'drawn' from nine spots, as the
+  #  entries set it ('savedOpening'); and the formation drawn.
+  __opening_kind__: str = 'fixed'
+  __opening_formation__: Formation | None = None
+  __opening_menu__: QMenu | None = None
+  __opening_actions__: dict | None = None
+  #  The menu 'Balls' (the user: marks and colours to choose): its
+  #  actions by phrase, and the colour asked for under way.
+  __balls_menu__: QMenu | None = None
+  __balls_actions__: dict | None = None
+  __colour_dialog__: QColorDialog | None = None
   #  The computer opponent (the user: "An AI opponent"): its level, a
   #  name in 'LEVELS', empty while the second player is a person; the
   #  hand it plays with, if another than its level's (tests); what it
@@ -494,6 +525,8 @@ class BilliardsWindow(MainWindow):
     fling.setShortcut(QKeySequence(Qt.Key.Key_F8))
     fling.toggled.connect(self.setFlinging)
     self.__fling_action__ = fling
+    self._buildOpeningMenu()
+    self._buildBallsMenu()
     self._buildLanguageMenu()
     self._buildOpponentMenu()
     self._wordMenus()
@@ -555,6 +588,87 @@ class BilliardsWindow(MainWindow):
         lambda *_, level=level: self.chooseOpponent(level))
       self.__opponent_actions__[level] = action
 
+  def _buildOpeningMenu(self, ) -> None:
+    """Builds the menu 'Opening' (the user: the Korean broadcasts'
+    opening as the default): drawn from nine spots, or the fixed spots,
+    the one in use ticked; choosing one takes it and keeps it
+    ('chooseOpening')."""
+    menu = self.__opening_menu__ = self.mainMenuBar.addMenu('Opening')
+    group = QActionGroup(menu)
+    group.setExclusive(True)
+    self.__opening_actions__ = {}
+    for kind in OPENINGS:
+      action = menu.addAction(kind)
+      action.setCheckable(True)
+      group.addAction(action)
+      action.triggered.connect(
+        lambda *_, kind=kind: self.chooseOpening(kind))
+      self.__opening_actions__[kind] = action
+
+  def _buildBallsMenu(self, ) -> None:
+    """Builds the menu 'Balls' (the user: "make the rotation
+    indicators be customizable ... also make the colours of the balls
+    be customizable"): the Korean tours' ball and the six dots as
+    ready ones; the kind of marks, how many a ball, their size and
+    shape, each the one in use ticked; the marks' colour and each
+    ball's own, asked for in a colour dialog; and blue for the red
+    ball. Each choice takes the design changed so and keeps it
+    ('chooseBallDesign'). The actions are kept by their phrase, the
+    counts by their number."""
+    menu = self.__balls_menu__ = self.mainMenuBar.addMenu('Balls')
+    actions = self.__balls_actions__ = {}
+
+    def added(parent: QMenu, key: object, taken: Callable,
+              ticked: bool) -> None:
+      """Adds the action 'key' to 'parent', doing 'taken'."""
+      action = parent.addAction(str(key))
+      action.setCheckable(ticked)
+      action.triggered.connect(lambda *_: taken())
+      actions[key] = action
+
+    def choices(key: str, entries: tuple) -> QMenu:
+      """Adds the submenu 'key' of 'entries', one ticked at a time,
+      and returns it."""
+      sub = menu.addMenu(key)
+      actions[key] = sub.menuAction()
+      group = QActionGroup(sub)
+      group.setExclusive(True)
+      for entry, taken in entries:
+        added(sub, entry, taken, True)
+        group.addAction(actions[entry])
+      return sub
+
+    added(menu, 'balls.tour',
+          lambda: self.chooseBallDesign(BallDesign()), False)
+    added(menu, 'balls.dotted',
+          lambda: self.chooseBallDesign(BallDesign.dotted()), False)
+    menu.addSeparator()
+    choices('balls.marks', tuple(
+      (key, lambda kind=kind: self._takeMarks(kind))
+      for kind, key in _MARK_WORDS.items()))
+    choices('balls.count', tuple(
+      (count, lambda count=count: self.chooseBallDesign(
+        self.ballDesign().withCount(count))) for count in _MARK_COUNTS))
+    choices('balls.size', tuple(
+      (key, lambda step=step: self._takeMarkSize(step))
+      for step, key in enumerate(_SIZE_WORDS)))
+    shapes = choices('balls.shape', tuple(
+      (key, lambda step=step: self._takeMarkShape(step))
+      for step, key in enumerate(_SHAPE_WORDS)))
+    shapes.addSeparator()
+    added(shapes, 'balls.round', self._toggleCorners, True)
+    added(menu, 'balls.colour', lambda: self._askColour(
+      self.ballDesign().color(),
+      lambda colour: self.chooseBallDesign(
+        self.ballDesign().withColor(colour))), False)
+    menu.addSeparator()
+    for name, key in _BODY_WORDS.items():
+      added(menu, key, lambda name=name: self._askColour(
+        self.ballDesign().bodyOf(name),
+        lambda colour: self.chooseBallDesign(
+          self.ballDesign().withBody(name, colour))), False)
+    added(menu, 'balls.blue', self._toggleBlue, True)
+
   def _wordMenus(self, ) -> None:
     """Words the menu bar in the language spoken: worQt's own menus and
     their actions, as first titled in English ('menu.' and the title),
@@ -569,7 +683,9 @@ class BilliardsWindow(MainWindow):
       menu = top.menu()
       if menu is None or menu in (self.__debug_menu__,
                                   self.__language_menu__,
-                                  self.__opponent_menu__):
+                                  self.__opponent_menu__,
+                                  self.__opening_menu__,
+                                  self.__balls_menu__):
         continue
       for action in [top] + list(menu.actions()):
         if action.isSeparator():
@@ -592,6 +708,41 @@ class BilliardsWindow(MainWindow):
     for level, action in (self.__opponent_actions__ or {}).items():
       action.setText(book.said(_OPPONENT_WORDS[level]))
       action.setChecked(level == self.__computer_level__)
+    if self.__opening_menu__ is not None:
+      self.__opening_menu__.setTitle(book.said('menu.opening'))
+    for kind, action in (self.__opening_actions__ or {}).items():
+      action.setText(book.said(_OPENING_WORDS[kind]))
+      action.setChecked(kind == self.__opening_kind__)
+    self._wordBalls()
+
+  def _wordBalls(self, ) -> None:
+    """Words the menu 'Balls' in the language spoken and ticks what
+    the balls' design has: the kind of marks, their number, the size
+    and the shape nearest to theirs, round corners, blue for red. Size
+    and shape are for marks that show, the shape and the corners for
+    rectangles."""
+    actions = self.__balls_actions__
+    if not actions:
+      return
+    book, design = self.__language_book__, self.ballDesign()
+    self.__balls_menu__.setTitle(book.said('menu.balls'))
+    for key, action in actions.items():
+      action.setText('%d' % key if isinstance(key, int)
+                     else book.said(key))
+    for kind, key in _MARK_WORDS.items():
+      actions[key].setChecked(kind == design.marks())
+    for count in _MARK_COUNTS:
+      actions[count].setChecked(count == design.count())
+    for step, key in enumerate(_SIZE_WORDS):
+      actions[key].setChecked(step == _sizeStep(design))
+    for step, key in enumerate(_SHAPE_WORDS):
+      actions[key].setChecked(step == _shapeStep(design))
+    actions['balls.round'].setChecked(design.corners() >= 0.5)
+    actions['balls.blue'].setChecked(design.bodyOf('red') == _BLUE)
+    marked = design.marks() != 'none'
+    for key in ('balls.count', 'balls.size', 'balls.colour'):
+      actions[key].setEnabled(marked)
+    actions['balls.shape'].setEnabled(design.marks() == 'rectangles')
 
   def closeEvent(self, event: QCloseEvent) -> None:
     """Closing the window stops the frames and the worker."""
@@ -727,6 +878,191 @@ class BilliardsWindow(MainWindow):
     self._renamed(old, self._seatNames(book))
     self._wordMenus()
     self.refresh()
+
+  def opening(self, ) -> str:
+    """The 'opening' method returns how a three-cushion game opens,
+    one of 'OPENINGS': 'drawn' from nine spots as the Korean tours
+    draw it, or 'fixed', the FFB's spots."""
+    return self.__opening_kind__
+
+  def setOpening(self, kind: str) -> None:
+    """The 'setOpening' method has three-cushion games open as
+    'kind', one of 'OPENINGS' (the user: "from Korean broadcasts, I
+    have seen a frankly more compelling initial shot ... make that be
+    the default"); another raises. 'drawn': before a match one spot of
+    each three is drawn for the breaker's ball, the other player's and
+    red ('Formation'), that formation opening every set of the match,
+    and the breaker may strike either ball first; the sandbox draws
+    anew at each 'New game'. 'fixed': the FFB's opening, the cue ball
+    on the side chosen, red to be struck first (2.2.03). Balls lying
+    as an opening not yet played are laid anew, the other way. It does
+    not keep the choice ('chooseOpening' does)."""
+    if kind not in OPENINGS:
+      raise ValueError('a game opens as one of %r, not %r'
+                       % (OPENINGS, kind))
+    lies = self._liesAsOpening()
+    self.__opening_kind__ = kind
+    self.__opening_formation__ = None
+    self._wordMenus()
+    self._layOpeningAnew(lies)
+
+  def chooseOpening(self, kind: str) -> None:
+    """The 'chooseOpening' method takes the opening 'kind' as the
+    menu 'Opening' chooses, and keeps the choice for the next run
+    ('savedOpening')."""
+    settings = QSettings(*_SETTINGS)
+    settings.setValue('opening', kind)
+    settings.sync()
+    self.setOpening(kind)
+
+  def formation(self, ) -> Formation | None:
+    """The 'formation' method returns the opening drawn for the match,
+    or for the sandbox; none under the fixed spots, in keglebillard,
+    or before one is drawn."""
+    return self.__opening_formation__
+
+  def setFormation(self, formation: Formation) -> None:
+    """The 'setFormation' method has the openings to come in the
+    match under way, or in the sandbox until its next 'New game', be
+    'formation', as a tournament's director tells one instead of
+    drawing it; balls lying as an opening not yet played are laid so
+    at once. A new match draws anew. Under the fixed spots it raises:
+    there is nothing drawn."""
+    if self.__opening_kind__ != 'drawn':
+      raise ValueError('a formation is for the opening drawn, not the '
+                       'fixed spots')
+    lies = self._liesAsOpening()
+    self.__opening_formation__ = formation
+    self._layOpeningAnew(lies)
+
+  def ballDesign(self, ) -> BallDesign:
+    """The 'ballDesign' method returns how the balls look: their own
+    colours and the marks that show how they turn ('BallDesign')."""
+    return self.view.ballDesign()
+
+  def setBallDesign(self, design: BallDesign) -> None:
+    """The 'setBallDesign' method has the balls look as 'design' has
+    them (the user: "make the rotation indicators be customizable ...
+    also make the colours of the balls be customizable"): on the table
+    with their trails, halos and ghosts, in the panel, on both maps and
+    on the boards. The balls keep their names in the rules and the
+    words whatever their colours. It does not keep the choice
+    ('chooseBallDesign' does)."""
+    self.view.setBallDesign(design)
+    colours = {name: _colourOf(design.tintOf(name)) for name in BODIES}
+    self.panel.setBallColors(colours)
+    self.unfoldedMap.setBallColors(colours)
+    self.fullMap.setBallColors(colours)
+    self._wordBalls()
+    self._pushBoards()
+
+  def chooseBallDesign(self, design: BallDesign) -> None:
+    """The 'chooseBallDesign' method takes the balls' 'design' as the
+    menu 'Balls' chooses, and keeps it for the next run
+    ('savedBallDesign')."""
+    settings = QSettings(*_SETTINGS)
+    settings.setValue('balls', json.dumps(design.saved()))
+    settings.sync()
+    self.setBallDesign(design)
+
+  def _takeMarks(self, kind: str) -> None:
+    """Takes marks of 'kind', as large as the marks were: the size
+    step they are nearest to, in that kind's own sizes."""
+    design = self.ballDesign()
+    self.chooseBallDesign(_sized(design.withMarks(kind),
+                                 _sizeStep(design), _shapeStep(design)))
+
+  def _takeMarkSize(self, step: int) -> None:
+    """Takes marks of the size 'step', their shape kept."""
+    design = self.ballDesign()
+    self.chooseBallDesign(_sized(design, step, _shapeStep(design)))
+
+  def _takeMarkShape(self, step: int) -> None:
+    """Takes rectangles of the shape 'step', their length kept."""
+    design = self.ballDesign()
+    self.chooseBallDesign(_sized(design, _sizeStep(design), step))
+
+  def _toggleCorners(self, ) -> None:
+    """Rounds the rectangles' corners, or makes them sharp."""
+    design = self.ballDesign()
+    self.chooseBallDesign(design.withCorners(
+      0.0 if design.corners() >= 0.5 else 1.0))
+
+  def _toggleBlue(self, ) -> None:
+    """Makes the red ball blue (the user: "I have seen the red ball
+    in carambole be blue instead"), or red again."""
+    design = self.ballDesign()
+    blue = design.bodyOf('red') == _BLUE
+    self.chooseBallDesign(design.withBody(
+      'red', BODIES['red'] if blue else _BLUE))
+
+  def _askColour(self, current: str,
+                 taken: Callable[[str], None]) -> None:
+    """Asks for a colour in a dialog of its own, 'current' shown
+    first; 'taken' is handed the one chosen, '#rrggbb'. The window goes
+    on meanwhile."""
+    dialog = QColorDialog(QColor(current), self)
+    dialog.colorSelected.connect(lambda colour: taken(colour.name()))
+    self.__colour_dialog__ = dialog
+    dialog.open()
+
+  def _liesAsOpening(self, ) -> bool:
+    """Tells whether the balls lie as a three-cushion opening not yet
+    played: in a game before the break or the equalizing inning, in
+    the sandbox as the opening in use lays them."""
+    if self.isKegler() or self.playing:
+      return False
+    if self.__window_mode__ == 'game':
+      return self.match().needsOpening() and self.__shot_record__ is None
+    if self.panel.cueName not in ('white', 'yellow'):
+      return False
+    if self.__opening_kind__ == 'drawn':
+      formation = self.__opening_formation__
+      return formation is not None and self.view.balls == (
+        formation.ballsOn(self.view.table, self.panel.cueName))
+    return True if self.openingSpot() else False
+
+  def _layOpeningAnew(self, lies: bool) -> None:
+    """Lays the opening again as it now is, if 'lies' says the balls
+    lay as one not yet played, and shows how things stand."""
+    if lies:
+      game = self.__window_mode__ == 'game'
+      cue = self.match().cueBall() if game else self.panel.cueName
+      self._clearMark()
+      self._clearTrails()
+      self.view.balls = self._openingBalls(cue)
+    self.refresh()
+
+  def _openingBalls(self, cue: str) -> tuple[Ball, ...]:
+    """Returns the balls as a three-cushion game opens for the breaker
+    playing 'cue': the formation drawn, one drawn now if none is, or
+    the fixed spots, the cue ball on the side last chosen."""
+    table = self.view.table
+    if self.__opening_kind__ != 'drawn' or cue not in ('white', 'yellow'):
+      return table.openingFor(cue, self.__opening_spot__)
+    if self.__opening_formation__ is None:
+      self.__opening_formation__ = Formation.drawn(random.SystemRandom())
+    return self.__opening_formation__.ballsOn(table, cue)
+
+  def _redFirst(self, ) -> bool:
+    """Tells whether the next shot is a break that must meet red
+    first: a three-cushion game's shot from the fixed opening (FFB
+    2.2.03). From an opening drawn either ball may be struck first, as
+    the Korean tours have it."""
+    if self.__window_mode__ != 'game' or self.isKegler():
+      return False
+    return self.match().needsOpening() and (
+      self.__opening_kind__ == 'fixed')
+
+  def _formationWords(self, ) -> str:
+    """Returns what is said of the opening drawn while the balls lie
+    as it has them, not yet played: its numbers, and that either ball
+    may be struck first; nothing else."""
+    formation = self.__opening_formation__
+    if formation is None or not self._liesAsOpening():
+      return ''
+    return self.__language_book__.said('opening.formation',
+                                       formation.said())
 
   def chooseOpponent(self, level: str) -> None:
     """The 'chooseOpponent' method takes the opponent 'level' as the
@@ -912,7 +1248,7 @@ class BilliardsWindow(MainWindow):
     lag; in the sandbox, the balls as a game opens for the cue ball
     chosen, on the side last chosen. The last shot is no longer there
     to be shown again, nor its call on the club board."""
-    table, spot = self.view.table, self.__opening_spot__
+    table = self.view.table
     self._stopPlaying()
     self._forgetShot()
     self._clearMark()
@@ -924,6 +1260,7 @@ class BilliardsWindow(MainWindow):
     self.__layout_declined__ = None
     self._say(None, 'neutral')
     self._stopPlacing()
+    self.__opening_formation__ = None
     if self.__window_mode__ == 'game' and self.isKegler():
       game = self.kegleGame()
       self.__kegle_game__ = game.withDistance(game.match.distance)
@@ -937,14 +1274,14 @@ class BilliardsWindow(MainWindow):
       if match.phase == 'lag':
         self.view.balls = table.lagPosition()
       else:
-        self.view.balls = table.openingFor(match.cueBall(), spot)
+        self.view.balls = self._openingBalls(match.cueBall())
       self._faceTheFoot()
     elif self.isKegler():
       self.view.balls = KegleTable(table).opening()
       self._raisePins(self.view.balls)
       self.panel.chooseCue('red')
     else:
-      self.view.balls = table.openingFor(self.panel.cueName, spot)
+      self.view.balls = self._openingBalls(self.panel.cueName)
     self.refresh()
 
   def refresh(self, ) -> None:
@@ -962,7 +1299,8 @@ class BilliardsWindow(MainWindow):
       panel.heading = book.said('tool.sandbox')
       panel.setSkipAvailable(False)
       panel.scoreRows = ()
-      panel.status = book.said('sandbox.status')
+      panel.status = _sentences(book.said('sandbox.status'),
+                                self._formationWords())
       panel.setCueFree(True)
       choices = []
       if self.resting() and self.openingSpot():
@@ -1014,7 +1352,8 @@ class BilliardsWindow(MainWindow):
       panel = self.panel
       self._clearTrails()
       self._showHands(self._struckBalls(
-        (*heading, panel.speed, panel.top, panel.side, panel.rise)))
+        (*heading, panel.speed, panel.top, panel.side,
+         self._laidRise(heading))))
     if self.__pull_armed__:
       self._showSpring()
 
@@ -1061,7 +1400,7 @@ class BilliardsWindow(MainWindow):
     self.__stay_down__ = True
     try:
       self._strike((*heading, panel.speed, panel.top, panel.side,
-                    panel.rise))
+                    self._laidRise(heading)))
     finally:
       self.__stay_down__ = False
 
@@ -1103,18 +1442,19 @@ class BilliardsWindow(MainWindow):
     if heading is not None:
       panel = self.panel
       self.view.setStick(self.cueBall(), heading, drawn, panel.top,
-                         panel.side, panel.rise)
+                         panel.side, self._laidRise(heading))
 
   def shoot(self, aimX: float, aimY: float) -> None:
     """The 'shoot' method strikes the cue ball at once at the point the
     panel says so it leaves along the aim 'aimX', 'aimY' at the power the
-    panel says, the stick's butt lifted as the panel says, the stick
-    laid off the aim by the squirt as a player allows for it, if the
-    balls rest and the game lets it; in a lag, the first call sets
+    panel says, the stick's butt lifted as the panel says and no less
+    than passes over the cushion behind the ball ('_laidRise'), the
+    stick laid off the aim by the squirt as a player allows for it, if
+    the balls rest and the game lets it; in a lag, the first call sets
     white's shot, the second strikes both at once."""
     panel = self.panel
     self._strike((aimX, aimY, panel.speed, panel.top, panel.side,
-                  panel.rise))
+                  self._laidRise((aimX, aimY))))
 
   def setFlinging(self, flinging: bool) -> None:
     """The 'setFlinging' method turns the debug 'Fling pins' on or off
@@ -1229,20 +1569,55 @@ class BilliardsWindow(MainWindow):
     '__rise_step__' degrees a step, lowers it below nought; kept from
     level to '__rise_most__' (the user: cue inclination; struck off the
     middle with the butt up, the ball spins about its own way and the
-    cloth bends it). A change counts as the aim begun, and a stroke
-    being pulled shows the cue at its new rise."""
-    picker = self.panel.picker
-    rise = picker.rise + steps * self.__rise_step__
-    rise = min(max(rise, 0.0), self.__rise_most__)
-    if rise == picker.rise:
+    cloth bends it). Where a cushion behind the ball holds the butt up
+    ('leastRise'), lifting goes on from there, to the next step above
+    it at the least, and lowering stops there: the stick lies no lower.
+    A change counts as the aim begun, and a stroke being pulled shows
+    the cue at its new rise."""
+    picker, step = self.panel.picker, self.__rise_step__
+    least = self.leastRise()
+    picker.setLeast(least)
+    before = picker.rise
+    rise = picker.lifted + steps * step
+    if steps > 0.0:
+      rise = max(rise, (math.floor(least / step + 1e-9) + 1.0) * step)
+    picker.setRise(min(max(rise, 0.0), self.__rise_most__))
+    if picker.rise == before:
       return
-    picker.setRise(rise)
     self._aimBegun()
     self._showStick()
 
   def levelCue(self, ) -> None:
-    """The 'levelCue' method lays the cue level again."""
+    """The 'levelCue' method lays the cue level again, as level as a
+    cushion behind the ball lets it lie."""
     self.raiseBy(-self.__rise_most__ / self.__rise_step__)
+
+  def clearance(self, ) -> Clearance:
+    """The 'clearance' method returns what tells how far the cue's
+    butt must be lifted over the cushions of the table played
+    ('Clearance')."""
+    return Clearance(self.view.table)
+
+  def leastRise(self, aim: tuple[float, float] = None) -> float:
+    """The 'leastRise' method returns how far, in degrees, the cue's
+    butt must be lifted for the stick to pass over the cushion and rail
+    behind the cue ball, struck at the panel's point along 'aim', the
+    way the camera faces if not given (the user: near a cushion "the
+    horizontal cue can impact only at the top of the cue ball. To make
+    a 'center' shot in this position, the cue would have to be
+    inclined"): nought where a level stick passes, and with no aim to
+    lay it along, or the cue ball in a pocket."""
+    if aim is None:
+      aim = self.view.cameraHeading()
+    panel = self.panel
+    named = {ball.name: ball for ball in self.view.balls}
+    ball = named.get(panel.cueName)
+    if aim is None or ball is None or isParked(ball.x, ball.y):
+      return 0.0
+    if not math.hypot(aim[0], aim[1]) > 0.0:
+      return 0.0
+    return self.clearance().leastRise(ball, aim[0], aim[1], panel.top,
+                                      panel.side)
 
   def backswingOf(self, speed: float) -> float:
     """The 'backswingOf' method returns how far back the cue is drawn,
@@ -1453,8 +1828,7 @@ class BilliardsWindow(MainWindow):
     self.__window_match__ = match
     self._clearMark()
     self._clearTrails()
-    self.view.balls = self.view.table.openingFor(match.cueBall(),
-                                                 self.__opening_spot__)
+    self.view.balls = self._openingBalls(match.cueBall())
     self._faceTheFoot()
     self.refresh()
 
@@ -1519,8 +1893,7 @@ class BilliardsWindow(MainWindow):
     self.__shot_record__ = None
     self._clearMark()
     self._clearTrails()
-    self.view.balls = self.view.table.openingFor(match.cueBall(),
-                                                 self.__opening_spot__)
+    self.view.balls = self._openingBalls(match.cueBall())
     self._faceTheFoot()
     self._saySkipped('skip.carom', match.starter)
     self.refresh()
@@ -1683,7 +2056,7 @@ class BilliardsWindow(MainWindow):
     if match.phase == 'lag':
       lagger = 'yellow' if self.__lag_first__ is not None else 'white'
       status = book.said('status.setting', status, book.ball(lagger))
-    panel.status = status
+    panel.status = _sentences(status, self._formationWords())
     panel.setCueFree(False)
     panel.setSkipAvailable(match.phase == 'lag' and not self.playing)
     panel.setChooseWords(book.said('choose.break'),
@@ -1691,7 +2064,8 @@ class BilliardsWindow(MainWindow):
     choices = []
     if match.phase == 'choose':
       choices.append('choose')
-    if match.needsOpening() and self.__shot_record__ is None:
+    if match.needsOpening() and self.__shot_record__ is None and (
+        self.__opening_kind__ == 'fixed'):
       choices.append('spot')
     if match.phase == 'play' and self._frozenBalls():
       choices.append('respot')
@@ -1996,19 +2370,28 @@ class BilliardsWindow(MainWindow):
     if self.__pull_armed__ and heading is not None:
       panel = self.panel
       self.view.setStick(self.cueBall(), heading, self.__pull_drawn__,
-                         panel.top, panel.side, panel.rise)
+                         panel.top, panel.side, self._laidRise(heading))
+
+  def _laidRise(self, aim: tuple[float, float] | None) -> float:
+    """Returns how far the cue's butt is lifted, in degrees, for a
+    stroke of the cue ball along 'aim' at the panel's point: as far as
+    the player lifted it and no less than passes over the cushion
+    behind the ball ('leastRise'); the panel's picker told of that
+    least, so that it and the view show the stick as it lies. With no
+    aim, as the panel has it."""
+    picker = self.panel.picker
+    if aim is not None:
+      picker.setLeast(self.leastRise(aim))
+    return picker.rise
 
   def _showRise(self, *_) -> None:
     """Says over the view how far the cue's butt is lifted, in the
-    language spoken, for as long as it is (the panel's own words of it
-    show only with the point struck); nothing while the cue is
-    level."""
-    rise, words = self.panel.rise, ''
-    if rise > 0.0:
-      book = self.__language_book__
-      words = book.said('hit.rise', book.number(rise, 0))
-      words = words[:1].upper() + words[1:]
-    self.view.setRiseWords(words)
+    language spoken, for as long as it is, and that it is lifted over
+    the cushion where the cushion holds it up ('ShotPanel.riseWords';
+    the panel's own words of it show only with the point struck);
+    nothing while the cue is level."""
+    words = self.panel.riseWords()
+    self.view.setRiseWords(words[:1].upper() + words[1:])
 
   def _spinner(self, top: float, side: float) -> Callable[[], None]:
     """Returns what a key moving the point struck by 'top' and 'side'
@@ -2022,9 +2405,14 @@ class BilliardsWindow(MainWindow):
 
   def _neutral(self, ) -> None:
     """Makes the stroke neutral for a new shot (the user: each shot
-    starts neutral): the point struck the middle, the cue level."""
-    self.panel.picker.centre()
-    self.panel.picker.level()
+    starts neutral): the point struck the middle, the cue level, as
+    level as the cushion behind the ball lets it lie once the shot is
+    aimed ('_laidRise'); what the cushion made of the last shot's
+    stick is forgotten."""
+    picker = self.panel.picker
+    picker.centre()
+    picker.level()
+    picker.setLeast(0.0)
 
   def _strikes(self, ) -> bool:
     """Tells whether the cue ball may be struck now: the balls at rest,
@@ -2162,7 +2550,7 @@ class BilliardsWindow(MainWindow):
                           match.cueBall(), False, match.streak,
                           match.inHand, hand, seed)
     return Deliberation('carom', self.motion, self.cue, None,
-                        match.cueBall(), match.needsOpening(), None,
+                        match.cueBall(), self._redFirst(), None,
                         False, hand, seed)
 
   def _computerAsks(self, balls: tuple[Ball, ...]) -> None:
@@ -2199,17 +2587,22 @@ class BilliardsWindow(MainWindow):
     slider.quantity = min(max(0.001 * answer['speed'], slider.low),
                           slider.high)
     self._headTo(*answer['aim'])
+    self._laidRise(answer['aim'])
     self.__computer_answer__ = (self.view.balls, answer,
                                 now + self.__computer_beat__)
     self.refresh()
 
   def _computerStrikes(self, answer: dict) -> None:
     """Strikes the stroke the computer decided on, as a stroke of the
-    player's is struck, watched from where the camera stands; at a lag
-    it strikes its ball with white's shot as the player set it."""
+    player's is struck, watched from where the camera stands, its stick
+    as level as the cushion behind its ball lets it lie, as it thought
+    the stroke out ('Imagination'); at a lag it strikes its ball with
+    white's shot as the player set it."""
     self.__computer_answer__ = None
     panel = self.panel
-    setting = (*answer['aim'], panel.speed, panel.top, panel.side, 0.0)
+    panel.picker.level()
+    setting = (*answer['aim'], panel.speed, panel.top, panel.side,
+               self._laidRise(answer['aim']))
     self.__computer_striking__ = True
     self.__stay_down__ = True
     try:
@@ -2248,8 +2641,7 @@ class BilliardsWindow(MainWindow):
       'kind': 'shot', 'cue': self.panel.cueName,
       'owner': match.cueBall() if game else '', 'before': before,
       'aim': tuple(setting[:2]), 'late': self._late(),
-      'opening': (match.needsOpening() if game and not self.isKegler()
-                  else False),
+      'opening': self._redFirst(),
     }
     if not game:
       self.__mulligan_balls__ = before
@@ -2852,7 +3244,7 @@ class BilliardsWindow(MainWindow):
         after = table.respotted(after, match.cueBall() or record['cue'],
                                 call.respot)
       if match.needsOpening():
-        after = table.openingFor(match.cueBall(), self.__opening_spot__)
+        after = self._openingBalls(match.cueBall())
         self._faceTheFoot()
       if lay:
         self.view.balls = after
@@ -2979,7 +3371,7 @@ class BilliardsWindow(MainWindow):
     trenches = Trenches(view.table, self.motion.cloth, self.cue)
     view.setTrenches(trenches.trenchesOf(
       view.balls, panel.cueName, aim[0], aim[1], speed, panel.top,
-      panel.side, panel.rise))
+      panel.side, self._laidRise(aim)))
 
   def _showUnfolded(self, ) -> None:
     """Shows the balls in the maps of the table unfolded, beside it and
@@ -2996,7 +3388,7 @@ class BilliardsWindow(MainWindow):
                             (self.fullShown, self.fullMap)):
       if shown:
         unfolded.showShot(view.balls, panel.cueName, aim, panel.top,
-                          panel.side, panel.speed, panel.rise)
+                          panel.side, panel.speed, self._laidRise(aim))
     self._preview(aim)
 
   def _preview(self, aim: tuple[float, float] | None) -> None:
@@ -3065,12 +3457,13 @@ class BilliardsWindow(MainWindow):
     recorder = self.recorderFor(view.balls, self.__preview_rate__)
     angle = math.atan2(aim[1], aim[0])
     turns = (0.0, -math.radians(spread), math.radians(spread))
+    rise = self._laidRise(aim)
     recordings = []
     for previewer, turn in zip(self.previewers(), turns):
       struck = self.cue.sent(cue, math.cos(angle + turn),
                              math.sin(angle + turn), panel.speed,
                              panel.top, panel.side, view.table.radius,
-                             panel.rise)
+                             rise)
       balls = tuple(struck if ball.name == cue.name else ball
                     for ball in view.balls)
       recordings.append(Recording(tuple(ball.name for ball in balls),
@@ -3117,8 +3510,7 @@ class BilliardsWindow(MainWindow):
                                      self.phrasebook()).words
     shot = Shot(self.panel.cueName, match.cueBall() if game else '',
                 self.view.balls, recording.touchesOf(), recording.last(),
-                match.needsOpening() if game else False, aim[0], aim[1],
-                False, False)
+                self._redFirst(), aim[0], aim[1], False, False)
     return self.referee().call(shot).words
 
   def enterRoom(self, ) -> None:
@@ -3356,7 +3748,7 @@ class BilliardsWindow(MainWindow):
                                            'board.hr')]
       roundLabel = book.said('board.inning')
       rounds = match.innings[at] if playing else max(match.innings)
-      colours = [_BOARD_COLOURS[name] for name in match.balls]
+      colours = [self._boardColours(name) for name in match.balls]
       beads, tier = run, _tierOf(run, 3, 5)
       due = -1
       lamp = book.said('board.matchball')
@@ -3398,6 +3790,15 @@ class BilliardsWindow(MainWindow):
       'cushionDue': bool(kegler and playing and match.streak.cushionDue),
       'cushionLabel': book.said('board.cushion'),
     }, book)
+
+  def _boardColours(self, name: str) -> tuple[str, str]:
+    """Returns the two tones the boards draw the ball 'name' with:
+    its own while it has the colour it was made, else the colour the
+    balls' design gives it."""
+    design = self.ballDesign()
+    if name in _BOARD_COLOURS and design.bodyOf(name) == BODIES[name]:
+      return _BOARD_COLOURS[name]
+    return design.tintOf(name), design.tintOf(name)
 
   def _pushBoards(self, ) -> None:
     """Shows the club boards as 'boards' has them."""
@@ -3651,6 +4052,97 @@ def _calledWords(call: object, book: Phrasebook) -> str:
 #  another player, or the computer at a level in 'LEVELS'.
 _OPPONENT_WORDS = {'': 'opponent.human', 'beginner': 'opponent.beginner',
                    'club': 'opponent.club', 'master': 'opponent.master'}
+
+
+#  How a three-cushion game may open: drawn from nine spots, as the
+#  Korean tours draw it, or the FFB's fixed spots; and the phrase that
+#  names each in the menu 'Opening'.
+OPENINGS = ('drawn', 'fixed')
+_OPENING_WORDS = {'drawn': 'opening.drawn', 'fixed': 'opening.fixed'}
+#  The menu 'Balls': the phrase each kind of mark, each size, each
+#  shape and each ball's own colour goes by; how many marks a ball may
+#  be given; a mark's length in mm at each size, by kind (a circle's
+#  width across); a rectangle's width as a share of its length at each
+#  shape, the last the Korean tours' bar; and the blue the red ball may
+#  be instead.
+_MARK_WORDS = {'none': 'balls.none', 'circles': 'balls.circles',
+               'rectangles': 'balls.rectangles'}
+_MARK_COUNTS = (2, 4, 6, 8, 12, 20)
+_SIZE_WORDS = ('balls.small', 'balls.medium', 'balls.large',
+               'balls.huge')
+_SIZES = {'circles': (5.0, 7.5, 11.0, 16.0),
+          'rectangles': (14.0, 20.0, 26.0, 34.0)}
+_SHAPE_WORDS = ('balls.square', 'balls.stout', 'balls.slim')
+_SHAPES = (1.0, 0.4, 5.0 / 26.0)
+_BODY_WORDS = {'white': 'balls.white', 'yellow': 'balls.yellow',
+               'red': 'balls.red'}
+_BLUE = '#1b4fc4'
+
+
+def _sentences(first: str, second: str) -> str:
+  """Returns 'first' and, if there is one, 'second' after it, a
+  full stop and a space between them."""
+  if not second:
+    return first
+  return '%s. %s' % (first.rstrip('.'), second)
+
+
+def _colourOf(colour: str) -> Color:
+  """Returns the colour '#rrggbb' as a 'Color'."""
+  shade = QColor(colour)
+  return Color(shade.red(), shade.green(), shade.blue())
+
+
+def _sizesOf(design: BallDesign) -> tuple:
+  """Returns the lengths the menu 'Balls' offers for the marks of
+  'design', by its kind; a ball without marks has the rectangles'."""
+  return _SIZES.get(design.marks(), _SIZES['rectangles'])
+
+
+def _sizeStep(design: BallDesign) -> int:
+  """Returns the size of the menu 'Balls' the marks of 'design' are
+  nearest to."""
+  gaps = [abs(size - design.length()) for size in _sizesOf(design)]
+  return gaps.index(min(gaps))
+
+
+def _shapeStep(design: BallDesign) -> int:
+  """Returns the shape of the menu 'Balls' the rectangles of 'design'
+  are nearest to, by how wide they are for their length."""
+  share = design.width() / design.length()
+  gaps = [abs(shape - share) for shape in _SHAPES]
+  return gaps.index(min(gaps))
+
+
+def _sized(design: BallDesign, size: int, shape: int) -> BallDesign:
+  """Returns 'design' with marks of the size step 'size' of its kind
+  and, rectangles, as wide for their length as the shape step 'shape'
+  has them; circles are as wide as long."""
+  length = _sizesOf(design)[size]
+  share = 1.0 if design.marks() == 'circles' else _SHAPES[shape]
+  return BallDesign(design.marks(), design.count(), design.color(),
+                    length, length * share, design.corners(),
+                    design.bodies())
+
+
+def savedOpening() -> str:
+  """Returns how the billiards were last told to open a three-cushion
+  game, kept by 'BilliardsWindow.chooseOpening': 'fixed', the FFB's
+  spots, or, as when never told, 'drawn' from nine spots as the Korean
+  tours draw it (the user: "make that be the default")."""
+  saved = QSettings(*_SETTINGS).value('opening', '')
+  return str(saved) if saved in OPENINGS else 'drawn'
+
+
+def savedBallDesign() -> BallDesign:
+  """Returns how the balls were last told to look, kept by
+  'BilliardsWindow.chooseBallDesign'; never told, or kept as what is
+  no design, the default, the Korean tours' ball ('BallDesign')."""
+  saved = QSettings(*_SETTINGS).value('balls', '')
+  try:
+    return BallDesign.fromSaved(json.loads(str(saved)))
+  except ValueError:
+    return BallDesign()
 
 
 def savedOpponent() -> str:

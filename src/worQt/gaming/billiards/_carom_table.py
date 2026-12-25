@@ -197,6 +197,18 @@ class CaromTable(NamedTuple):
             *[(x, foot) for x in across],
             *[(x, head) for x in across])
 
+  def laid(self, places: dict) -> tuple[Ball, Ball, Ball]:
+    """The 'laid' method returns white, yellow and red laid still
+    where 'places' says, each by its name its 'x' and 'y', each turned
+    its own way, as a hand put it there: the balls as any opening has
+    them ('Formation.ballsOn'). A ball left out raises."""
+    missing = [name for name in ('white', 'yellow', 'red')
+               if name not in places]
+    if missing:
+      raise ValueError('every ball is laid somewhere, also %s'
+                       % (missing,))
+    return self._laid(places)
+
   def _laid(self, places: dict) -> tuple[Ball, Ball, Ball]:
     """Returns white, yellow and red laid still where 'places' says,
     each turned its own way, as a hand put it there."""

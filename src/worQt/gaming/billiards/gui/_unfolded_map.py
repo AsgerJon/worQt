@@ -790,6 +790,14 @@ class UnfoldedMap(PaintedWidget):
       return Color(207, 207, 207)
     return self.__ball_colors__.get(name, self.__fallback_arc_color__)
 
+  def setBallColors(self, colours: dict) -> None:
+    """The 'setBallColors' method draws the balls in 'colours', each
+    by its name a 'Color' (the user: the balls' own colours to
+    choose)."""
+    self.__ball_colors__ = {**self.__ball_colors__, **colours}
+    self.__map_backdrop__ = None
+    self._changed()
+
   def setKegler(self, kegler: bool) -> None:
     """The 'setKegler' method draws keglebillard's balls, the marked
     white pale grey, or three-cushion's."""

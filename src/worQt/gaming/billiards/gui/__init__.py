@@ -30,7 +30,10 @@ The 'worQt.gaming.billiards.gui' package shows a three-cushion table in
   the aim step and the boxes, 'Hand', 'Sound' and 'Shadow'.
 - BilliardsWindow: the window round it, the balls moving on the
   cloth; 'savedLanguage', the language it was last told to speak, and
-  'savedOpponent', whom it was last told to play against.
+  'savedOpponent', whom it was last told to play against,
+  'savedOpening', how it was last told to open a three-cushion game,
+  one of 'OPENINGS', and 'savedBallDesign', how the balls were last
+  told to look.
 - BilliardsApp: the application, run with 'python -m
   worQt.gaming.billiards'.
 """
@@ -51,6 +54,8 @@ from ._unfolded_map import UnfoldedMap, PaintUnfoldedMap
 from ._billiards_sounds import BilliardsSounds
 from ._billiards_window import BilliardsWindow, savedLanguage
 from ._billiards_window import savedOpponent
+from ._billiards_window import OPENINGS, savedOpening
+from ._billiards_window import savedBallDesign
 from ._billiards_app import BilliardsApp
 
 __all__ = (
@@ -77,5 +82,8 @@ __all__ = (
   'BilliardsWindow',
   'savedLanguage',
   'savedOpponent',
+  'OPENINGS',
+  'savedOpening',
+  'savedBallDesign',
   'BilliardsApp',
 )

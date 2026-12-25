@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING
 
+from ._clearance import Clearance
 from ._kegle_game import KegleGame
 from ._kegle_motion import KegleMotion, KegleRecorder
 from ._kegle_referee import KegleReferee, KegleShot
@@ -36,7 +37,10 @@ class Imagination:
   imagination IS the real engine: it plays a stroke as meant, through
   the same 'cue' ('Cue.sent') on the same 'motion', the balls as they
   lie, and reads the same referee's call. What it knows is where the
-  balls lie and the rules; its hand is another matter ('Skill').
+  balls lie and the rules; its hand is another matter ('Skill'). Its
+  stick is a stick like the player's: it lies as level as the cushion
+  behind the ball lets it, its butt lifted as far as it takes to pass
+  over ('Clearance.leastRise'), and the stroke is played so.
 
   'carom' plays a three-cushion stroke, 'kegler' a keglebillard stroke
   on the table 'kegle', red struck, 'alone' one ball by itself (the
@@ -58,6 +62,7 @@ class Imagination:
     self.table = motion.table
     self.radius = motion.table.radius
     self.reach = motion.reach()
+    self.clearance = Clearance(motion.table)
     self.referee = Referee(Rules(), motion)
     self.count = 0
     self.kegleMotion = None
@@ -76,10 +81,22 @@ class Imagination:
                top: float, side: float) -> tuple:
     """The 'struckOf' method returns 'balls' with the ball 'cue' struck
     to leave along 'angle', radians on the table, at 'speed' mm/s as a
-    ball struck in the middle leaves, at 'top' and 'side'."""
-    return tuple(self.cue.sent(ball, math.cos(angle), math.sin(angle),
-                               speed, top, side, self.radius)
+    ball struck in the middle leaves, at 'top' and 'side', the stick's
+    butt lifted as far as the cushion behind the ball makes it
+    ('riseOf')."""
+    return tuple(self._sent(ball, angle, speed, top, side)
                  if ball.name == cue else ball for ball in balls)
+
+  def riseOf(self, ball: Ball, angle: float, top: float,
+             side: float) -> float:
+    """The 'riseOf' method returns how far, in degrees, the stick's
+    butt is lifted to strike 'ball' at 'top' and 'side', drawn in to
+    where the chalk holds, so it leaves along 'angle': the least that
+    passes over the cushion and rail behind it, nought where a level
+    stick does."""
+    top, side = self.cue.hitOf(top, side)
+    return self.clearance.leastRise(ball, math.cos(angle),
+                                    math.sin(angle), top, side)
 
   def carom(self, balls: tuple, cue: str, angle: float, speed: float,
             top: float, side: float, opening: bool) -> tuple:
@@ -124,7 +141,19 @@ class Imagination:
     strikes it, and returns it at rest and its touches (the lag is
     judged a ball at a time)."""
     self.count += 1
-    struck = self.cue.sent(ball, math.cos(angle), math.sin(angle), speed,
-                           top, side, self.radius)
+    struck = self._sent(ball, angle, speed, top, side)
     after, touches = self.motion.played((struck,), _LONGEST)
     return after[0], tuple(touches)
+
+  # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+  #  PRIVATE METHODS  # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+  # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+
+  def _sent(self, ball: Ball, angle: float, speed: float, top: float,
+            side: float) -> Ball:
+    """Returns 'ball' struck as 'Cue.sent' strikes it, to leave along
+    'angle' at 'speed' mm/s, at 'top' and 'side', the stick's butt
+    lifted as far as the cushion behind the ball makes it."""
+    return self.cue.sent(ball, math.cos(angle), math.sin(angle), speed,
+                         top, side, self.radius,
+                         self.riseOf(ball, angle, top, side))
