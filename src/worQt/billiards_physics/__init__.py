@@ -1,0 +1,59 @@
+"""
+The 'worQt.billiards_physics' package is research into the physics of
+billiards, apart from the game ('worQt.gaming.billiards'), by the
+user's procedure: a small learned model of the table, a list of hard
+rules it must obey, a list of softer predictions that give it a loss,
+and rounds that add rules and predictions and teach it again.
+
+- Physics: the learned table: rigid spheres on a flat bed whose three
+  contact laws are small nets, ClothLaw, CushionLaw and CollisionLaw,
+  some three thousand numbers in all.
+- HardRule, hardRules: a rule the table obeys whatever it has learned,
+  held by how the laws are built and proved by a search for a breach.
+- Prediction, predictions: something the table ought to show, with its
+  source and the room it is given, and the loss for missing it.
+- Inquiry: a table, the rules and the predictions of a round: it
+  teaches the table, proves the rules and tells how each prediction
+  fares.
+- taughtTables, openQuestions: several tables taught the same things
+  from different starts, and the balls at a cushion they disagree most
+  about: what nothing said so far decides, the next things to ask.
+"""
+#  Apache-2.0 license
+#  Copyright (c) 2026 Asger Jon Vistisen
+from __future__ import annotations
+
+from ._measures import CUSHIONS, GRAVITY, LENGTH, MASS, NOSE, RADIUS
+from ._measures import REACH, WIDTH
+from ._cloth_law import ClothLaw
+from ._cushion_law import CushionLaw
+from ._collision_law import CollisionLaw
+from ._physics import Physics
+from ._hard_rule import HardRule
+from ._prediction import Prediction
+from ._rules import hardRules
+from ._predictions import predictions
+from ._inquiry import Inquiry
+from ._doubts import openQuestions, taughtTables
+
+__all__ = (
+  'CUSHIONS',
+  'GRAVITY',
+  'LENGTH',
+  'MASS',
+  'NOSE',
+  'RADIUS',
+  'REACH',
+  'WIDTH',
+  'ClothLaw',
+  'CushionLaw',
+  'CollisionLaw',
+  'Physics',
+  'HardRule',
+  'Prediction',
+  'hardRules',
+  'predictions',
+  'Inquiry',
+  'taughtTables',
+  'openQuestions',
+)

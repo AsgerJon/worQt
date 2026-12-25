@@ -80,6 +80,9 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src python -m worQt.gaming.billiards
 # display: my sandbox has no GPU, so the user runs it)
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src python previews/shoot_billiards.py
 
+# Run the rounds of the billiards physics research (torch; one core)
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src python -m worQt.billiards_physics
+
 # Run the beam lab: an RC beam on a rig, pushed by a displacement
 # controlled actuator, reckoned by OpenSees (needs openseespy, not yet in
 # pyproject.toml)
@@ -214,6 +217,13 @@ a summary. Add new notes to the package's own file, not here.
   workers, unfolded maps, the walking room. Notes:
   `src/worQt/gaming/billiards/CLAUDE.md` (and the user's physics in
   memory).
+- `billiards_physics` — research into the physics of billiards, apart
+  from the game: a small learned table (rigid spheres whose cloth,
+  cushion and ball-on-ball laws are small nets), a list of hard rules
+  it obeys by how it is built, a list of softer predictions that give
+  it a loss, and rounds that add to both and teach it again; torch,
+  Qt-free. `python -m worQt.billiards_physics` runs the rounds. Notes:
+  `src/worQt/billiards_physics/CLAUDE.md`.
 - `phys` — the lab's own rigid body physics, first for a vehicle:
   bodies, the ground, ties, welds, springs, dampers, actuators,
   contacts, the hexapod, compiled Warp stepping, sleeping; the tower

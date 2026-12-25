@@ -1,0 +1,28 @@
+"""
+The measures of the table and its balls that the research takes as
+given, in metres, kilograms and seconds.
+"""
+#  Apache-2.0 license
+#  Copyright (c) 2026 Asger Jon Vistisen
+from __future__ import annotations
+
+import math
+
+RADIUS = 0.03075  # a ball's radius
+MASS = 0.21  # a ball's mass
+GRAVITY = 9.81
+NOSE = 0.037  # the height of a cushion's nose over the cloth
+LENGTH = 2.84  # the cloth between the noses, along
+WIDTH = 1.42  # and across
+#  A solid sphere's moment of inertia about its middle.
+INERTIA = 0.4 * MASS * RADIUS * RADIUS
+#  The nose touches a ball above its middle: the line from the ball's
+#  middle to the nose leans this far up off the cloth's plane.
+SINE = (NOSE - RADIUS) / RADIUS
+COSINE = math.sqrt(1.0 - SINE * SINE)
+#  How near the nose line the middle of a ball touching the cushion is.
+REACH = RADIUS * COSINE
+#  The cushions: each its name, its inward normal across and along the
+#  table, and how far its nose line lies along that normal.
+CUSHIONS = (('left', (1.0, 0.0), 0.0), ('right', (-1.0, 0.0), -WIDTH),
+            ('foot', (0.0, 1.0), 0.0), ('head', (0.0, -1.0), -LENGTH))
