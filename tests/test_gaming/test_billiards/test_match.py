@@ -84,6 +84,18 @@ class TestMatch(BilliardsTest):
     self.assertEqual(named.names, ('Ann', 'Bo'))
     self.assertEqual((named[0], named[2:]), (broke[0], broke[2:]))
 
+  def test_ruled(self) -> None:
+    """A match is judged by other rules from when it is told, all
+    else as it stands."""
+    match = Match(Rules(), ('A', 'B')).begun().lagged('white')
+    danish = Rules(3, 40, 0, True, 0, 0.0, True, 'ddbu')
+    other = match.ruled(danish)
+    self.assertEqual(match.rules.code, 'ffb')
+    self.assertEqual(other.rules, danish)
+    self.assertEqual(other.ruled(Rules()), match)
+    self.assertEqual((other.phase, other.names, other.lagWinner),
+                     (match.phase, match.names, match.lagWinner))
+
   def test_innings(self) -> None:
     """Points continue the inning, a miss or a foul passes the turn; the
     run, counted from nought in the breaker's first inning too, the best

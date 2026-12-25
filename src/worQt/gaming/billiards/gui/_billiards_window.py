@@ -26,6 +26,7 @@ from .. import KegleCall, KegleGame, KegleMatch, KegleMotion
 from .. import KegleRecorder, KegleReferee
 from .. import KegleShot, KegleTable, PinField, Rules, Shot, ShotWorker
 from .. import BODIES, BallDesign, Clearance, Formation, Outcome, Stance
+from .. import CODES
 from .. import LEVELS, Deliberation, Skill
 from .._kegle_motion import flingOf
 from .._phrasebook import ENGLISH, Phrasebook
@@ -346,6 +347,12 @@ class BilliardsWindow(MainWindow):
   __opening_formation__: Formation | None = None
   __opening_menu__: QMenu | None = None
   __opening_actions__: dict | None = None
+  #  The rule book three-cushion is judged by (the user: "Have the
+  #  French rules be the default with Danish as an option"), one of
+  #  'CODES', and the menu 'Rules'.
+  __rules_code__: str = 'ffb'
+  __rules_menu__: QMenu | None = None
+  __rules_actions__: dict | None = None
   #  The menu 'Balls' (the user: marks and colours to choose): its
   #  actions by phrase, and the colour asked for under way.
   __balls_menu__: QMenu | None = None
@@ -530,6 +537,7 @@ class BilliardsWindow(MainWindow):
     self.__fling_action__ = fling
     self._buildOpeningMenu()
     self._buildBallsMenu()
+    self._buildRulesMenu()
     self._buildLanguageMenu()
     self._buildOpponentMenu()
     self._wordMenus()
@@ -607,6 +615,23 @@ class BilliardsWindow(MainWindow):
       action.triggered.connect(
         lambda *_, kind=kind: self.chooseOpening(kind))
       self.__opening_actions__[kind] = action
+
+  def _buildRulesMenu(self, ) -> None:
+    """Builds the menu 'Rules' (the user: "Have the French rules be
+    the default with Danish as an option"): the rule book three-cushion
+    is judged by, the FFB's or DDBU's, the one in use ticked; choosing
+    one takes it and keeps it ('chooseRules')."""
+    menu = self.__rules_menu__ = self.mainMenuBar.addMenu('Rules')
+    group = QActionGroup(menu)
+    group.setExclusive(True)
+    self.__rules_actions__ = {}
+    for code in CODES:
+      action = menu.addAction(code)
+      action.setCheckable(True)
+      group.addAction(action)
+      action.triggered.connect(
+        lambda *_, code=code: self.chooseRules(code))
+      self.__rules_actions__[code] = action
 
   def _buildBallsMenu(self, ) -> None:
     """Builds the menu 'Balls' (the user: "make the rotation
@@ -688,7 +713,8 @@ class BilliardsWindow(MainWindow):
                                   self.__language_menu__,
                                   self.__opponent_menu__,
                                   self.__opening_menu__,
-                                  self.__balls_menu__):
+                                  self.__balls_menu__,
+                                  self.__rules_menu__):
         continue
       for action in [top] + list(menu.actions()):
         if action.isSeparator():
@@ -718,6 +744,11 @@ class BilliardsWindow(MainWindow):
       action.setText(book.said('opening.told', told) if kind == 'told'
                      else book.said(_OPENING_WORDS[kind]))
       action.setChecked(kind == self.__opening_kind__)
+    if self.__rules_menu__ is not None:
+      self.__rules_menu__.setTitle(book.said('menu.rules'))
+    for code, action in (self.__rules_actions__ or {}).items():
+      action.setText(book.said(_RULES_WORDS[code]))
+      action.setChecked(code == self.__rules_code__)
     self._wordBalls()
 
   def _wordBalls(self, ) -> None:
@@ -790,7 +821,7 @@ class BilliardsWindow(MainWindow):
       return self.kegleGame().match
     if self.__window_match__ is None:
       players = self._seatNames(self.__language_book__)
-      self.__window_match__ = Match(Rules(), players).begun()
+      self.__window_match__ = Match(self._rules(), players).begun()
     return self.__window_match__
 
   def referee(self, ) -> Referee:
@@ -883,6 +914,47 @@ class BilliardsWindow(MainWindow):
     self._renamed(old, self._seatNames(book))
     self._wordMenus()
     self.refresh()
+
+  def rulesCode(self, ) -> str:
+    """The 'rulesCode' method returns the rule book three-cushion is
+    judged by, one of 'CODES': 'ffb', the French federation's Code
+    sportif, or 'ddbu', the Danish union's Spilleregler."""
+    return self.__rules_code__
+
+  def setRules(self, code: str) -> None:
+    """The 'setRules' method has three-cushion judged by the rule
+    book 'code', one of 'CODES' (the user: "Have the French rules be
+    the default with Danish as an option"); another raises. The match
+    under way is judged by it from now on, and matches to come. The
+    Danish rules differ from the French, in what the referee here
+    sees, in the opening shot from the fixed spots: red may be reached
+    by a cushion first (DDBU § 3, 2), where the French have it attacked
+    directly (2.2.03); and the calls cite DDBU's paragraphs. A call
+    already made stays as made. Keglebillard has its own rules. It does
+    not keep the choice ('chooseRules' does)."""
+    if code not in CODES:
+      raise ValueError('three-cushion is judged by one of %r, not %r'
+                       % (CODES, code))
+    self.__rules_code__ = code
+    match = self.__window_match__
+    if match is not None:
+      self.__window_match__ = match.ruled(self._rules())
+    self._wordMenus()
+    self.refresh()
+
+  def chooseRules(self, code: str) -> None:
+    """The 'chooseRules' method takes the rule book 'code' as the
+    menu 'Rules' chooses, and keeps the choice for the next run
+    ('savedRules')."""
+    settings = QSettings(*_SETTINGS)
+    settings.setValue('rules', code)
+    settings.sync()
+    self.setRules(code)
+
+  def _rules(self, ) -> Rules:
+    """Returns the rules a three-cushion match is played by: the
+    usual ones, judged by the rule book chosen."""
+    return Rules(*Rules()[:7], self.__rules_code__)
 
   def opening(self, ) -> str:
     """The 'opening' method returns how a three-cushion game opens,
@@ -1289,7 +1361,7 @@ class BilliardsWindow(MainWindow):
       self._faceTheFoot()
     elif self.__window_mode__ == 'game':
       players = self._seatNames(self.__language_book__)
-      self.__window_match__ = Match(Rules(), players).begun()
+      self.__window_match__ = Match(self._rules(), players).begun()
       match = self.match()
       if match.phase == 'lag':
         self.view.balls = table.lagPosition()
@@ -4074,6 +4146,8 @@ _OPPONENT_WORDS = {'': 'opponent.human', 'beginner': 'opponent.beginner',
                    'club': 'opponent.club', 'master': 'opponent.master'}
 
 
+#  The phrase that names each rule book in the menu 'Rules'.
+_RULES_WORDS = {'ffb': 'rules.ffb', 'ddbu': 'rules.ddbu'}
 #  How a three-cushion game may open: as a formation of the Korean
 #  tours' nine spots told beforehand, as one drawn for each match, or
 #  from the FFB's fixed spots; and the phrase that names each in the
@@ -4155,6 +4229,15 @@ def savedOpening() -> str:
   (the user: "make that be the default")."""
   saved = QSettings(*_SETTINGS).value('opening', '')
   return str(saved) if saved in OPENINGS else 'told'
+
+
+def savedRules() -> str:
+  """Returns the rule book the billiards were last told to judge
+  three-cushion by, kept by 'BilliardsWindow.chooseRules': 'ddbu', the
+  Danish union's, or, as when never told, 'ffb', the French
+  federation's (the user: "Have the French rules be the default")."""
+  saved = QSettings(*_SETTINGS).value('rules', '')
+  return str(saved) if saved in CODES else 'ffb'
 
 
 def savedBallDesign() -> BallDesign:

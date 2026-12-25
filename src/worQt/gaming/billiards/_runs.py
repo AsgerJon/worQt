@@ -92,13 +92,14 @@ def billiardsShow(filling: bool = False,
   itself)."""
   from worQt.gaming.billiards.gui import BilliardsApp, savedLanguage
   from worQt.gaming.billiards.gui import savedBallDesign, savedOpening
-  from worQt.gaming.billiards.gui import savedOpponent
+  from worQt.gaming.billiards.gui import savedOpponent, savedRules
   with BilliardsApp(*sys.argv) as app:
     app.window.show()
     if filling:
       app.window.showMaximized()
     app.window.setLanguage(savedLanguage())
     app.window.setOpponent(savedOpponent())
+    app.window.setRules(savedRules())
     app.window.setOpening(savedOpening())
     app.window.setBallDesign(savedBallDesign())
     app.window.enterRoom()

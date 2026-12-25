@@ -1,6 +1,8 @@
 """
 Rules, Shot, Call and Referee judge three-cushion shots as the French
-federation's Code sportif carambole has it (FFB, 2026-2027).
+federation's Code sportif carambole has it (FFB, 2026-2027), or, where
+a match is told to, as the Danish union's Spilleregler have it (DDBU,
+2026-2027).
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen
@@ -16,6 +18,21 @@ FROZEN = 0.1  # mm: balls this near, or a ball this near a cushion, touch
 #  the distance, for one level and played again, for a fault (the FFB's
 #  Code sportif has all three in its article 2.1.02).
 LAG_ARTICLES = ('2.1.02', '2.1.02', '2.1.02')
+#  The rule books a match may be judged by (the user: "Have the French
+#  rules be the default with Danish as an option"): the FFB's Code
+#  sportif carambole, and DDBU's Spilleregler for 1-bande og 3-bande
+#  carambole (kept at previews/rules/DDBU-Spilleregler-carambole-2026-27).
+CODES = ('ffb', 'ddbu')
+#  What DDBU's rules cite where the FFB's cite an article: a stroke
+#  before the balls are still (§ 10, 1, 3), over the shot clock (§ 8),
+#  with the opponent's ball (§ 10, 1, 10), into a ball frozen to the cue
+#  ball (§ 10, 1, 7 C), a ball off the table (§ 10, 1, 2), the opening
+#  (§ 3, 2), a carom that fails (§ 10, 1, 1), a carom and its cushions
+#  (§ 4, 1), the lag (§ 2).
+_DDBU = {'2.1.17-1': '§ 10.1.3', '2.1.17-6': '§ 8',
+         '2.1.17-5': '§ 10.1.10', '2.1.12': '§ 10.1.7 C',
+         '2.1.14': '§ 10.1.2', '2.2.03': '§ 3.2', '2.2.01': '§ 10.1.1',
+         '2.2.05': '§ 4.1', '2.1.02': '§ 2'}
 
 
 class Rules(NamedTuple):
@@ -28,6 +45,11 @@ class Rules(NamedTuple):
   'equalizing' last inning (2.1.09); 'sets' to win, nought to play a
   single distance (2.1.10); a 'shotClock' in seconds, nought for none
   (2.1.17-6); and whether the players 'lag' for the break (2.1.02).
+  'code' is the rule book the referee judges and cites by, one of
+  'CODES': the FFB's unless told DDBU's, the Danish union's, which
+  differs in what a referee here sees in one thing, the opening shot:
+  it may reach red by a cushion first (§ 3, 2), where the FFB has red
+  attacked directly (2.2.03).
   """
 
   cushions: int = 3
@@ -37,6 +59,7 @@ class Rules(NamedTuple):
   sets: int = 0
   shotClock: float = 0.0
   lag: bool = True
+  code: str = 'ffb'
 
 
 class Shot(NamedTuple):
@@ -94,6 +117,11 @@ class Referee(NamedTuple):
   'decidedAt' says when in the shot the call is known, so it may be
   called then; 'frozenTo' says what the cue ball touches at rest;
   'lagCall' judges a lag.
+
+  Told DDBU's rules ('rules.code'), it judges alike but for the
+  opening shot, which may reach red by a cushion first, the first ball
+  the cue ball meets being what counts (§ 3, 2: "direkte eller ved
+  forbandestød"); and it cites DDBU's paragraphs ('cited').
   """
 
   rules: Rules = Rules()
@@ -117,6 +145,16 @@ class Referee(NamedTuple):
                   if away - reach < FROZEN)
     return near, walls
 
+  def cited(self, article: str) -> str:
+    """The 'cited' method returns what the rule book judged by cites
+    where the FFB's Code sportif cites 'article': the article itself,
+    or DDBU's paragraph for it. A rule book not in 'CODES' raises."""
+    code = self.rules.code
+    if code not in CODES:
+      raise ValueError('a match is judged by one of %r, not %r'
+                       % (CODES, code))
+    return _DDBU[article] if code == 'ddbu' else article
+
   def call(self, shot: Shot) -> Call:
     """The 'call' method judges 'shot': a foul, a point or a miss, in
     words, with the article it rests on."""
@@ -129,9 +167,10 @@ class Referee(NamedTuple):
     """The 'decidedAt' method returns how many of the touches of 'shot'
     decide its call: nought for a foul before the cue ball moves; for a
     ball off the table, to the touch it leaves by; for a break not
-    attacking the red, to the cue ball's first touch; for a point, or
-    too few cushions for one, to the touch with the second object ball;
-    and -1 for a call that waits until all rest, a miss."""
+    attacking the red, to the cue ball's first touch, by DDBU's rules
+    its first with a ball; for a point, or too few cushions for one, to
+    the touch with the second object ball; and -1 for a call that waits
+    until all rest, a miss."""
     if shot.early or shot.late or (shot.owner and shot.cue != shot.owner):
       return 0
     if self._frozenInto(shot):
@@ -142,6 +181,8 @@ class Referee(NamedTuple):
     if shot.opening:
       for index, touch in enumerate(shot.touches):
         if shot.cue in (touch.first, touch.second):
+          if self._byCushion(touch):
+            continue
           if touch.kind != 'ball' or 'red' not in (touch.first,
                                                    touch.second):
             return index + 1
@@ -170,8 +211,11 @@ class Referee(NamedTuple):
     words, citing what it is told, 'cited': the article for a lag won on
     the distance, for one level and played again, and for a fault, one
     ball's or both's; the FFB's by default, keglebillard's referee
-    passing DDBU's ('KegleReferee.lagCall')."""
+    passing DDBU's ('KegleReferee.lagCall'), and a match judged by
+    DDBU's rules citing their § 2."""
     book, faults = self.book, {}
+    if cited is LAG_ARTICLES:
+      cited = tuple(self.cited(article) for article in cited)
     won, level, fault = cited
     for name in ('white', 'yellow'):
       mine = [touch for touch in touches if name in (touch.first,
@@ -215,30 +259,42 @@ class Referee(NamedTuple):
     """Returns the foul 'shot' is, if it is one, the first of them in
     the order 'call' has them; whichever it is, the balls that left the
     table are to be respotted."""
-    book = self.book
+    book, cited = self.book, self.cited
     gone = tuple(dict.fromkeys(touch.first for touch in shot.touches
                                if touch.kind == 'off'))
     if shot.early:
-      return _fouled('2.1.17-1', book.said('foul.early'), book, gone)
+      return _fouled(cited('2.1.17-1'), book.said('foul.early'), book,
+                     gone)
     if shot.late:
-      return _fouled('2.1.17-6', book.said('foul.late'), book, gone)
+      return _fouled(cited('2.1.17-6'), book.said('foul.late'), book,
+                     gone)
     if shot.owner and shot.cue != shot.owner:
-      return _fouled('2.1.17-5', book.said('foul.owner'), book, gone)
+      return _fouled(cited('2.1.17-5'), book.said('foul.owner'), book,
+                     gone)
     frozen = self._frozenInto(shot)
     if frozen:
-      return _fouled('2.1.12', book.said('foul.frozen', frozen), book,
-                     gone)
+      return _fouled(cited('2.1.12'), book.said('foul.frozen', frozen),
+                     book, gone)
     if gone:
       words = book.joined([book.theBall(name) for name in gone])
-      return Call(False, True, '2.1.14',
-                  book.said('call.off', words, '2.1.14'), gone)
+      return Call(False, True, cited('2.1.14'),
+                  book.said('call.off', words, cited('2.1.14')), gone)
     if shot.opening:
       first = next((touch for touch in shot.touches
-                    if shot.cue in (touch.first, touch.second)), None)
+                    if shot.cue in (touch.first, touch.second)
+                    and not self._byCushion(touch)), None)
       if first is None or first.kind != 'ball' or 'red' not in (
           first.first, first.second):
-        return _fouled('2.2.03', book.said('foul.break'), book, gone)
+        return _fouled(cited('2.2.03'), book.said('foul.break'), book,
+                       gone)
     return None
+
+  def _byCushion(self, touch: Touch) -> bool:
+    """Tells whether 'touch' is one the opening shot may make before
+    it reaches red: a cushion, where DDBU's rules are judged by (§ 3,
+    2, red attacked "direkte eller ved forbandestød"); by the FFB's,
+    nothing."""
+    return self.rules.code == 'ddbu' and touch.kind == 'cushion'
 
   def _frozenInto(self, shot: Shot) -> str:
     """Returns what the cue ball, frozen to it, was played into, empty if
@@ -276,16 +332,17 @@ class Referee(NamedTuple):
     if before is None:
       missed = [name for name in objects if name not in met]
       words = book.joined([book.theBall(name) for name in missed])
-      return Call(False, False, '2.2.01',
-                  book.said('call.missed', words, '2.2.01'), ())
-    last = book.theBall(met[1])
+      return Call(False, False, self.cited('2.2.01'),
+                  book.said('call.missed', words, self.cited('2.2.01')),
+                  ())
+    last, carom = book.theBall(met[1]), self.cited('2.2.05')
     if before < needed:
-      return Call(False, False, '2.2.05',
+      return Call(False, False, carom,
                   book.said('call.short', _cushions(before, book), last,
-                            '2.2.05'), ())
-    return Call(True, False, '2.2.05',
+                            carom), ())
+    return Call(True, False, carom,
                 book.said('call.point', _cushions(before, book), last,
-                          '2.2.05'), ())
+                          carom), ())
 
 
 def _fouled(article: str, why: str, book: Phrasebook,

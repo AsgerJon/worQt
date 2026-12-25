@@ -210,6 +210,57 @@ class TestReferee(BilliardsTest):
     redFirst = (meets('red', 'white'), cushion('white', 'foot'))
     self.assertFalse(REFEREE.call(shot(redFirst, True)).foul)
 
+  def test_danish_rules(self) -> None:
+    """Judged by DDBU's rules (the user: "Have the French rules be the
+    default with Danish as an option"), the opening shot may reach red
+    by a cushion first (§ 3, 2: "direkte eller ved forbandestød"), the
+    first ball met being what counts, where the FFB's has that a foul;
+    the other ball first, or no ball, is the foul by both. The calls
+    are the same but for what they cite, DDBU's paragraphs; the default
+    is the FFB's; a rule book that is neither raises."""
+    self.assertEqual(Rules().code, 'ffb')
+    self.assertEqual(REFEREE.rules.code, 'ffb')
+    danish = Referee(Rules(3, 40, 0, True, 0, 0.0, True, 'ddbu'))
+    cushionFirst = (cushion('white', 'foot'), cushion('white', 'left'),
+                    meets('white', 'red'), cushion('white', 'right'))
+    self.assertTrue(REFEREE.call(shot(cushionFirst, True)).foul)
+    self.assertEqual(REFEREE.decidedAt(shot(cushionFirst, True)), 1)
+    call = danish.call(shot(cushionFirst, True))
+    self.assertFalse(call.foul)
+    self.assertEqual(call.article, '§ 10.1.1')
+    self.assertEqual(danish.decidedAt(shot(cushionFirst, True)), -1)
+    yellowFirst = (cushion('white', 'foot'), meets('white', 'yellow'),
+                   meets('white', 'red'))
+    call = danish.call(shot(yellowFirst, True))
+    self.assertEqual((call.foul, call.article), (True, '§ 3.2'))
+    self.assertIn('§ 3.2', call.words)
+    self.assertEqual(danish.decidedAt(shot(yellowFirst, True)), 2)
+    nothing = danish.call(shot((cushion('white', 'foot'),), True))
+    self.assertEqual((nothing.foul, nothing.article), (True, '§ 3.2'))
+    self.assertEqual(danish.decidedAt(shot((cushion('white', 'foot'),),
+                                           True)), -1)
+    scored = (cushion('white', 'foot'), meets('white', 'red'),
+              cushion('white', 'left'), cushion('white', 'head'),
+              meets('yellow', 'white'))
+    for opening in (True, False):
+      call = danish.call(shot(scored, opening))
+      self.assertEqual((call.point, call.article), (True, '§ 4.1'))
+    self.assertEqual(REFEREE.call(shot(scored, False)).article, '2.2.05')
+    off = (meets('white', 'red'), Touch('off', 'red', ''))
+    self.assertEqual(danish.call(shot(off, False)).article, '§ 10.1.2')
+    self.assertEqual(REFEREE.call(shot(off, False)).article, '2.1.14')
+    early = Shot('white', 'white', OPENING, (), OPENING, False, 0.0, -1.0,
+                 True, False)
+    self.assertEqual(danish.call(early).article, '§ 10.1.3')
+    wrong = Shot('yellow', 'white', OPENING, (), OPENING, False, 0.0,
+                 -1.0, False, False)
+    self.assertEqual(danish.call(wrong).article, '§ 10.1.10')
+    self.assertEqual(danish.cited('2.1.02'), '§ 2')
+    self.assertEqual(REFEREE.cited('2.1.02'), '2.1.02')
+    with self.assertRaises(ValueError):
+      Referee(Rules(3, 40, 0, True, 0, 0.0, True, 'umb')).call(
+        shot(scored, False))
+
   def test_lag(self) -> None:
     """The lag is won nearest the head cushion, the near one; touching
     anything but the short cushions, the near one before the far one, or

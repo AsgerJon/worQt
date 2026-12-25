@@ -107,7 +107,7 @@ from ._room import TABLES, Room
 from ._shot_worker import ShotWorker
 from ._cue import Cue
 from ._unfolded import Crossing, Hit, Fan, Run, Unfolded
-from ._referee import FROZEN, Rules, Shot, Call, Referee
+from ._referee import CODES, FROZEN, Rules, Shot, Call, Referee
 from ._match import PHASES, Match
 from ._kegle_table import KegleTable
 from ._kegle_pin import PROFILE, KeglePin
@@ -171,6 +171,7 @@ __all__ = (
   'Run',
   'Unfolded',
   'FROZEN',
+  'CODES',
   'Rules',
   'Shot',
   'Call',

@@ -124,6 +124,7 @@ from PySide6.QtTest import QTest
 from worQt.gaming.billiards import STILL, Ball, Call, CaromTable
 from worQt.gaming.billiards import BODIES, BallDesign, Clearance
 from worQt.gaming.billiards import Formation
+from worQt.gaming.billiards import Shot, Touch
 from worQt.gaming.billiards import KegleCall, KegleGame, KegleRecorder
 from worQt.gaming.billiards import KegleReferee, KegleTable, Phrasebook
 from worQt.gaming.billiards import Recorder, Skill
@@ -131,6 +132,7 @@ from worQt.gaming.billiards import Streak, turnOf
 from worQt.gaming.billiards.gui import BilliardsApp, BilliardsWindow, Prism
 from worQt.gaming.billiards.gui import STROKE_MOST, savedLanguage
 from worQt.gaming.billiards.gui import savedBallDesign, savedOpening
+from worQt.gaming.billiards.gui import savedRules
 
 from . import LIFTED_BREAK_AIM, BilliardsWidgetTest, breakAim
 
@@ -1650,6 +1652,65 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     self.assertEqual(other.opening(), 'fixed')
     other.setOpening(savedOpening())
     self.assertEqual(other.opening(), 'drawn')
+    other.close()
+
+  def run_rules_choice(self) -> None:
+    """Three-cushion is judged by the French rules unless told the
+    Danish (the user: "Have the French rules be the default with Danish
+    as an option"): the menu 'Rules' takes the rule book and keeps it
+    ('savedRules'), the one in use ticked; the match under way and those
+    to come are judged by it. By the Danish rules the opening shot from
+    the fixed spots may reach red by a cushion first, the foul it is by
+    the French, and the calls cite DDBU's paragraphs."""
+    window = self.openWindow()
+    window.frameTimer.stop()
+    view, panel = window.view, window.panel
+    self.assertEqual((window.rulesCode(), savedRules()), ('ffb', 'ffb'))
+    self.assertEqual(window.match().rules.code, 'ffb')
+    menu = self.actionOf(window.mainMenuBar, 'Rules').menu()
+    self.assertEqual([(action.text(), action.isChecked())
+                      for action in menu.actions()],
+                     [("French, the FFB's Code sportif", True),
+                      ("Danish, DDBU's Spilleregler", False)])
+    window.skipLag('white')
+    balls = view.balls
+    cushionFirst = (Touch('cushion', 'white', 'foot'),
+                    Touch('ball', 'white', 'red'))
+    opening = Shot('white', 'white', balls, cushionFirst, balls, True,
+                   0.0, -1.0, False, False)
+    call = window.referee().call(opening)
+    self.assertEqual((call.foul, call.article), (True, '2.2.03'))
+    self.actionOf(menu, "Danish, DDBU's Spilleregler").trigger()
+    self.assertEqual((window.rulesCode(), savedRules()), ('ddbu', 'ddbu'))
+    self.assertEqual(QSettings(*SETTINGS).value('rules'), 'ddbu')
+    self.assertEqual(window.match().rules.code, 'ddbu')
+    self.assertEqual(window.match().phase, 'break')
+    self.assertEqual(view.balls, balls)
+    self.assertFalse(window.referee().call(opening).foul)
+    white, yellow, red = view.balls
+    window.shoot(yellow.x - white.x, yellow.y - white.y)
+    window.finish()
+    self.assertIn('§ 3.2', panel.callWords)
+    window.newGame()
+    self.assertEqual(window.match().rules.code, 'ddbu')
+    window.setLanguage('da')
+    self.assertEqual(self.actionOf(window.mainMenuBar, 'Regler').menu(),
+                     menu)
+    self.assertEqual([action.text() for action in menu.actions()
+                      if action.isChecked()],
+                     ["Danske, DDBU's spilleregler"])
+    window.setLanguage('en')
+    with self.assertRaises(ValueError):
+      window.setRules('umb')
+    self.actionOf(menu, "French, the FFB's Code sportif").trigger()
+    self.assertEqual((window.rulesCode(), savedRules()), ('ffb', 'ffb'))
+    self.assertEqual(window.match().rules.code, 'ffb')
+    window.chooseRules('ddbu')
+    window.close()
+    other = self.openWindow()
+    self.assertEqual(other.rulesCode(), 'ffb')
+    other.setRules(savedRules())
+    self.assertEqual(other.match().rules.code, 'ddbu')
     other.close()
 
   def run_ball_design(self) -> None:
@@ -3418,7 +3479,7 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     bar, panel, view = window.toolBar, window.panel, window.view
     self.assertFalse(QSettings(*SETTINGS).contains('language'))
     menus = [action.text() for action in window.mainMenuBar.actions()]
-    self.assertEqual(menus[-5:], ['Debug', 'Opening', 'Balls',
+    self.assertEqual(menus[-6:], ['Debug', 'Opening', 'Balls', 'Rules',
                                   'Language', 'Opponent'])
     against = [action.text() for action in
                window.mainMenuBar.actions()[-1].menu().actions()]
@@ -3429,7 +3490,8 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     self.assertEqual(window.language(), 'da')
     menus = [action.text() for action in window.mainMenuBar.actions()]
     self.assertEqual(menus, ['Filer', 'Rediger', 'Vis', 'Hjælp', 'Debug',
-                             'Udlæg', 'Baller', 'Sprog', 'Modstander'])
+                             'Udlæg', 'Baller', 'Regler', 'Sprog',
+                             'Modstander'])
     names = [action.text() for action in
              window.mainMenuBar.actions()[-2].menu().actions()]
     self.assertEqual(names, ['English', 'Dansk', 'Français', '한국어',
@@ -3482,7 +3544,7 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     english = [action.text() for action in bar.actions()]
     self.assertEqual(english[-1], 'Help')
     danish = ['Filer', 'Rediger', 'Vis', 'Hjælp', 'Debug', 'Udlæg',
-              'Baller', 'Sprog', 'Modstander', 'Hjælp']
+              'Baller', 'Regler', 'Sprog', 'Modstander', 'Hjælp']
     for language in ('da', 'fr', 'ko', 'da', 'nl-BE', 'en'):
       gc.collect()
       window.setLanguage(language)
@@ -3491,7 +3553,7 @@ class RunBilliardsWindow(BilliardsWidgetTest):
                          danish)
       kept = [action.property('englishTitle') for action in bar.actions()]
       self.assertEqual(kept, ['File', 'Edit', 'View', 'Help', None, None,
-                              None, None, None, 'Help'])
+                              None, None, None, None, 'Help'])
     gc.collect()
     self.assertEqual([action.text() for action in bar.actions()], english)
     window.close()

@@ -153,6 +153,11 @@ class Match(NamedTuple):
       return book.said('match.last', name, ball)
     return book.said('match.play', name, ball)
 
+  def ruled(self, rules: Rules) -> Match:
+    """The 'ruled' method returns the match judged by 'rules' from
+    now on, all else as it stands."""
+    return self._with(('rules', rules))
+
   def named(self, names: tuple) -> Match:
     """The 'named' method returns the match, the players called
     'names'."""
