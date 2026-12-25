@@ -14,6 +14,8 @@ GRAVITY = 9.81
 NOSE = 0.037  # the height of a cushion's nose over the cloth
 LENGTH = 2.84  # the cloth between the noses, along
 WIDTH = 1.42  # and across
+#  A diamond: an eighth of the length, a quarter of the width.
+DIAMOND = LENGTH / 8.0
 #  A solid sphere's moment of inertia about its middle.
 INERTIA = 0.4 * MASS * RADIUS * RADIUS
 #  The nose touches a ball above its middle: the line from the ball's

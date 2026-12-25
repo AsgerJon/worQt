@@ -18,13 +18,17 @@ and rounds that add rules and predictions and teach it again.
 - taughtTables, openQuestions: several tables taught the same things
   from different starts, and the balls at a cushion they disagree most
   about: what nothing said so far decides, the next things to ask.
+- ClubShot, clubShots, landings, shotQuestions: a shot a player can
+  lay out in diamonds, the list of them, where a table lands their
+  balls on the cushions, and the shots that tell tables apart best
+  beside what a stroke a little off does: the questions for the club.
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen
 from __future__ import annotations
 
-from ._measures import CUSHIONS, GRAVITY, LENGTH, MASS, NOSE, RADIUS
-from ._measures import REACH, WIDTH
+from ._measures import CUSHIONS, DIAMOND, GRAVITY, LENGTH, MASS, NOSE
+from ._measures import RADIUS, REACH, WIDTH
 from ._cloth_law import ClothLaw
 from ._cushion_law import CushionLaw
 from ._collision_law import CollisionLaw
@@ -34,10 +38,14 @@ from ._prediction import Prediction
 from ._rules import hardRules
 from ._predictions import predictions
 from ._inquiry import Inquiry
-from ._doubts import openQuestions, taughtTables
+from ._club_shot import ClubShot
+from ._shots import clubShots
+from ._landings import TOUCHES, landings
+from ._doubts import openQuestions, shotQuestions, taughtTables
 
 __all__ = (
   'CUSHIONS',
+  'DIAMOND',
   'GRAVITY',
   'LENGTH',
   'MASS',
@@ -56,4 +64,9 @@ __all__ = (
   'Inquiry',
   'taughtTables',
   'openQuestions',
+  'ClubShot',
+  'clubShots',
+  'TOUCHES',
+  'landings',
+  'shotQuestions',
 )

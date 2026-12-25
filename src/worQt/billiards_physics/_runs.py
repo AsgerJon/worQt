@@ -13,11 +13,12 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from ._doubts import openQuestions, taughtTables
+from ._doubts import openQuestions, shotQuestions, taughtTables
 from ._inquiry import Inquiry
 from ._physics import Physics
 from ._predictions import predictions
 from ._rules import hardRules
+from ._shots import clubShots
 
 if TYPE_CHECKING:  # pragma: no cover, no mutate
   from typing import Callable
@@ -148,14 +149,67 @@ def researchQuestions(count: int = 5, steps: int = 400, last: int = 3,
   return questions
 
 
+def researchShots(last: int = 5, most: int = 8,
+                  say: Callable = print) -> tuple:
+  """The 'researchShots' function finds the shots most worth laying
+  out at a table after round 'last': the tables the open questions of
+  that round kept ('doubt-N-K.pt' in 'KEPT') each play every shot of
+  'clubShots', and the 'most' shots that tell them apart best
+  ('shotQuestions') are told through 'say', the worthiest first, and
+  added to 'rounds.md'. Returns them. Without tables kept for that
+  round it raises: 'researchQuestions' teaches and keeps them."""
+  torch.set_num_threads(1)
+  tables = []
+  for path in sorted(KEPT.glob('doubt-%d-*.pt' % last)):
+    physics = Physics()
+    physics.load_state_dict(torch.load(path))
+    tables.append(physics)
+  if len(tables) < 2:
+    raise FileNotFoundError('no two tables kept for round %d in %s'
+                            % (last, KEPT))
+  shots = clubShots()
+  began = time.perf_counter()
+  say('%d tables each play %d shots, as told and a little off (a few '
+      'minutes on one core)' % (len(tables), len(shots)))
+  questions = shotQuestions(tuple(tables), shots, most)
+  lines = ['', '## Shots to lay out after round %d (%s): %d tables, %d '
+           'shots, %.0f s' % (last, time.strftime('%Y-%m-%d %H:%M'),
+                              len(tables), len(shots),
+                              time.perf_counter() - began), '',
+           'Places are in diamonds counted from one corner: across from '
+           'the long cushion there, along from the short one. The '
+           'worthiest first: the tables furthest apart beside what a '
+           'stroke a little off does.', '']
+  for question in questions:
+    moves = ', '.join('%s %+.2f' % (word, value)
+                      for word, value in question['moves'].items())
+    lines.append('- **%s** (worth %.1f). %s The tables land it at %s '
+                 '(%.2f apart). A stroke a little off moves it %.2f '
+                 '(%s).' % (
+                   question['name'], question['worth'], question['words'],
+                   ', '.join('%.2f' % place
+                             for place in question['places']),
+                   question['gap'], question['scatter'], moves))
+  told = '\n'.join(lines) + '\n'
+  say(told)
+  with open(KEPT / 'rounds.md', 'a', encoding='utf-8') as file:
+    file.write(told)
+  return questions
+
+
 def mainResearch() -> int:
   """The 'mainResearch' function runs the research as the command
   line asks: the last round, the steps a round, the first round, each
   if given; or, its first word 'questions', the open questions, with
   how many tables, how many steps each and the last round whose
-  predictions they are taught, each if given; nought once done."""
+  predictions they are taught, each if given; or, its first word
+  'shots', the shots to lay out, with the round whose kept tables
+  play them and how many are told, each if given; nought once done."""
   if sys.argv[1:2] == ['questions']:
     researchQuestions(*[int(word) for word in sys.argv[2:5]])
+    return 0
+  if sys.argv[1:2] == ['shots']:
+    researchShots(*[int(word) for word in sys.argv[2:4]])
     return 0
   researchRounds(*[int(word) for word in sys.argv[1:4]])
   return 0

@@ -1,6 +1,6 @@
 """
 The open questions of the research: what the predictions so far do not
-settle.
+settle, at a cushion and in whole shots a player can lay out.
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen
@@ -12,7 +12,8 @@ from typing import TYPE_CHECKING
 import torch
 
 from ._inquiry import Inquiry
-from ._measures import RADIUS
+from ._landings import TOUCHES, landings
+from ._measures import CUSHIONS, RADIUS
 from ._physics import Physics
 from ._predictions import predictions
 from ._rules import hardRules
@@ -28,6 +29,28 @@ _ANGLES = (0.0, 15.0, 30.0, 45.0, 60.0, 75.0)
 _SIDES = (-0.5, -0.25, 0.0, 0.25, 0.5)
 _ROLLS = ((1.0, 'rolling'), (0.0, 'sliding without spin'),
           (-1.0, 'with draw'))
+#  A stroke as told, then the same a little off, the ways a player's
+#  stroke scatters: softer and harder, the tip lower and higher, to the
+#  left and to the right, the aim to the right and to the left. These
+#  sizes are this file's: 15 in a hundred of the speed, a twentieth of
+#  the radius, half a degree.
+_STROKES = ((1.0, 0.0, 0.0, 0.0),
+            (0.85, 0.0, 0.0, 0.0), (1.15, 0.0, 0.0, 0.0),
+            (1.0, -0.05, 0.0, 0.0), (1.0, 0.05, 0.0, 0.0),
+            (1.0, 0.0, -0.05, 0.0), (1.0, 0.0, 0.05, 0.0),
+            (1.0, 0.0, 0.0, -math.radians(0.5)),
+            (1.0, 0.0, 0.0, math.radians(0.5)))
+_SCATTERS = ('struck harder', 'the tip higher', 'the tip further right',
+             'the aim further left')
+#  How near a touch on a cushion can be told by eye, in diamonds: about
+#  two centimetres. This file's too.
+_EYE = 0.06
+#  The cushions as a player counting from the corner is told them.
+_NAMED = {'left': 'the long cushion at 0 across',
+          'right': 'the long cushion at 4 across',
+          'foot': 'the short cushion at 0 along',
+          'head': 'the short cushion at 8 along'}
+_ORDINALS = ('first', 'second', 'third')
 
 
 def taughtTables(count: int, steps: int, last: int = 3,
@@ -103,3 +126,59 @@ def openQuestions(tables: tuple, most: int = 8) -> tuple[dict, ...]:
       'wide': float(wide[index]),
       'paceWide': float(paces[:, index].max() - paces[:, index].min())})
   return tuple(questions)
+
+
+def shotQuestions(tables: tuple, shots: tuple, most: int = 8,
+                  seconds: float = 6.0) -> tuple:
+  """The 'shotQuestions' function returns the 'most' of 'shots' most
+  worth laying out at a table to tell 'tables' apart, the worthiest
+  first (the user: "ask some really good questions that I can settle
+  by dipping down to the local billards club"). Every table plays
+  every shot, as told and with the stroke a little off each way. Of
+  each shot one touch of one ball on a cushion is watched, the one
+  the tables are furthest apart on beside what a stroke a little off
+  does to it; only a touch every table and every stroke puts on the
+  same cushion is taken. Each question tells the shot in words, what
+  to watch, the place each table lands it at, in diamonds, how far
+  the tables are apart ('gap'), how far a stroke a little off moves
+  it ('scatter', and by each way of being off, 'moves'), and its
+  'worth': the gap over the scatter and what the eye can tell
+  together. A shot with no such touch within 'seconds' of play is
+  left out."""
+  lands = [landings(physics, shots, _STROKES, seconds)
+           for physics in tables]
+  questions = []
+  for at, shot in enumerate(shots):
+    #  [table, stroke, ball, touch, what]
+    told = torch.stack([each[at] for each in lands])
+    best = None
+    for ball in range(told.shape[2]):
+      for touch in range(TOUCHES):
+        cushion = told[:, :, ball, touch, 0]
+        if float(cushion.min()) < 0.0 or bool((cushion != cushion[0, 0]
+                                               ).any()):
+          continue
+        place = told[:, :, ball, touch, 1]
+        moves = 0.5 * (place[:, 2::2] - place[:, 1::2]).mean(0)
+        scatter = float((moves * moves).sum().sqrt())
+        gap = float(place[:, 0].max() - place[:, 0].min())
+        worth = gap / math.hypot(scatter, _EYE)
+        if best is None or worth > best['worth']:
+          name = CUSHIONS[int(cushion[0, 0])][0]
+          best = {
+            'name': shot.name(), 'ball': ball, 'touch': touch + 1,
+            'cushion': name, 'worth': worth, 'gap': gap,
+            'scatter': scatter,
+            'places': tuple(float(value) for value in place[:, 0]),
+            'moves': {word: float(value)
+                      for word, value in zip(_SCATTERS, moves)},
+            'words': '%s Watch where %s touches its %s cushion, %s: '
+                     'how far %s.' % (
+                       shot.words(),
+                       'the cue ball' if ball == 0 else 'ball %d' % (
+                         ball + 1), _ORDINALS[touch], _NAMED[name],
+                       'along' if name in ('left', 'right') else 'across')}
+    if best is not None:
+      questions.append(best)
+  questions.sort(key=lambda question: -question['worth'])
+  return tuple(questions[:most])
