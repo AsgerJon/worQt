@@ -33,9 +33,12 @@ def predictions(last: int) -> tuple[Prediction, ...]:
   2 the cushion as the literature has it, 3 the cushion as the user
   has seen it, 4 the user's answer to the first open questions: the
   rotation persists, 5 the user's next two: side spin kicks a slow
-  ball out wide and faster, and most of the energy is kept."""
+  ball out wide and faster, and most of the energy is kept, 6 the
+  user's word where the table's own shots and Mathavan's spins fell
+  out: a cushion does not change the vector a ball rolls about, so
+  the ball comes off less square than it came."""
   rounds = (_cloth, _balls, _cushionByTheBook, _cushionAsSeen,
-            _rotationPersists, _sideKicksEnergyKept)
+            _rotationPersists, _sideKicksEnergyKept, _rollUnchanged)
   return tuple(each for build in rounds[:last + 1] for each in build())
 
 
@@ -519,3 +522,88 @@ def _energyKept(physics: Physics) -> Tensor:
                  roll * across / RADIUS, 2.5 * side * speed / RADIUS))
   came = torch.cat((_rows(physics, tuple(rows)), _kicked(physics)[0]), 0)
   return _energyOf(physics.cushion.struck(came)) / _energyOf(came)
+
+
+# # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+#  ROUND 6: THE ROLL'S VECTOR DOES NOT CHANGE   # # # # # # # # # # # # # # #
+# # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+
+#  The rolling balls the roll's vector is looked at on: how fast, how
+#  far off square, and how much side, of the radius.
+_ROLLED = tuple((speed, angle, side)
+                for speed in (0.7, 1.5, 3.0, 5.0)
+                for angle in (0.0, 30.0, 45.0, 60.0)
+                for side in (-0.3, 0.0, 0.3))
+#  How much of its size the vector a ball rolls about may change at a
+#  cushion and still "not change": 15 in a hundred. The user gave the
+#  words; the number is this file's, the user's to set.
+UNCHANGED = 0.15
+#  The rolling balls without side whose way is looked at once they roll
+#  again: how fast and how far off square; and how much less square
+#  they are to run than they came, in degrees, at the least. This
+#  file's number too.
+_BENT = tuple((speed, angle) for speed in (1.0, 2.5)
+              for angle in (30.0, 45.0, 60.0))
+LESS_SQUARE = 5.0
+
+
+def _rollUnchanged() -> tuple:
+  """Returns the user's word (2026-12-25) where the table's own shots
+  and the spins of Mathavan's model fell out over how much of its
+  roll a cushion leaves a ball: "the angle after cushion impact is
+  less perpendicular to it than [before]. This is because, the vector
+  around which the ball is rolling does not change by impact with the
+  cushion. Thus, after the cushion impact the movement direction of
+  the ball is no longer perpendicular to the vector of rotation."""
+  return (
+    Prediction("cushion: the roll's vector does not change", '"The '
+               'vector around which the ball is rolling does not '
+               'change by impact with the cushion": a rolling ball, '
+               'with side or without, from 0.7 to 5 m/s, square on to '
+               '60 degrees off, leaves with the spin it rolls by, '
+               'about the two level lines, changed by at most %.0f %% '
+               'of its size.' % (100.0 * UNCHANGED), USER, _rollChanged,
+               (0.0,) * len(_ROLLED), (UNCHANGED,) * len(_ROLLED), 0.05),
+    Prediction('cushion: a rolling ball comes off less square',
+               '"The angle after cushion impact is less perpendicular '
+               'to it": the ball no longer moving square to the '
+               'vector it turns about, the cloth bends its way, and '
+               'once it rolls again a ball that rolled in without '
+               'side at 30, 45 and 60 degrees off square runs at '
+               'least %.0f degrees further off square than it came.'
+               % LESS_SQUARE, USER, _lessSquare,
+               (LESS_SQUARE,) * len(_BENT), (60.0,) * len(_BENT), 2.0),
+  )
+
+
+def _rollChanged(physics: Physics) -> Tensor:
+  """How much the spin each ball of '_ROLLED' rolls by, about the two
+  level lines, is changed by the cushion, over its size."""
+  rows = []
+  for speed, angle, side in _ROLLED:
+    across = speed * math.sin(math.radians(angle))
+    into = speed * math.cos(math.radians(angle))
+    rows.append((across, -into, into / RADIUS, across / RADIUS,
+                 2.5 * side * speed / RADIUS))
+  came = _rows(physics, tuple(rows))
+  left = physics.cushion.struck(came)
+  changed = ((left[:, 2:4] - came[:, 2:4]) ** 2).sum(-1).add(1e-12).sqrt()
+  return changed / (came[:, 2:4] ** 2).sum(-1).sqrt()
+
+
+def _lessSquare(physics: Physics) -> Tensor:
+  """How many degrees further off square than it came each ball of
+  '_BENT' runs once it rolls again. On the cloth a ball's slip is cut
+  with two sevenths of it going to its speed, so it ends moving as
+  five sevenths of its speed and two sevenths of where its spin would
+  roll it."""
+  rows, came = [], []
+  for speed, angle in _BENT:
+    across = speed * math.sin(math.radians(angle))
+    into = speed * math.cos(math.radians(angle))
+    rows.append((across, -into, into / RADIUS, across / RADIUS, 0.0))
+    came.append(angle)
+  left = physics.cushion.struck(_rows(physics, tuple(rows)))
+  along = 5.0 / 7.0 * left[:, 0] + 2.0 / 7.0 * RADIUS * left[:, 3]
+  off = 5.0 / 7.0 * left[:, 1] - 2.0 / 7.0 * RADIUS * left[:, 2]
+  return _degrees(along, off) - _rows(physics, tuple(came))
