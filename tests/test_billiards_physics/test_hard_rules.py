@@ -5,19 +5,18 @@ list of rules that the physics simulator above must obey. These are
 and on tables that have learned nonsense, a little and a lot, whatever
 situations are drawn; each rule has a name of its own and a statement;
 a rule's search does find a breach where one is made, a table whose
-cushion is told to give energy, and one whose cushion rubs a ball the
-way it already slips; and a rule with no room below nought.
+cushion pushes a ball out harder than it took it in, and one whose
+cushion rubs a ball the way it already slips; and a rule with no room
+below nought.
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen
 from __future__ import annotations
 
-import math
-
 import torch
 
-from worQt.billiards_physics import MASS, NOSE, RADIUS
-from worQt.billiards_physics import HardRule, Physics, hardRules
+from worQt.billiards_physics import CushionLaw, HardRule, Physics
+from worQt.billiards_physics import hardRules
 
 from . import PhysicsTest, nonsense
 
@@ -29,8 +28,9 @@ class TestHardRules(PhysicsTest):
   """
 
   #  Every rule is tried on thousands of situations and on tables
-  #  played, four tables over: a few minutes on one busy core.
-  __time_out__ = 420.0
+  #  played a step of time after a step, four tables over and more:
+  #  ten minutes and more on one busy core.
+  __time_out__ = 1500.0
 
   def test_listed(self) -> None:
     """The rules are told apart by their names and each says what it
@@ -62,73 +62,40 @@ class TestHardRules(PhysicsTest):
 
   def test_a_breach_is_found(self) -> None:
     """The search is no empty promise: a rule finds the breach of a
-    law made to break it, here a cushion sending every ball back
-    twice as fast."""
+    law made to break it, here a cushion whose spring pushes a ball
+    out twice as hard as it took it in."""
 
-    class Lively(torch.nn.Module):
-      """A cushion that doubles what comes at it."""
+    class Lively(CushionLaw):
+      """A cushion that gives back more than it took."""
 
-      def struck(self, inward: torch.Tensor) -> torch.Tensor:
-        """Every ball back at twice its speed off the cushion."""
-        out = inward.clone()
-        out[..., 1] = -2.0 * inward[..., 1]
-        return out
-
-      def impulsesOf(self, inward: torch.Tensor) -> torch.Tensor:
-        """No impulses told."""
-        return torch.zeros(*inward.shape[:-1], 6)
-
-      def noseGrip(self, ) -> torch.Tensor:
-        """No grip."""
-        return torch.zeros(())
-
-      def slateGrip(self, ) -> torch.Tensor:
-        """No grip."""
-        return torch.zeros(())
+      def forces(self, ball: torch.Tensor,
+                 depth: torch.Tensor) -> torch.Tensor:
+        """The plain forces, the push doubled for a ball going out."""
+        told = CushionLaw.forces(self, ball, depth)
+        twice = torch.where(ball[..., 1] > 0.0, 2.0, 1.0)
+        return told * twice.unsqueeze(-1)
 
     physics = Physics()
     physics.cushion = Lively()
     named = {rule.name(): rule for rule in hardRules()}
     self.assertFalse(named['no energy of nothing'].holds(physics, 5))
-    self.assertFalse(named['rigid spheres'].holds(physics, 5))
+    self.assertFalse(named['no contact gives energy'].holds(physics, 5))
+    self.assertTrue(named['rigid spheres'].holds(physics, 5))
     self.assertTrue(named['momentum is traded'].holds(physics, 5))
 
   def test_a_helping_friction_is_found(self) -> None:
     """A cushion whose nose rubs every ball the way it already slips
-    along it is a rigid sphere's and only pushes, yet it breaks the
-    rule that no contact gives energy."""
-    sine = (NOSE - RADIUS) / RADIUS
-    cosine = math.sqrt(1.0 - sine * sine)
-    reach = RADIUS / (0.4 * MASS * RADIUS * RADIUS)
+    is a rigid sphere's and only pushes, its friction within its
+    share, yet it breaks the rule that no contact gives energy."""
 
-    class Helping(torch.nn.Module):
+    class Helping(CushionLaw):
       """A cushion whose friction helps the slip along."""
 
-      def impulsesOf(self, inward: torch.Tensor) -> torch.Tensor:
-        """A plain push, and a tenth of it along the cushion, the way
-        the ball's surface slips there."""
-        vt, vn, _, wn, wz = inward.unbind(-1)
-        push = MASS * 1.9 * (-vn).clamp_min(0.0) / cosine
-        slip = vt + RADIUS * (wn * sine + wz * cosine)
-        nothing = torch.zeros_like(push)
-        return torch.stack((push, nothing, 0.1 * push * torch.sign(slip),
-                            push * sine, nothing, nothing), -1)
-
-      def struck(self, inward: torch.Tensor) -> torch.Tensor:
-        """The ball after those impulses, each at its lever."""
-        push, _, along, _, _, _ = self.impulsesOf(inward).unbind(-1)
-        vt, vn, wt, wn, wz = inward.unbind(-1)
-        return torch.stack((vt + along / MASS, vn + cosine * push / MASS,
-                            wt, wn + reach * sine * along,
-                            wz + reach * cosine * along), -1)
-
-      def noseGrip(self, ) -> torch.Tensor:
-        """A grip the friction is within."""
-        return torch.full((), 0.14)
-
-      def slateGrip(self, ) -> torch.Tensor:
-        """No grip."""
-        return torch.zeros(())
+      def forces(self, ball: torch.Tensor,
+                 depth: torch.Tensor) -> torch.Tensor:
+        """The plain forces, the two frictions turned round."""
+        told = CushionLaw.forces(self, ball, depth)
+        return told * told.new_tensor((1.0, -1.0, -1.0))
 
     physics = Physics()
     named = {rule.name(): rule for rule in hardRules()}

@@ -40,6 +40,11 @@ class ClothLaw(nn.Module):
   ball at rest stays at rest, and nothing depends on where the ball
   lies or which way it goes: only lengths go into the nets. A ball is
   (x, y, vx, vy, wx, wy, wz) along the last axis.
+
+  The cloth rubs as hard as the ball is pressed on it: a ball a
+  cushion presses down into the slate is rubbed that much harder, and
+  one it lifts that much less ('load', the press as a multiple of the
+  ball's weight).
   """
 
   GRIP = 0.2
@@ -73,26 +78,31 @@ class ClothLaw(nn.Module):
     told = self.twistNet(torch.stack((turn, speed), -1)).squeeze(-1)
     return self.TWIST * torch.exp(math.log(self.SPAN) * torch.tanh(told))
 
-  def rubbed(self, balls: Tensor, seconds: float) -> Tensor:
+  def rubbed(self, balls: Tensor, seconds: float | Tensor,
+             load: Tensor = None) -> Tensor:
     """The 'rubbed' method returns 'balls' with speed and spin as the
-    cloth leaves them 'seconds' later, their places untouched."""
+    cloth leaves them 'seconds' later, their places untouched.
+    'seconds' is one time for all, or a time to each ball; 'load' is
+    how hard each ball is pressed on the cloth, as a multiple of its
+    weight, its weight alone where none is given."""
     speed, spin = balls[..., 2:4], balls[..., 4:7]
+    pressed = GRAVITY * seconds if load is None else GRAVITY * seconds * load
     #  The speed of the ball's surface about its middle, at its lowest
     #  point: the slip there is the ball's speed plus this.
     turned = torch.stack((-spin[..., 1], spin[..., 0]), -1) * RADIUS
     roll = lengthOf(turned)
-    eased = torch.minimum(roll, 2.5 * self.dragOf(roll) * GRAVITY * seconds)
+    eased = torch.minimum(roll, 2.5 * self.dragOf(roll) * pressed)
     turned = turned - turned * (eased / roll).unsqueeze(-1)
     slip = speed + turned
     slipping = lengthOf(slip)
     grip = self.gripOf(slipping, lengthOf(speed))
-    cut = torch.minimum(slipping, 3.5 * grip * GRAVITY * seconds)
+    cut = torch.minimum(slipping, 3.5 * grip * pressed)
     change = -slip * (cut / slipping).unsqueeze(-1)
     speed = speed + change * (2.0 / 7.0)
     turned = turned + change * (5.0 / 7.0)
     upright = spin[..., 2]
     twist = self.twistOf(upright.abs() * RADIUS, lengthOf(speed))
-    gone = torch.minimum(upright.abs(), twist * seconds)
+    gone = torch.minimum(upright.abs(), twist * pressed / GRAVITY)
     upright = upright - torch.sign(upright) * gone
     spin = torch.stack((turned[..., 1] / RADIUS, -turned[..., 0] / RADIUS,
                         upright), -1)

@@ -97,20 +97,37 @@ class Prediction:
   def missed(self, physics: Physics) -> Tensor:
     """The 'missed' method returns how far each number lies outside
     its band, nought inside it, in units of the scale."""
-    told = self.measured(physics)
-    low, high = told.new_tensor(self.__pred_low__), told.new_tensor(
-      self.__pred_high__)
-    return (torch.relu(low - told) + torch.relu(told - high)) / (
-      self.__pred_scale__)
+    return self.missedOf(self.measured(physics))
 
   def loss(self, physics: Physics) -> Tensor:
     """The 'loss' method returns what the table 'physics' loses on the
     prediction: the mean of its misses squared, times the weight."""
-    return self.__pred_weight__ * (self.missed(physics) ** 2).mean()
+    return self.lossOf(self.measured(physics))
 
   def held(self, physics: Physics) -> bool:
     """The 'held' method tells whether the table 'physics' shows the
     prediction: every number inside its band, a thousandth of the
     scale given."""
     with torch.no_grad():
-      return bool((self.missed(physics) <= 1e-3).all())
+      return self.heldOf(self.measured(physics))
+
+  def missedOf(self, told: Tensor) -> Tensor:
+    """The 'missedOf' method returns how far each of the numbers
+    'told', measured already, lies outside its band, in units of the
+    scale."""
+    low, high = told.new_tensor(self.__pred_low__), told.new_tensor(
+      self.__pred_high__)
+    return (torch.relu(low - told) + torch.relu(told - high)) / (
+      self.__pred_scale__)
+
+  def lossOf(self, told: Tensor) -> Tensor:
+    """The 'lossOf' method returns what the numbers 'told', measured
+    already, lose: the mean of their misses squared, times the
+    weight."""
+    return self.__pred_weight__ * (self.missedOf(told) ** 2).mean()
+
+  def heldOf(self, told: Tensor) -> bool:
+    """The 'heldOf' method tells whether the numbers 'told', measured
+    already, all lie inside their bands, a thousandth of the scale
+    given."""
+    return bool((self.missedOf(told) <= 1e-3).all())

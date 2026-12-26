@@ -7,14 +7,17 @@ and rounds that add rules and predictions and teach it again.
 
 - Physics: the learned table: rigid spheres on a flat bed whose three
   contact laws are small nets, ClothLaw, CushionLaw and CollisionLaw,
-  some three thousand numbers in all.
+  some two thousand numbers in all; played a step of time after a
+  step, the steps finer while a ball is at a cushion, which pushes and
+  rubs it moment by moment.
 - HardRule, hardRules: a rule the table obeys whatever it has learned,
   held by how the laws are built and proved by a search for a breach.
 - Prediction, predictions: something the table ought to show, with its
   source and the room it is given, and the loss for missing it.
 - Inquiry: a table, the rules and the predictions of a round: it
   teaches the table, proves the rules and tells how each prediction
-  fares.
+  fares. CushionLedger has the balls of all predictions played
+  through a cushion in one go.
 - taughtTables, openQuestions: several tables taught the same things
   from different starts, and the balls at a cushion they disagree most
   about: what nothing said so far decides, the next things to ask.
@@ -27,16 +30,17 @@ and rounds that add rules and predictions and teach it again.
 #  Copyright (c) 2026 Asger Jon Vistisen
 from __future__ import annotations
 
-from ._measures import CUSHIONS, DIAMOND, GRAVITY, LENGTH, MASS, NOSE
-from ._measures import RADIUS, REACH, WIDTH
+from ._measures import CUSHIONS, DEEPEST, DIAMOND, FINE, GRAVITY, LENGTH
+from ._measures import MASS, NOSE, RADIUS, REACH, STEP, WIDTH
 from ._cloth_law import ClothLaw
 from ._cushion_law import CushionLaw
 from ._collision_law import CollisionLaw
 from ._physics import Physics
 from ._hard_rule import HardRule
 from ._prediction import Prediction
+from ._cushion_ledger import CushionLedger
 from ._rules import hardRules
-from ._predictions import predictions
+from ._predictions import predictions, setAside
 from ._inquiry import Inquiry
 from ._club_shot import ClubShot
 from ._shots import clubShots
@@ -45,13 +49,16 @@ from ._doubts import openQuestions, shotQuestions, taughtTables
 
 __all__ = (
   'CUSHIONS',
+  'DEEPEST',
   'DIAMOND',
+  'FINE',
   'GRAVITY',
   'LENGTH',
   'MASS',
   'NOSE',
   'RADIUS',
   'REACH',
+  'STEP',
   'WIDTH',
   'ClothLaw',
   'CushionLaw',
@@ -59,8 +66,10 @@ __all__ = (
   'Physics',
   'HardRule',
   'Prediction',
+  'CushionLedger',
   'hardRules',
   'predictions',
+  'setAside',
   'Inquiry',
   'taughtTables',
   'openQuestions',

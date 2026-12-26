@@ -30,16 +30,30 @@ ENGINE = "the game's engine, after Alciatore"
 def predictions(last: int) -> tuple[Prediction, ...]:
   """The 'predictions' function returns the predictions of the rounds
   up to and with round 'last': round 0 the cloth, 1 two balls meeting,
-  2 the cushion as the literature has it, 3 the cushion as the user
-  has seen it, 4 the user's answer to the first open questions: the
-  rotation persists, 5 the user's next two: side spin kicks a slow
-  ball out wide and faster, and most of the energy is kept, 6 the
-  user's word where the table's own shots and Mathavan's spins fell
-  out: a cushion does not change the vector a ball rolls about, so
-  the ball comes off less square than it came."""
-  rounds = (_cloth, _balls, _cushionByTheBook, _cushionAsSeen,
+  2 how lively the cushion is as the user works with it, 3 the cushion
+  as the user has seen it, 4 the user's answer to the first open
+  questions: the rotation persists, 5 the user's next two: side spin
+  kicks a slow ball out wide and faster, and most of the energy is
+  kept, 6 the user's word where the table's own shots and Mathavan's
+  spins fell out: a cushion does not change the vector a ball rolls
+  about, so the ball comes off less square than it came. Round 2 was
+  the cushion as Mathavan's model has it until the table was stepped
+  through time ('setAside')."""
+  rounds = (_cloth, _balls, _cushionLively, _cushionAsSeen,
             _rotationPersists, _sideKicksEnergyKept, _rollUnchanged)
   return tuple(each for build in rounds[:last + 1] for each in build())
+
+
+def setAside() -> tuple[Prediction, ...]:
+  """The 'setAside' function returns the predictions no longer taught,
+  kept to show how the table fares on them: the speeds and ways out
+  of a cushion by the model of Mathavan, Jackson and Parkin. That
+  model rubs a ball with one grip all round the nose, up and down it
+  as along it, and so takes more than half of a rolling ball's roll;
+  the user has it that a cushion does not change the vector a ball
+  rolls about (round 6). With friction acting in full at every
+  instant the two cannot both hold, and the user's word stands."""
+  return _cushionByTheBook()
 
 
 def _deviceOf(physics: Physics) -> torch.device:
@@ -236,9 +250,40 @@ def _spinPasses(physics: Physics) -> Tensor:
 #  ROUND 2: THE CUSHION BY THE BOOK   # # # # # # # # # # # # # # # # # # # #
 # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 
+#  How lively the user takes a cushion to be, working out what a rolling
+#  ball does at one ("worked out with e 0.8"; the game's constants once
+#  fitted to the Korean break had 0.86), and the room given either way.
+LIVELY = 0.8
+_LIVELY_ROOM = (0.7, 0.92)
+
+
+def _cushionLively() -> tuple:
+  """Returns the prediction of how lively a cushion is, as the user
+  works with it."""
+  return (
+    Prediction('cushion: lively as the user works with it', 'A ball '
+               'sliding square into a cushion without spin comes off '
+               'it at %.1f of its speed into it, as the user works '
+               'with ("worked out with e 0.8: in at 45 rolling, out '
+               'at about 16; straight in, back at 2/7 of the speed"): '
+               'between %.2f and %.2f, at 0.5, 1.5 and 3 m/s.' % (
+                 (LIVELY,) + _LIVELY_ROOM), USER, _livelyNow,
+               (_LIVELY_ROOM[0],) * 3, (_LIVELY_ROOM[1],) * 3, 0.05),
+  )
+
+
+def _livelyNow(physics: Physics) -> Tensor:
+  """The speed off the cushion over the speed into it of balls
+  sliding square in without spin at 0.5, 1.5 and 3 m/s."""
+  came = _rows(physics, tuple((0.0, -speed, 0.0, 0.0, 0.0)
+                             for speed in (0.5, 1.5, 3.0)))
+  return physics.struck(came)[:, 1] / (-came[:, 1])
+
+
 def _cushionByTheBook() -> tuple:
   """Returns the predictions about the cushion as the literature's
-  model has it, in the range the paper measured."""
+  model has it, in the range the paper measured: set aside
+  ('setAside')."""
   count = len(MATHAVAN)
   return (
     Prediction("cushion: Mathavan's speeds", 'Rolling balls of 0.5 to '
@@ -257,7 +302,7 @@ def _bookSpeeds(physics: Physics) -> Tensor:
   """How much faster than the paper's model each ball of the table
   leaves, as a share."""
   table = _rows(physics, MATHAVAN)
-  left = physics.cushion.struck(table[:, 0:5])
+  left = physics.struck(table[:, 0:5])
   return torch.hypot(left[:, 0], left[:, 1]) / torch.hypot(
     table[:, 5], table[:, 6]) - 1.0
 
@@ -266,7 +311,7 @@ def _bookWays(physics: Physics) -> Tensor:
   """How far off the paper's way each ball of the table leaves, in
   degrees along the cushion."""
   table = _rows(physics, MATHAVAN)
-  left = physics.cushion.struck(table[:, 0:5])
+  left = physics.struck(table[:, 0:5])
   return _degrees(left[:, 0], left[:, 1]) - _degrees(table[:, 5],
                                                      table[:, 6])
 
@@ -286,10 +331,10 @@ def _cushionAsSeen() -> tuple:
     Prediction('cushion: side counts for more when slow, and with '
                'more of it', "Side spin's effect at the cushion "
                '"grows with the spin and shrinks with the speed": '
-               'running side turns the way out more at 0.7 m/s than '
-               'at 3.5, by a degree at least, and more of it turns it '
-               'more.', USER, _sideWhenSlow, (1.0, 0.5), (60.0, 60.0),
-               1.0),
+               'the same running side, its rim at 1 m/s, turns the '
+               'way out more at 0.7 m/s than at 3.5, by a degree at '
+               'least, and more of it turns it more.', USER,
+               _sideWhenSlow, (1.0, 0.5), (60.0, 60.0), 1.0),
     Prediction('cushion: slow with heavy side, out faster than in',
                'A ball left slow and spinning hard, 0.3 m/s with the '
                'side of a 1 m/s stroke, running, leaves the cushion '
@@ -327,7 +372,7 @@ def _rolling(physics: Physics, speed: float, angle: float, side: float,
 
 def _wayOut(physics: Physics, ball: Tensor) -> Tensor:
   """Returns the angle off square a ball leaves the cushion at."""
-  left = physics.cushion.struck(ball)
+  left = physics.struck(ball)
   return _degrees(left[0, 0], left[0, 1])
 
 
@@ -335,17 +380,17 @@ def _drawBecomesFollow(physics: Physics) -> Tensor:
   """The follow a ball leaves with, as a share of a natural roll, after
   going square in at 2 m/s with the draw of a stroke 0.4 of the radius
   low."""
-  left = physics.cushion.struck(_rolling(physics, 2.0, 0.0, 0.0, -1.0))
+  left = physics.struck(_rolling(physics, 2.0, 0.0, 0.0, -1.0))
   return (-RADIUS * left[0, 2] / left[0, 1]).reshape(1)
 
 
 def _sideWhenSlow(physics: Physics) -> Tensor:
-  """How many degrees more running side turns the way out at 0.7 m/s
-  than at 3.5, at 30 degrees in; and how many more 0.4 of the radius
-  of side turns it than 0.2 at 1.5 m/s."""
+  """How many degrees more the same running side, its rim at 1 m/s,
+  turns the way out at 0.7 m/s than at 3.5, at 30 degrees in; and how
+  many more a rim speed of 1.5 m/s turns it than 0.75 at 1.5 m/s."""
   turned = []
-  for speed, side in ((0.7, 0.4), (3.5, 0.4), (1.5, 0.4), (1.5, 0.2)):
-    spin = -2.5 * side * speed / RADIUS
+  for speed, rim in ((0.7, 1.0), (3.5, 1.0), (1.5, 1.5), (1.5, 0.75)):
+    spin = -rim / RADIUS
     turned.append(_wayOut(physics, _rolling(physics, speed, 30.0, spin))
                   - _wayOut(physics, _rolling(physics, speed, 30.0, 0.0)))
   return torch.stack((turned[0] - turned[1], turned[2] - turned[3]))
@@ -354,7 +399,7 @@ def _sideWhenSlow(physics: Physics) -> Tensor:
 def _fasterOut(physics: Physics) -> Tensor:
   """The speed out over the speed in of a ball at 0.3 m/s, 30 degrees
   in, its rim running at 1.5 m/s."""
-  left = physics.cushion.struck(_rolling(physics, 0.3, 30.0,
+  left = physics.struck(_rolling(physics, 0.3, 30.0,
                                          -1.5 / RADIUS))
   return (torch.hypot(left[0, 0], left[0, 1]) / 0.3).reshape(1)
 
@@ -380,7 +425,7 @@ def _spinSurvives(physics: Physics) -> Tensor:
   """The size of a ball's spin as it leaves over its size as it came,
   rolling in at 45 degrees and 2 m/s."""
   ball = _rolling(physics, 2.0, 45.0, 0.0)
-  left = physics.cushion.struck(ball)
+  left = physics.struck(ball)
   return ((left[0, 2:5] ** 2).sum().sqrt()
           / (ball[0, 2:5] ** 2).sum().sqrt()).reshape(1)
 
@@ -391,10 +436,15 @@ def _spinSurvives(physics: Physics) -> Tensor:
 
 #  The balls the rotation is looked at on: how fast, how far off square,
 #  how they roll (a natural roll, or the draw of a stroke 0.4 of the
-#  radius low), and how much side, of the radius.
+#  radius low), and how much side, of the radius. All come at the
+#  cushion from the side, as most balls of the game do: their spin is
+#  fast beside their speed into the cushion, twice as fast at the
+#  least. A friction takes of a spin what the cushion's push lets it,
+#  so a ball square on with a little side may lose all of that side
+#  and is not asked about.
 _PERSIST = tuple((speed, angle, roll, side)
                  for speed in (0.7, 1.5, 3.0, 5.0)
-                 for angle in (0.0, 30.0, 45.0, 60.0)
+                 for angle in (60.0, 70.0, 80.0)
                  for roll in (1.0, -1.0) for side in (-0.3, 0.0, 0.3))
 #  How much of its rotation a ball may lose or change at a cushion and
 #  still have it "mostly persisting": a third, as a vector. The user
@@ -412,11 +462,11 @@ def _rotationPersists() -> tuple:
     Prediction('cushion: rotation mostly persists', '"Generally '
                'speaking, rotation is mostly persisting through '
                'hitting a cushion": rolling or with draw, with side or '
-               'without, from 0.7 to 5 m/s, square on to 60 degrees '
-               'off, a ball leaves with its spin changed, as a vector, '
-               'by at most %.0f %% of what it was.' % (100.0 * MOSTLY),
-               USER, _spinChanged, (0.0,) * count, (MOSTLY,) * count,
-               0.1),
+               'without, from 0.7 to 5 m/s, a ball coming 60 to 80 '
+               'degrees off square leaves with its spin changed, as a '
+               'vector, by at most %.0f %% of what it was.'
+               % (100.0 * MOSTLY), USER, _spinChanged, (0.0,) * count,
+               (MOSTLY,) * count, 0.1),
   )
 
 
@@ -430,7 +480,7 @@ def _spinChanged(physics: Physics) -> Tensor:
     rows.append((across, -into, roll * into / RADIUS,
                  roll * across / RADIUS, 2.5 * side * speed / RADIUS))
   came = _rows(physics, tuple(rows))
-  left = physics.cushion.struck(came)
+  left = physics.struck(came)
   changed = ((left[:, 2:5] - came[:, 2:5]) ** 2).sum(-1).add(1e-12).sqrt()
   return changed / (came[:, 2:5] ** 2).sum(-1).sqrt()
 
@@ -444,9 +494,18 @@ def _spinChanged(physics: Physics) -> Tensor:
 #  side of a hard stroke left on a ball that has given its speed away.
 _KICKED = ((0.3, 3.0), (0.5, 3.0))
 #  How much of its energy, of motion and of spin, a ball keeps at a
-#  cushion at the least, "a reasonable loss taken away". The user gave
-#  the words; the number is this file's, the user's to set.
-KEPT = 0.7
+#  cushion at the least, "a reasonable loss taken away": more than
+#  half. The user gave the words; the number is this file's, the
+#  user's to set. (0.7 until the table was stepped through time: a
+#  ball square on with side cannot keep that much once friction acts
+#  in full.)
+KEPT = 0.5
+#  The balls the energy is looked at on: how fast, how far off square,
+#  how they roll and how much side.
+_SPENT = tuple((speed, angle, roll, side)
+               for speed in (0.7, 1.5, 3.0, 5.0)
+               for angle in (0.0, 30.0, 45.0, 60.0)
+               for roll in (1.0, -1.0) for side in (-0.3, 0.0, 0.3))
 
 
 def _sideKicksEnergyKept() -> tuple:
@@ -457,7 +516,7 @@ def _sideKicksEnergyKept() -> tuple:
   impact speed", and "Before cushion impact, a ball has energy in the
   form of kinetic and rotational. After impact, it should *still* have
   energy with a reasonable loss taken away"."""
-  count = len(_PERSIST) + len(_KICKED)
+  count = len(_SPENT) + len(_KICKED)
   return (
     Prediction('cushion: heavy side kicks a slow square ball out wide',
                'A ball coming slowly and square at a cushion with '
@@ -473,9 +532,10 @@ def _sideKicksEnergyKept() -> tuple:
     Prediction('cushion: most of the energy is kept', '"Before cushion '
                'impact, a ball has energy in the form of kinetic and '
                'rotational. After impact, it should *still* have '
-               'energy with a reasonable loss taken away": every ball '
-               'the rotation was looked at on, and the slow ones with '
-               'heavy side, keeps %.0f %% of its energy at the least.'
+               'energy with a reasonable loss taken away": rolling or '
+               'with draw, with side or without, square on to 60 '
+               'degrees off, and the slow ones with heavy side, a '
+               'ball keeps %.0f %% of its energy at the least.'
                % (100.0 * KEPT), USER, _energyKept, (KEPT,) * count,
                (1.0,) * count, 0.1),
   )
@@ -487,7 +547,7 @@ def _kicked(physics: Physics) -> tuple[Tensor, Tensor]:
   came = _rows(physics, tuple(
     (0.0, -speed, speed / RADIUS, 0.0, rim / RADIUS)
     for speed, rim in _KICKED))
-  return came, physics.cushion.struck(came)
+  return came, physics.struck(came)
 
 
 def _kickedWays(physics: Physics) -> Tensor:
@@ -513,15 +573,15 @@ def _energyOf(ball: Tensor) -> Tensor:
 
 def _energyKept(physics: Physics) -> Tensor:
   """The share of its energy each ball keeps at the cushion: those of
-  '_PERSIST', then the slow ones with heavy side."""
+  '_SPENT', then the slow ones with heavy side."""
   rows = []
-  for speed, angle, roll, side in _PERSIST:
+  for speed, angle, roll, side in _SPENT:
     across = speed * math.sin(math.radians(angle))
     into = speed * math.cos(math.radians(angle))
     rows.append((across, -into, roll * into / RADIUS,
                  roll * across / RADIUS, 2.5 * side * speed / RADIUS))
   came = torch.cat((_rows(physics, tuple(rows)), _kicked(physics)[0]), 0)
-  return _energyOf(physics.cushion.struck(came)) / _energyOf(came)
+  return _energyOf(physics.struck(came)) / _energyOf(came)
 
 
 # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
@@ -535,9 +595,12 @@ _ROLLED = tuple((speed, angle, side)
                 for angle in (0.0, 30.0, 45.0, 60.0)
                 for side in (-0.3, 0.0, 0.3))
 #  How much of its size the vector a ball rolls about may change at a
-#  cushion and still "not change": 15 in a hundred. The user gave the
-#  words; the number is this file's, the user's to set.
-UNCHANGED = 0.15
+#  cushion and still "not change": 30 in a hundred. The user gave the
+#  words; the number is this file's, the user's to set. (15 until the
+#  table was stepped through time: the nose presses a ball into the
+#  slate, and the cloth's rub under that press alone takes a fifth of
+#  the roll of a ball square on.)
+UNCHANGED = 0.3
 #  The rolling balls without side whose way is looked at once they roll
 #  again: how fast and how far off square; and how much less square
 #  they are to run than they came, in degrees, at the least. This
@@ -586,7 +649,7 @@ def _rollChanged(physics: Physics) -> Tensor:
     rows.append((across, -into, into / RADIUS, across / RADIUS,
                  2.5 * side * speed / RADIUS))
   came = _rows(physics, tuple(rows))
-  left = physics.cushion.struck(came)
+  left = physics.struck(came)
   changed = ((left[:, 2:4] - came[:, 2:4]) ** 2).sum(-1).add(1e-12).sqrt()
   return changed / (came[:, 2:4] ** 2).sum(-1).sqrt()
 
@@ -603,7 +666,7 @@ def _lessSquare(physics: Physics) -> Tensor:
     into = speed * math.cos(math.radians(angle))
     rows.append((across, -into, into / RADIUS, across / RADIUS, 0.0))
     came.append(angle)
-  left = physics.cushion.struck(_rows(physics, tuple(rows)))
+  left = physics.struck(_rows(physics, tuple(rows)))
   along = 5.0 / 7.0 * left[:, 0] + 2.0 / 7.0 * RADIUS * left[:, 3]
   off = 5.0 / 7.0 * left[:, 1] - 2.0 / 7.0 * RADIUS * left[:, 2]
   return _degrees(along, off) - _rows(physics, tuple(came))

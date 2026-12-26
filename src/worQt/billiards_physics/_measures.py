@@ -22,9 +22,18 @@ INERTIA = 0.4 * MASS * RADIUS * RADIUS
 #  middle to the nose leans this far up off the cloth's plane.
 SINE = (NOSE - RADIUS) / RADIUS
 COSINE = math.sqrt(1.0 - SINE * SINE)
+TANGENT = SINE / COSINE
 #  How near the nose line the middle of a ball touching the cushion is.
 REACH = RADIUS * COSINE
 #  The cushions: each its name, its inward normal across and along the
 #  table, and how far its nose line lies along that normal.
 CUSHIONS = (('left', (1.0, 0.0), 0.0), ('right', (-1.0, 0.0), -WIDTH),
             ('foot', (0.0, 1.0), 0.0), ('head', (0.0, -1.0), -LENGTH))
+#  The time steps a table is played by, in seconds: on open cloth, and
+#  near a cushion, where a ball is pushed and rubbed for a hundredth of
+#  a second or so and much happens in little time.
+STEP = 0.002
+FINE = 0.0001
+#  How deep a ball's middle may sink past the place where it first
+#  touches a cushion: no rubber gives more.
+DEEPEST = 0.02

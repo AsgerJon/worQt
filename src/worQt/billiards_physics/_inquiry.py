@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING
 
 import torch
 
+from ._cushion_ledger import CushionLedger
+
 if TYPE_CHECKING:  # pragma: no cover, no mutate
   from typing import Callable
 
@@ -23,8 +25,11 @@ class Inquiry:
   Inquiry is a learned table with the rules it must obey and the
   predictions it is taught by: one round of the user's procedure
   ("iterate through addition of rules and predictions that iteratively
-  improve the billards physics model"). 'loss' is what the table loses
-  on the predictions, summed. 'taught' teaches the table by that loss,
+  improve the billards physics model"). 'measures' is the numbers each
+  prediction is judged by, every ball they send at a cushion played
+  through it in one go ('CushionLedger'); 'loss' is what the table
+  loses on the predictions, summed. 'taught' teaches the table by
+  that loss,
   a number of small steps, and returns the loss before and after;
   the rules need no teaching and are not in the loss. 'fares' tells
   how each prediction fares: what it loses, whether it holds, the
@@ -58,11 +63,33 @@ class Inquiry:
     taught by."""
     return self.__inquiry_predictions__
 
+  def measures(self, ) -> tuple[Tensor, ...]:
+    """The 'measures' method returns the numbers each prediction is
+    judged by as the table shows them, in the predictions' order. The
+    balls of all of them are played through the cushion in one go: a
+    first pass writes them down, a second measures."""
+    ledger = CushionLedger(self.__inquiry_physics__)
+    first, spans = [], []
+    for each in self.__inquiry_predictions__:
+      begun = ledger.entered()
+      first.append(each.measured(ledger))
+      spans.append((begun, ledger.entered()))
+    ledger.played()
+    told = []
+    for each, once, (begun, ended) in zip(self.__inquiry_predictions__,
+                                          first, spans):
+      if ended == begun:
+        told.append(once)
+        continue
+      ledger.turnedTo(begun)
+      told.append(each.measured(ledger))
+    return tuple(told)
+
   def loss(self, ) -> Tensor:
     """The 'loss' method returns what the table loses on the
     predictions, summed."""
-    physics = self.__inquiry_physics__
-    return sum(each.loss(physics) for each in self.__inquiry_predictions__)
+    return sum(each.lossOf(told) for each, told in zip(
+      self.__inquiry_predictions__, self.measures()))
 
   def taught(self, steps: int, rate: float = 0.003,
              told: Callable = None) -> tuple[float, float]:
@@ -97,15 +124,14 @@ class Inquiry:
     """The 'fares' method returns how each prediction fares on the
     table as it is: its name, its source, what it loses, whether it
     holds, and each number it was judged by with its band."""
-    physics, rows = self.__inquiry_physics__, []
+    rows = []
     with torch.no_grad():
-      for each in self.__inquiry_predictions__:
+      for each, told in zip(self.__inquiry_predictions__, self.measures()):
         low, high = each.band()
         rows.append({
           'name': each.name(), 'source': each.source(),
-          'loss': float(each.loss(physics)), 'held': each.held(physics),
-          'measured': tuple(float(value)
-                            for value in each.measured(physics)),
+          'loss': float(each.lossOf(told)), 'held': each.heldOf(told),
+          'measured': tuple(float(value) for value in told),
           'low': low, 'high': high})
     return tuple(rows)
 

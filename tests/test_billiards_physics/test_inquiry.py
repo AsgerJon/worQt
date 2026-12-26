@@ -25,6 +25,10 @@ class TestInquiry(PhysicsTest):
   TestInquiry covers a round: predictions, their loss, the teaching.
   """
 
+  #  Proving the rules plays tables a step of time after a step:
+  #  minutes on one busy core.
+  __time_out__ = 900.0
+
   def test_rounds(self) -> None:
     """Each round adds its predictions to those before; every one has
     a name of its own, a statement, a source and a band."""
@@ -102,6 +106,24 @@ class TestInquiry(PhysicsTest):
     with self.assertRaises(ValueError):
       Prediction('a', 'b', 'c', one, (0.0, 0.0), (1.0, 1.0), 1.0).measured(
         Physics())
+
+  def test_measured_in_one_go(self) -> None:
+    """The numbers every prediction is judged by are the same whether
+    its balls go through the cushion by themselves or with those of
+    all the others in one go."""
+    physics = Physics()
+    every = predictions(3)
+    inquiry = Inquiry(physics, hardRules(), every)
+    with torch.no_grad():
+      together = inquiry.measures()
+      self.assertEqual(len(together), len(every))
+      for each, told in zip(every, together):
+        alone = each.measured(physics)
+        self.assertEqual(told.shape, alone.shape)
+        self.assertLess(float((told - alone).abs().max()), 1e-3)
+        self.assertEqual(each.heldOf(told), each.held(physics))
+        self.assertAlmostEqual(float(each.lossOf(told)),
+                               float(each.loss(physics)), 3)
 
   def test_open_questions(self) -> None:
     """Tables that are the same have no questions open; where one has

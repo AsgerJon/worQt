@@ -16,7 +16,7 @@ import torch
 from ._doubts import openQuestions, shotQuestions, taughtTables
 from ._inquiry import Inquiry
 from ._physics import Physics
-from ._predictions import predictions
+from ._predictions import predictions, setAside
 from ._rules import hardRules
 from ._shots import clubShots
 
@@ -91,16 +91,27 @@ def _round(inquiry: Inquiry, number: int, steps: int,
                  % ('holds' if row['held'] else 'MISSES', row['name'],
                     row['source'], was['loss'], row['loss'], shown, more,
                     band))
+  physics = inquiry.physics()
+  with torch.no_grad():
+    for each in setAside():
+      told = each.measured(physics)
+      low, high = each.band()
+      lines.append('- set aside, not taught: **%s** (%s): %s; now %.3g '
+                   'to %.3g; band %.3g to %.3g' % (
+                     each.name(), each.source(),
+                     'would hold' if each.heldOf(told) else 'would miss',
+                     float(told.min()), float(told.max()), low[0],
+                     high[0]))
   lines.append('')
   broken = [name for name, _, _, holds in proofs if not holds]
   lines.append('Hard rules: %d of %d hold%s.' % (
     len(proofs) - len(broken), len(proofs),
     '' if not broken else '; BROKEN: ' + ', '.join(broken)))
-  physics = inquiry.physics()
-  lines.append("The laws' own numbers: nose grip %.3f, slate grip %.3f, "
-               'ball grip %.3f.' % (float(physics.cushion.noseGrip()),
-                                    float(physics.cushion.slateGrip()),
-                                    float(physics.collision.grip())))
+  lines.append("The laws' own numbers: the nose's grip up and down %.3f, "
+               'along the cushion %.3f; ball grip %.3f.' % (
+                 float(physics.cushion.upGrip()),
+                 float(physics.cushion.alongGrip()),
+                 float(physics.collision.grip())))
   told = '\n'.join(lines) + '\n'
   say(told)
   return told

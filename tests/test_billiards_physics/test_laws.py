@@ -4,7 +4,11 @@ anything is taught, the plain laws they are written round: the cloth
 grips a sliding ball with a fifth of its weight until it rolls with
 five sevenths of its speed, slows a rolling one by the book's rolling
 resistance and leaves its way straight; a ball square into a cushion
-comes back along its way with nine tenths of its speed; a full stun
+is in it a hundredth of a second, sinks a tenth of its width and
+comes back along its way with most of its speed; the cushion holds
+what it took of the ball's energy meanwhile and gives no more back; a
+table played is the same played in pieces, its balls' places, speeds
+and spins carried on; a full stun
 hit stops ball 1; right side on ball 1 sends ball 2 to the left and
 turns it the other way; a ball coming along a cushion with running
 side leaves it faster along it; a ball with draw or with side loses
@@ -61,23 +65,80 @@ class TestLaws(PhysicsTest):
 
   def test_cushion(self) -> None:
     """A ball rolling square into the foot cushion comes straight back
-    with nine tenths of its speed; one coming along it with running
-    side leaves faster along it than one without."""
+    with most of its speed; one sliding in without spin and without
+    the cloth's rub would come back with nine tenths; one coming
+    along it with running side leaves faster along it than one
+    without."""
     physics = Physics()
     with torch.no_grad():
       ball = torch.tensor(((0.7, REACH, 0.0, -2.0, 2.0 / RADIUS, 0.0,
                             0.0),))
       back = physics.bounced(ball, 2)
-      self.assertAlmostEqual(float(back[0, 3]), 1.8, 5)
+      self.assertGreater(float(back[0, 3]), 1.6)
+      self.assertLess(float(back[0, 3]), 1.9)
       self.assertAlmostEqual(float(back[0, 2]), 0.0, 6)
       self.assertAlmostEqual(float(back[0, 6]), 0.0, 6)
       plain = torch.tensor(((1.0, -1.0, 1.0 / RADIUS, 1.0 / RADIUS, 0.0),))
       running = plain.clone()
       running[0, 4] = -40.0
-      self.assertGreater(float(physics.cushion.struck(running)[0, 0]),
-                         float(physics.cushion.struck(plain)[0, 0]) + 0.05)
+      self.assertGreater(float(physics.struck(running)[0, 0]),
+                         float(physics.struck(plain)[0, 0]) + 0.05)
       away = torch.tensor(((0.3, 1.0, 5.0, 5.0, 5.0),))
-      self.assertTrue(torch.equal(physics.cushion.struck(away), away))
+      self.assertTrue(torch.equal(physics.struck(away), away))
+
+  def test_cushion_in_time(self) -> None:
+    """A ball sliding square into a cushion at 2 m/s is in it about a
+    hundredth of a second and sinks about a tenth of its width, the
+    table stepping finely meanwhile; the energy of its motion and what
+    the cushion's spring holds never rises on the way; and the ball
+    comes out as 'struck' has it."""
+    physics = Physics()
+    start = torch.tensor((((0.7, REACH + 0.004, 0.0, -2.0, 0.0, 0.0,
+                            0.0),),))
+    with torch.no_grad():
+      balls, deepest, within, energies = start, 0.0, 0, []
+      for _ in range(40):
+        balls = physics.played(balls, 0.0005)
+        depth = REACH - float(balls[0, 0, 1])
+        deepest = max(deepest, depth)
+        within += 1 if depth > 0.0 else 0
+        energies.append(float(physics.energyOf(balls)))
+      self.assertGreater(deepest, 0.005)
+      self.assertLess(deepest, 0.007)
+      self.assertGreater(within * 0.0005, 0.008)
+      self.assertLess(within * 0.0005, 0.012)
+      self.assertGreater(float(balls[0, 0, 3]), 1.5)
+      for before, after in zip(energies, energies[1:]):
+        self.assertLessEqual(after, before * (1.0 + 1e-4))
+      self.assertLess(energies[-1], 0.9 * energies[0])
+      #  The same ball, seen from the cushion and just touching it.
+      came = torch.tensor(((0.0, -float(balls.new_tensor(2.0)), 0.0, 0.0,
+                            0.0),))
+      touching = torch.tensor((((0.7, REACH, 0.0, -2.0, 0.0, 0.0,
+                                 0.0),),))
+      left = physics.struck(came)
+      played = physics.played(touching, 0.02)
+      self.assertAlmostEqual(float(left[0, 1]), float(played[0, 0, 3]), 1)
+      self.assertEqual(physics.impulsesOf(came).shape, (1, 6))
+      works = physics.worksOf(came)
+      self.assertEqual(works.shape, (1, 3))
+      self.assertLess(float(works.max()), 1e-6)
+
+  def test_steps_carry_on(self) -> None:
+    """Three balls played for a quarter of a second in one go and in
+    five pieces end the same: each step takes up the places, speeds
+    and spins the last one left."""
+    physics = Physics()
+    balls = torch.tensor((((0.4, 0.5, 2.5, 3.0, 20.0, -30.0, 40.0),
+                           (0.9, 1.4, -3.0, -1.0, 0.0, 0.0, -60.0),
+                           (0.7, 2.3, 0.5, -4.0, 50.0, 10.0, 0.0)),))
+    with torch.no_grad():
+      whole = physics.played(balls, 0.25)
+      pieces = balls
+      for _ in range(5):
+        pieces = physics.played(pieces, 0.05)
+      self.assertLess(float((whole - pieces)[..., 0:2].abs().max()), 2e-3)
+      self.assertLess(float((whole - pieces)[..., 2:4].abs().max()), 2e-2)
 
   def test_cushion_takes_energy(self) -> None:
     """Fast balls with draw, sliding and rolling, with side and
@@ -94,8 +155,8 @@ class TestLaws(PhysicsTest):
                        roll * across / RADIUS, side))
     came = torch.tensor(rows)
     with torch.no_grad():
-      left = physics.cushion.struck(came)
-      impulses = physics.cushion.impulsesOf(came)
+      left = physics.struck(came)
+      impulses = physics.impulsesOf(came)
 
     def energyOf(ball: torch.Tensor) -> torch.Tensor:
       """The energy of balls seen from the cushion, over half the mass."""

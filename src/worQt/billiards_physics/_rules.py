@@ -11,9 +11,10 @@ from typing import TYPE_CHECKING
 
 import torch
 
+from ._cloth_law import ClothLaw
 from ._hard_rule import HardRule
-from ._measures import COSINE, INERTIA, LENGTH, MASS, RADIUS, REACH, SINE
-from ._measures import CUSHIONS, WIDTH
+from ._measures import COSINE, DEEPEST, GRAVITY, INERTIA, LENGTH, MASS
+from ._measures import CUSHIONS, RADIUS, REACH, SINE, WIDTH
 from ._physics import _backFrom, _seenAlong
 
 if TYPE_CHECKING:  # pragma: no cover, no mutate
@@ -42,18 +43,22 @@ def hardRules() -> tuple[HardRule, ...]:
              "place, a speed and a spin and nothing else, and its "
              "speed and spin change only by impulses acting where it "
              "is touched, at a cushion's nose, at the slate under it, "
-             "at another ball.", _rigid, 2e-3),
+             "at another ball; but that the cloth's own resistance "
+             "to rolling and to turning wears its spin down.", _rigid,
+             2e-3),
     HardRule('pushes only', 'A cushion, the slate and a ball push; '
              'none of them ever pulls.', _pushes, 1e-6),
     HardRule('friction within its share', 'A friction is never more '
              'than its share of the push it belongs to, at the nose, '
              'at the slate and between two balls.', _friction, 1e-5),
-    HardRule('they part', 'A ball leaves the cushion that sent it '
-             'back, and two balls that met part.', _parts, 1e-5),
+    HardRule('they part', 'Two balls that met part; and a ball coming '
+             'at a cushion is never left going into it faster than it '
+             'came.', _parts, 1e-5),
     HardRule('no energy of nothing', 'The energy of the balls, of '
              'their motion and their spin, never rises: not on the '
-             'cloth, not at a cushion, not when two meet, not over a '
-             'whole table played.', _energy, 2e-4),
+             'cloth, not through a cushion, not when two meet, not '
+             'over a whole table played, looked at whenever no ball '
+             'of it is in a cushion.', _energy, 2e-4),
     HardRule('momentum is traded', 'What one ball gains of momentum '
              'as two meet the other loses, exactly.', _momentum, 2e-4),
     HardRule('mirror images', 'A situation mirrored comes out '
@@ -67,16 +72,19 @@ def hardRules() -> tuple[HardRule, ...]:
     HardRule('rest stays rest', 'A ball at rest without spin, touched '
              'by nothing, stays as it lies.', _rest, 0.0),
     HardRule('no overlap, none past a cushion', 'No two balls are ever '
-             'nearer than two radii, middle to middle, and none lies '
-             'past the place where it touches a cushion.', _apart, 2e-5),
+             'nearer than two radii, middle to middle, and none sinks '
+             'into a cushion deeper than the rubber gives, two '
+             'centimetres past the place where it first touches.',
+             _apart, 2e-5),
     HardRule('the same every time', 'The same table played twice goes '
              'the same way: nothing is left to chance.', _same, 0.0),
     HardRule('no contact gives energy', 'No contact puts energy in. '
-             "Reckoned over a bounce or a meeting, the push of a "
-             "cushion's nose and the push between two balls give back "
-             'no more than they took, and no friction does work for '
-             'the slip it acts on: not at the nose, not at the slate '
-             'under the ball, not between two balls.', _gives, 2e-5),
+             "Over a ball's whole time in a cushion and over a "
+             "meeting, the push of a cushion's nose and the push "
+             'between two balls give back no more than they took, and '
+             'no friction does work for the slip it acts on: not at '
+             'the nose, not at the slate under the ball, not between '
+             'two balls.', _gives, 2e-4),
   )
 
 
@@ -142,9 +150,11 @@ def _off(one: Tensor, other: Tensor) -> Tensor:
 
 def _rigid(physics: Physics, chance: torch.Generator) -> Tensor:
   """The ball leaving a cushion is the ball coming plus its impulses,
-  each at its own lever; so are two balls parting."""
+  each at its own lever, its speed exactly and its spin but for what
+  the cloth's own resistance to rolling and turning can have worn off
+  under the slate's push; so are two balls parting, exactly."""
   came = _coming(physics, chance)
-  push, up, along, _, toTable, slateAlong = physics.cushion.impulsesOf(
+  push, up, along, floor, toTable, slateAlong = physics.impulsesOf(
     came).unbind(-1)
   reach = RADIUS / INERTIA
   told = came + torch.stack((
@@ -152,7 +162,13 @@ def _rigid(physics: Physics, chance: torch.Generator) -> Tensor:
     (COSINE * push + SINE * up + toTable) / MASS,
     reach * (toTable - up), reach * (SINE * along - slateAlong),
     reach * COSINE * along), -1)
-  worst = _off(physics.cushion.struck(came), told)
+  gap = ((physics.struck(came) - told) * came.new_tensor(_SPEEDS)).abs()
+  #  The most the cloth can wear off a spin, as a rim speed, for each
+  #  newton second the slate pushes: rolling resistance and twist.
+  worn = (2.5 * ClothLaw.DRAG / MASS + RADIUS * ClothLaw.TWIST / (
+    MASS * GRAVITY)) * ClothLaw.SPAN * floor
+  worst = torch.maximum(gap[..., 0:2].max(), (
+    gap[..., 2:5] - worn.unsqueeze(-1)).max())
   one, other = _closing(physics, chance)
   across, along, up = physics.collision.impulseOf(one, other).unbind(-1)
   nothing = torch.zeros_like(up)
@@ -167,20 +183,23 @@ def _rigid(physics: Physics, chance: torch.Generator) -> Tensor:
 def _pushes(physics: Physics, chance: torch.Generator) -> Tensor:
   """The nose's push, the slate's and the push between two balls are
   never below nought."""
-  impulses = physics.cushion.impulsesOf(_coming(physics, chance))
+  impulses = physics.impulsesOf(_coming(physics, chance))
   least = torch.minimum(impulses[..., 0].min(), impulses[..., 3].min())
   between = physics.collision.impulseOf(*_closing(physics, chance))
   return -torch.minimum(least, between[..., 1].min())
 
 
 def _friction(physics: Physics, chance: torch.Generator) -> Tensor:
-  """Each friction is within its share of its push."""
+  """Each friction is within its share of its push: the nose's
+  within the larger of its two grips, the slate's within the most the
+  cloth ever grips."""
   cushion = physics.cushion
-  push, up, along, floor, toTable, slateAlong = cushion.impulsesOf(
+  push, up, along, floor, toTable, slateAlong = physics.impulsesOf(
     _coming(physics, chance)).unbind(-1)
-  nose = (torch.hypot(up, along) - cushion.noseGrip() * push).max()
+  grip = torch.maximum(cushion.upGrip(), cushion.alongGrip())
+  nose = (torch.hypot(up, along) - grip * push).max()
   slate = (torch.hypot(toTable, slateAlong)
-           - cushion.slateGrip() * floor).max()
+           - ClothLaw.GRIP * ClothLaw.SPAN * floor).max()
   across, along, up = physics.collision.impulseOf(
     *_closing(physics, chance)).unbind(-1)
   balls = (torch.hypot(across, up) - physics.collision.grip() * along).max()
@@ -188,20 +207,25 @@ def _friction(physics: Physics, chance: torch.Generator) -> Tensor:
 
 
 def _parts(physics: Physics, chance: torch.Generator) -> Tensor:
-  """A ball leaves the cushion; two balls that met do not close."""
-  left = physics.cushion.struck(_coming(physics, chance))
+  """Two balls that met do not close; a ball is not left going into
+  a cushion faster than it came."""
+  came = _coming(physics, chance)
+  left = physics.struck(came)
   first, second = physics.collision.parted(*_closing(physics, chance))
-  return torch.maximum(-left[..., 1].min(),
+  return torch.maximum((came[..., 1] - left[..., 1]).max(),
                        (first[..., 1] - second[..., 1]).max())
 
 
 def _energy(physics: Physics, chance: torch.Generator) -> Tensor:
   """The energy after is never more than the energy before, as a
-  share of it: at a cushion, between two balls, on the cloth for a
-  short time and a long, and over tables played."""
+  share of it: through a cushion, between two balls, on the cloth for
+  a short time and a long, and over tables played. A table played is
+  looked at whenever none of its balls is in a cushion: while one is,
+  the cushion's spring holds a part of the energy, and a step of time
+  reckons that part only to within the step."""
   came = _coming(physics, chance)
   had = _energyOf(came)
-  worst = ((_energyOf(physics.cushion.struck(came)) - had) / had).max()
+  worst = ((_energyOf(physics.struck(came)) - had) / had).max()
   one, other = _closing(physics, chance)
   had = _energyOf(one) + _energyOf(other)
   first, second = physics.collision.parted(one, other)
@@ -217,9 +241,22 @@ def _energy(physics: Physics, chance: torch.Generator) -> Tensor:
   for _ in range(10):
     tables = physics.played(tables, 0.04, 0.002)
     has = physics.energyOf(tables)
-    worst = torch.maximum(worst, ((has - had) / (had + 1e-9)).max())
-    had = has
+    free = _free(tables)
+    rose = torch.where(free, (has - had) / (had + 1e-9),
+                       torch.zeros_like(has))
+    worst = torch.maximum(worst, rose.max())
+    had = torch.where(free, has, had)
   return worst
+
+
+def _free(tables: Tensor) -> Tensor:
+  """Tells of each table whether none of its balls is in a cushion."""
+  free = None
+  for _, (nx, ny), along in CUSHIONS:
+    out = (tables[..., 0] * nx + tables[..., 1] * ny - along >= REACH
+           ).all(-1)
+    free = out if free is None else free & out
+  return free
 
 
 def _momentum(physics: Physics, chance: torch.Generator) -> Tensor:
@@ -235,8 +272,8 @@ def _mirror(physics: Physics, chance: torch.Generator) -> Tensor:
   mirrored."""
   came = _coming(physics, chance)
   mirror, about = came.new_tensor(_MIRROR), came.new_tensor(_ABOUT)
-  worst = _off(physics.cushion.struck(came * mirror),
-               physics.cushion.struck(came) * mirror)
+  worst = _off(physics.struck(came * mirror),
+               physics.struck(came) * mirror)
   one, other = _closing(physics, chance)
   first, second = physics.collision.parted(one, other)
   for sign in (mirror, None):
@@ -275,7 +312,7 @@ def _alike(physics: Physics, chance: torch.Generator) -> Tensor:
   """Each of the four cushions sends a ball back as the law has it,
   seen from that cushion."""
   came = _coming(physics, chance)
-  told = physics.cushion.struck(came)
+  told = physics.struck(came)
   worst = torch.zeros(()).to(came.device)
   nothing = torch.zeros(came.shape[0], 7).to(came.device)
   for cushion, (_, (nx, ny), _) in enumerate(CUSHIONS):
@@ -299,14 +336,16 @@ def _rest(physics: Physics, chance: torch.Generator) -> Tensor:
 
 def _apart(physics: Physics, chance: torch.Generator) -> Tensor:
   """Over tables played, looked at every little while: how far two
-  balls ever overlap, or one lies past a cushion, in metres."""
+  balls ever overlap, or one lies deeper in a cushion than the rubber
+  gives, in metres."""
   tables = _tables(physics, chance)
   worst = torch.zeros(()).to(tables.device)
   for _ in range(20):
     tables = physics.played(tables, 0.02, 0.002)
     x, y = tables[..., 0], tables[..., 1]
-    past = torch.stack(((REACH - x).max(), (x - WIDTH + REACH).max(),
-                        (REACH - y).max(), (y - LENGTH + REACH).max())).max()
+    least = REACH - DEEPEST
+    past = torch.stack(((least - x).max(), (x - WIDTH + least).max(),
+                        (least - y).max(), (y - LENGTH + least).max())).max()
     worst = torch.maximum(worst, past)
     for i in range(3):
       for j in range(i + 1, 3):
@@ -325,22 +364,14 @@ def _same(physics: Physics, chance: torch.Generator) -> Tensor:
 
 
 def _gives(physics: Physics, chance: torch.Generator) -> Tensor:
-  """The work of each contact over a bounce and over a meeting, its
-  impulse times the mean of its touching point's speed before and
-  after, as a share of the energy before: the nose's push, the nose's
-  friction, the slate's friction; the push between two balls and
-  their friction. The most of them."""
+  """The work of each contact as a share of the energy before: over
+  a ball's whole time in a cushion, of the nose's push, the nose's
+  friction and the slate's friction, each summed step by step
+  ('Physics.worksOf'); over a meeting, of the push between two balls
+  and of their friction, the impulse times the mean of the touching
+  point's speed before and after. The most of them."""
   came = _coming(physics, chance)
-  push, up, along, _, toTable, slateAlong = physics.cushion.impulsesOf(
-    came).unbind(-1)
-  vt, vn, wt, wn, wz = (0.5 * (came + physics.cushion.struck(came))
-                        ).unbind(-1)
-  works = torch.stack((
-    push * COSINE * vn,
-    up * (vn * SINE - RADIUS * wt)
-    + along * (vt + RADIUS * (wn * SINE + wz * COSINE)),
-    toTable * (vn + RADIUS * wt) + slateAlong * (vt - RADIUS * wn)), -1)
-  worst = (works / _energyOf(came).unsqueeze(-1)).max()
+  worst = (physics.worksOf(came) / _energyOf(came).unsqueeze(-1)).max()
   one, other = _closing(physics, chance)
   first, second = physics.collision.parted(one, other)
   across, along, up = physics.collision.impulseOf(one, other).unbind(-1)

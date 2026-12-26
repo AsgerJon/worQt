@@ -1,18 +1,18 @@
 """
-CushionLaw is how a cushion sends a ball back.
+CushionLaw is how a cushion pushes and rubs a ball pressing into it.
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING
 
 import torch
 from torch import nn
-from torch.nn.functional import softplus
 
-from ._measures import COSINE, INERTIA, MASS, RADIUS, SINE
-from ._parts import denseNet, logit, shareWorked, turnedBy, withinDisc
+from ._measures import COSINE, GRAVITY, MASS, RADIUS, SINE, TANGENT
+from ._parts import denseNet, logit
 
 if TYPE_CHECKING:  # pragma: no cover, no mutate
   from torch import Tensor
@@ -20,177 +20,145 @@ if TYPE_CHECKING:  # pragma: no cover, no mutate
 
 class CushionLaw(nn.Module):
   """
-  CushionLaw is how a cushion sends a ball back: the ball as it comes,
-  seen from the cushion, to the ball as it leaves. A ball is (vt, vn,
-  wt, wn, wz) along the last axis: its speed along the cushion and off
-  it, below nought coming in; its spin about the cushion's line, about
-  the line square to it along the cloth, and about the upright. The
-  cushion's line, its inward normal and the upright are a right hand's
-  thumb, first and second fingers.
+  CushionLaw is how a cushion pushes and rubs a ball while the ball
+  presses into it, moment by moment (the user: "a proper physics
+  simulation that steps through time increments such that spin, speed
+  and etc. are preserved from step to step"; and of the cushion: "a
+  very UNDER-damped mass-spring-damper"). It is a law of forces: what
+  they do to the ball over a step of time is the table's to work out
+  ('Physics').
 
-  The net does not tell the ball's state. It tells five things, and the
-  rigid sphere's own sums do the rest ('impulsesOf', 'struck'): how
-  lively the bounce is, the speed off the cushion as a share of the
-  speed into it, at most all of it; how far the friction at the nose is
-  used, and how far it is turned from straight against the slip there;
-  and the same two for the friction at the slate under the ball. The
-  nose touches the ball above its middle, so its push presses the ball
-  into the slate, and the slate pushes back and may rub. From those the
-  push at the nose follows, then the frictions as shares of the pushes
-  they belong to, the slate's upward push from the ball staying on the
-  bed, and so the changes of speed and spin, each impulse acting where
-  it touches.
+  A ball is (vt, vn, wt, wn, wz) along the last axis, seen from the
+  cushion: its speed along the cushion and off it, below nought going
+  in; its spin about the cushion's line, about the line square to it
+  along the cloth, and about the upright. The cushion's line, its
+  inward normal and the upright are a right hand's thumb, first and
+  second fingers. 'depth' is how far the ball's middle has sunk past
+  the place where it first touches the nose, in metres.
 
-  So, whatever the net says: the cushion and the slate only push; each
-  friction is at most its share of its push, 'noseGrip' and
-  'slateGrip', themselves at most 'TIGHTEST'; the ball leaves the
-  cushion; and a situation mirrored along the cushion comes out
-  mirrored, the net averaged with its own mirror image. And no contact
-  gives energy. The nose gives back no more speed than it took. Each
-  friction is aimed within 'WIDEST' of straight against the slip its
-  touching point has, taken as the mean of before the bounce and after
-  it were there no friction; and the frictions are then used only as
-  far as leaves the work of each on its own slip, reckoned over the
-  whole bounce, at nought or below ('shareWorked'). The ball's energy
-  is what those works leave of it, so it never rises.
+  'forces' returns three forces on the ball, in newtons: the push off
+  the cushion along the cloth; the nose's friction up the nose; its
+  friction along the cushion. The push is a spring's and a damper's:
+  so much for the depth, and so much more or less for how fast the
+  ball sinks or rises; never a pull. The spring's part hangs on the
+  depth alone, so it gives back what it took and no more ('storedIn'
+  is what it holds meanwhile); the
+  damper's is against the motion, between 'LEAST_DAMPED' and 'DAMPEST'
+  of what would stop the ball dead: so the cushion gives back less
+  than it took, always. Two small nets tell how stiff the spring is at
+  a depth, within 'SPAN' times either way, and how strong the damper
+  at a depth and a rate.
 
-  Until taught the net says nothing, and the law is a plain one: a
-  bounce 'LIVELY' of the speed in, each friction straight against its
-  slip, the more of its share the larger the slip is beside the speed
-  into the cushion ('noseHold', 'slateHold').
+  The friction is against the slip of the ball's surface at the nose
+  as it is at that instant, a share of the nose's press on the ball:
+  'upGrip' of it for the slip up and down the nose, 'alongGrip' for
+  the slip along the cushion, each a number of the law's own, at most
+  'TIGHTEST'. Under a slip of 'EASE' it eases off, a grip becoming a
+  hold. So no friction ever works for the slip it acts on.
+
+  The nose touches the ball above its middle: its press along the line
+  to the ball's middle is the push over that line's cosine, and it
+  presses the ball into the slate by the line's sine; the friction up
+  the nose lifts the ball. The slate bears that ('loadOf'), and the
+  cloth rubs the harder for it ('ClothLaw').
+
+  Until taught the nets say nothing, and the law is a plain one: a
+  spring that keeps a ball about 'LASTS' seconds, a damper that sends
+  it back 'LIVELY' of its speed, and one grip both ways.
   """
 
+  LASTS = 0.01
   LIVELY = 0.9
+  SPAN = 4.0
+  DAMPEST = 0.3
+  LEAST_DAMPED = 0.005
   TIGHTEST = 0.6
-  NOSE_GRIP = 0.14
-  SLATE_GRIP = 0.2
-  HOLD = 1.5
-  WIDEST = 1.3
+  UP_GRIP = 0.14
+  ALONG_GRIP = 0.14
+  EASE = 0.01
+  DEEP = 0.006
 
-  def __init__(self, width: int = 32) -> None:
-    """The '__init__' method makes the net, 'width' wide, and the
-    law's own numbers, each as the plain law has it."""
+  def __init__(self, ) -> None:
+    """The '__init__' method makes the two nets and the law's own
+    numbers, each as the plain law has it."""
     nn.Module.__init__(self)
-    self.net = denseNet(5, width, 5)
-    self.lively = nn.Parameter(torch.tensor(logit(self.LIVELY)))
-    self.noseGripRaw = nn.Parameter(torch.tensor(
-      logit(self.NOSE_GRIP / self.TIGHTEST)))
-    self.slateGripRaw = nn.Parameter(torch.tensor(
-      logit(self.SLATE_GRIP / self.TIGHTEST)))
-    self.noseHoldRaw = nn.Parameter(torch.tensor(self.HOLD))
-    self.slateHoldRaw = nn.Parameter(torch.tensor(self.HOLD))
-    self.register_buffer('mirrorIn', torch.tensor(
-      (-1.0, 1.0, 1.0, -1.0, -1.0)))
-    self.register_buffer('mirrorOut', torch.tensor(
-      (1.0, 1.0, -1.0, 1.0, -1.0)))
+    self.springNet = denseNet(1, 8, 1)
+    self.damperNet = denseNet(2, 16, 1)
+    bounce = -math.log(self.LIVELY)
+    plain = bounce / math.hypot(math.pi, bounce)
+    self.damperRaw = nn.Parameter(torch.tensor(logit(
+      (plain - self.LEAST_DAMPED) / (self.DAMPEST - self.LEAST_DAMPED))))
+    self.upGripRaw = nn.Parameter(torch.tensor(
+      logit(self.UP_GRIP / self.TIGHTEST)))
+    self.alongGripRaw = nn.Parameter(torch.tensor(
+      logit(self.ALONG_GRIP / self.TIGHTEST)))
 
-  def noseGrip(self, ) -> Tensor:
-    """The 'noseGrip' method returns the most friction the nose gives,
-    a share of its push."""
-    return self.TIGHTEST * torch.sigmoid(self.noseGripRaw)
+  def upGrip(self, ) -> Tensor:
+    """The 'upGrip' method returns the friction the nose gives against
+    a slip up or down it, a share of its press."""
+    return self.TIGHTEST * torch.sigmoid(self.upGripRaw)
 
-  def slateGrip(self, ) -> Tensor:
-    """The 'slateGrip' method returns the most friction the slate gives
-    during the bounce, a share of its push."""
-    return self.TIGHTEST * torch.sigmoid(self.slateGripRaw)
+  def alongGrip(self, ) -> Tensor:
+    """The 'alongGrip' method returns the friction the nose gives
+    against a slip along the cushion, a share of its press."""
+    return self.TIGHTEST * torch.sigmoid(self.alongGripRaw)
 
-  def impulsesOf(self, inward: Tensor) -> Tensor:
-    """The 'impulsesOf' method returns the six impulses the ball
-    'inward' takes, along the last axis: the nose's push, its friction
-    up the nose and along the cushion, the slate's push, its friction
-    towards the table and along the cushion; in N s."""
-    return self._settled(inward)[1]
+  def stiffnessOf(self, depth: Tensor) -> Tensor:
+    """The 'stiffnessOf' method returns how stiff the cushion's spring
+    is with the ball 'depth' metres in, in newtons a metre."""
+    plain = MASS * (math.pi / self.LASTS) ** 2
+    told = self.springNet((depth / self.DEEP).unsqueeze(-1)).squeeze(-1)
+    return plain * torch.exp(math.log(self.SPAN) * torch.tanh(told))
 
-  def struck(self, inward: Tensor) -> Tensor:
-    """The 'struck' method returns the ball 'inward' as it leaves the
-    cushion."""
-    return self._settled(inward)[0]
+  def storedIn(self, depth: Tensor) -> Tensor:
+    """The 'storedIn' method returns the energy the cushion's spring
+    holds with a ball 'depth' metres in, in joules: what it took to
+    press it so far, and what it has to give back. None for a ball
+    not in the cushion."""
+    sunk = depth.clamp_min(0.0)
+    parts = 16
+    held = torch.zeros_like(sunk)
+    for part in range(parts):
+      at = sunk * ((part + 0.5) / parts)
+      held = held + self.stiffnessOf(at) * at
+    return held * sunk / parts
 
-  def _settled(self, inward: Tensor) -> tuple[Tensor, Tensor]:
-    """Returns the ball leaving and the impulses it took: the bounce
-    without friction, and of the frictions the net tells as much as
-    leaves the work of each on its own slip at nought or below."""
-    told = self._told(inward)
-    plain = torch.zeros_like(told)
-    plain[..., 0] = told[..., 0]
-    wished = self._impulses(inward, told)
-    sure = self._impulses(inward, plain)
-    one, other = self._left(inward, wished), self._left(inward, sure)
-    #  Along the way from no friction to all of it, the work of each
-    #  friction is its impulse times the mean of its slip before and
-    #  after: so much times the share, so much times its square.
-    rubs = torch.stack((wished[..., 1:3], wished[..., 4:6]), -2)
-    bare = self._slips(other)
-    first = 0.5 * (rubs * (self._slips(inward) + bare)).sum(-1)
-    second = 0.5 * (rubs * (self._slips(one) - bare)).sum(-1)
-    share = shareWorked(first, second).min(-1).values.unsqueeze(-1)
-    return other + share * (one - other), sure + share * (wished - sure)
+  def dampingOf(self, depth: Tensor, rate: Tensor) -> Tensor:
+    """The 'dampingOf' method returns how strong the cushion's damper
+    is with the ball 'depth' metres in and sinking 'rate' m/s, as a
+    share of what would stop the ball dead."""
+    told = self.damperNet(torch.stack((depth / self.DEEP, rate), -1)
+                          ).squeeze(-1)
+    return self.LEAST_DAMPED + (self.DAMPEST - self.LEAST_DAMPED) * (
+      torch.sigmoid(told + self.damperRaw))
 
-  def _told(self, inward: Tensor) -> Tensor:
-    """Returns what the net tells of the ball 'inward', five numbers:
-    the liveliness, the nose's friction up and along as shares of its
-    most, the slate's towards the table and along."""
-    scale = inward.new_tensor((1.0, 1.0, RADIUS, RADIUS, RADIUS))
-    seen = inward * scale
-    raw = 0.5 * (self.net(seen) + self.net(seen * self.mirrorIn)
-                 * self.mirrorOut)
-    vt, vn, wt, wn, wz = inward.unbind(-1)
-    into = (-vn).clamp_min(1e-4).unsqueeze(-1)
-    lively = torch.sigmoid(raw[..., 0] + self.lively)
-    #  The ball half way through the bounce without friction, which
-    #  changes only its speed off the cushion: its slips are the means
-    #  of the slips before and after, and each friction is aimed
-    #  against its own.
-    half = 0.5 * (vn + lively * (-vn).clamp_min(0.0))
-    slips = self._slips(torch.stack((vt, half, wt, wn, wz), -1))
-    nose = withinDisc(
-      -softplus(self.noseHoldRaw + raw[..., 1:2]) * turnedBy(
-        slips[..., 0, :], self.WIDEST * torch.tanh(raw[..., 2])) / into)
-    slate = withinDisc(
-      -softplus(self.slateHoldRaw + raw[..., 3:4]) * turnedBy(
-        slips[..., 1, :], self.WIDEST * torch.tanh(raw[..., 4])) / into)
-    #  The slate only pushes: the nose's friction up it lifts the ball
-    #  no more than its push presses it down. Its aim is kept.
-    most = 0.999 * SINE / (COSINE * self.noseGrip())
-    nose = nose * (most / nose[..., 0:1].clamp_min(most))
-    return torch.stack((lively, nose[..., 0], nose[..., 1],
-                        slate[..., 0], slate[..., 1]), -1)
-
-  def _impulses(self, inward: Tensor, told: Tensor) -> Tensor:
-    """Returns the six impulses of the bounce 'told' of the ball
-    'inward' ('impulsesOf')."""
-    lively, up, along, toTable, slateAlong = told.unbind(-1)
-    noseGrip, slateGrip = self.noseGrip(), self.slateGrip()
-    into = (-inward[..., 1]).clamp_min(0.0)
-    pressed = SINE - COSINE * up * noseGrip
-    turned = COSINE + SINE * up * noseGrip + toTable * slateGrip * pressed
-    push = MASS * (1.0 + lively) * into / turned
-    floor = push * pressed
-    return torch.stack((push, up * noseGrip * push, along * noseGrip * push,
-                        floor, toTable * slateGrip * floor,
-                        slateAlong * slateGrip * floor), -1)
-
-  def _left(self, inward: Tensor, impulses: Tensor) -> Tensor:
-    """Returns the ball 'inward' after 'impulses', each acting where it
-    touches a rigid sphere: the nose's at the nose, the slate's at the
-    ball's lowest point."""
-    vt, vn, wt, wn, wz = inward.unbind(-1)
-    push, up, along, _, toTable, slateAlong = impulses.unbind(-1)
-    reach = RADIUS / INERTIA
-    return torch.stack((
-      vt + (along + slateAlong) / MASS,
-      vn + (COSINE * push + SINE * up + toTable) / MASS,
-      wt + reach * (toTable - up),
-      wn + reach * (SINE * along - slateAlong),
-      wz + reach * COSINE * along), -1)
+  def forces(self, ball: Tensor, depth: Tensor) -> Tensor:
+    """The 'forces' method returns the forces on 'ball', 'depth' in the
+    cushion, three along the last axis: the push off the cushion along
+    the cloth, the nose's friction up the nose, and its friction along
+    the cushion, in newtons. A ball not in the cushion feels none."""
+    vt, vn, wt, wn, wz = ball.unbind(-1)
+    sunk = depth.clamp_min(0.0)
+    stiff = self.stiffnessOf(sunk)
+    damper = 2.0 * self.dampingOf(sunk, -vn) * torch.sqrt(stiff * MASS)
+    push = (stiff * sunk - damper * vn).clamp_min(0.0)
+    push = torch.where(depth > 0.0, push, torch.zeros_like(push))
+    #  The slip of the ball's surface at the nose, up it and along the
+    #  cushion, and the nose's press along the line to the ball's middle.
+    up = vn * SINE - RADIUS * wt
+    along = vt + RADIUS * (wn * SINE + wz * COSINE)
+    held = push / COSINE / torch.sqrt(up * up + along * along
+                                      + self.EASE * self.EASE)
+    return torch.stack((push, -self.upGrip() * held * up,
+                        -self.alongGrip() * held * along), -1)
 
   @staticmethod
-  def _slips(ball: Tensor) -> Tensor:
-    """Returns how the surface of 'ball' slips where it is touched, two
-    rows of two along the last axes: at the nose, up it and along the
-    cushion; at the slate, towards the table and along the cushion."""
-    vt, vn, wt, wn, wz = ball.unbind(-1)
-    return torch.stack((
-      torch.stack((vn * SINE - RADIUS * wt,
-                   vt + RADIUS * (wn * SINE + wz * COSINE)), -1),
-      torch.stack((vn + RADIUS * wt, vt - RADIUS * wn), -1)), -2)
+  def loadOf(forces: Tensor) -> Tensor:
+    """The 'loadOf' method returns how hard the slate is pressed under
+    a ball the cushion acts on with 'forces', as a multiple of the
+    ball's weight: its weight, the nose's press down into the slate,
+    less the lift of the friction up the nose; never below nought, the
+    slate only pushing."""
+    push, up = forces[..., 0], forces[..., 1]
+    return (1.0 + (push * TANGENT - up * COSINE) / (MASS * GRAVITY)
+            ).clamp_min(0.0)

@@ -103,7 +103,7 @@ def openQuestions(tables: tuple, most: int = 8) -> tuple[dict, ...]:
           asked.append((speed, angle, side, rolling))
   came = torch.tensor(rows)
   with torch.no_grad():
-    left = torch.stack([physics.cushion.struck(came)
+    left = torch.stack([physics.struck(came)
                         for physics in tables])
   ways = torch.rad2deg(torch.atan2(left[..., 0], left[..., 1]))
   paces = torch.hypot(left[..., 0], left[..., 1]) / torch.hypot(
