@@ -107,11 +107,14 @@ def _round(inquiry: Inquiry, number: int, steps: int,
   lines.append('Hard rules: %d of %d hold%s.' % (
     len(proofs) - len(broken), len(proofs),
     '' if not broken else '; BROKEN: ' + ', '.join(broken)))
+  with torch.no_grad():
+    slow, fast = (float(value) for value in physics.collision.gripOf(
+      torch.tensor((0.3, 3.0))))
   lines.append("The laws' own numbers: the nose's grip up and down %.3f, "
-               'along the cushion %.3f; ball grip %.3f.' % (
+               'along the cushion %.3f; the grip between balls %.3f at a '
+               'slip of 0.3 m/s, %.3f at 3.' % (
                  float(physics.cushion.upGrip()),
-                 float(physics.cushion.alongGrip()),
-                 float(physics.collision.grip())))
+                 float(physics.cushion.alongGrip()), slow, fast))
   told = '\n'.join(lines) + '\n'
   say(told)
   return told
@@ -121,22 +124,26 @@ def researchQuestions(count: int = 5, steps: int = 400, last: int = 3,
                       say: Callable = print) -> tuple:
   """The 'researchQuestions' function finds what the predictions up
   to round 'last' leave open: 'count' tables are taught 'steps' steps
-  each from different starts ('taughtTables'), and the balls at a
-  cushion those that learned everything disagree most about are told
-  through 'say', widest first, and added to 'rounds.md' in 'KEPT':
-  the next things to ask the user, or to measure. The tables that
-  learned everything are kept there too, 'doubt-N-K.pt' for the Kth of
-  round N, so that what would tell them apart can be looked for
-  without teaching them again. Returns the questions."""
+  each from different starts ('taughtTables'): the table kept after
+  that round, 'round-N.pt' in 'KEPT', nudged by chance, or the plain
+  laws where none is kept. The balls at a cushion those that learned
+  everything disagree most about are told through 'say', widest
+  first, and added to 'rounds.md' in 'KEPT': the next things to ask
+  the user, or to measure. The tables that learned everything are
+  kept there too, 'doubt-N-K.pt' for the Kth of round N, so that what
+  would tell them apart can be looked for without teaching them
+  again. Returns the questions."""
   torch.set_num_threads(1)
   began = time.perf_counter()
+  kept = KEPT / ('round-%d.pt' % last)
+  start = torch.load(kept) if kept.exists() else None
   say('Teaching %d tables from different starts, %d steps each (up to '
-      '%.0f min on one core)' % (count, steps, count * steps * 0.5 / 60.0))
+      '%.0f min on one core)' % (count, steps, count * steps * 1.8 / 60.0))
   tables = taughtTables(count, steps, last, lambda words: say(
-    '%s  %.0f s' % (words, time.perf_counter() - began)))
+    '%s  %.0f s' % (words, time.perf_counter() - began)), start)
   lines = ['', '## Open questions after round %d (%s): %d tables that '
-           'show every prediction' % (last, time.strftime(
-             '%Y-%m-%d %H:%M'), len(tables)), '',
+           'show every prediction, or all but by hairs' % (
+             last, time.strftime('%Y-%m-%d %H:%M'), len(tables)), '',
            'Where tables taught the same things disagree, nothing said '
            'so far decides. Widest first, a ball coming at a cushion:',
            '']

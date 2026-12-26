@@ -53,31 +53,46 @@ _NAMED = {'left': 'the long cushion at 0 across',
 _ORDINALS = ('first', 'second', 'third')
 
 
+#  How little a table may still lose on all the predictions together
+#  and be taken to have learned them: taught step by step in time, a
+#  table comes to the edge of a band by hairs, not into it.
+_NEAR = 0.01
+#  How far every number of a table is nudged by chance for a start of
+#  its own: from the plain laws, and from a table kept.
+_NUDGES = (0.25, 0.1)
+
+
 def taughtTables(count: int, steps: int, last: int = 3,
-                 say: Callable = None) -> tuple[Physics, ...]:
+                 say: Callable = None, start: dict = None) -> tuple:
   """The 'taughtTables' function returns 'count' tables, each taught
   'steps' steps by the predictions up to round 'last', each from a
-  start of its own: the plain laws with every number nudged by chance.
-  They obey the same rules and are taught the same things; where they
-  still differ, nothing said so far decides. Only the tables that came
-  to show every prediction are returned: one that did not has not
-  learned what is known, and its doubts are its own."""
+  start of its own: the plain laws with every number nudged by chance,
+  or, handed 'start', the numbers of a table kept ('state_dict'),
+  nudged less. They obey the same rules and are taught the same
+  things; where they still differ, nothing said so far decides. Only
+  the tables that came to show every prediction, or to lose no more
+  than '_NEAR' on all of them together, are returned: one that did not
+  has not learned what is known, and its doubts are its own."""
   tables = []
   for member in range(count):
     torch.manual_seed(1000 + member)
     physics = Physics()
+    if start is not None:
+      physics.load_state_dict(start)
+    nudge = _NUDGES[0] if start is None else _NUDGES[1]
     with torch.no_grad():
       for each in physics.parameters():
-        each.add_(torch.randn_like(each) * 0.25)
+        each.add_(torch.randn_like(each) * nudge)
     inquiry = Inquiry(physics, hardRules(), predictions(last))
     first, least = inquiry.taught(steps)
     held = sum(row['held'] for row in inquiry.fares())
     every = len(inquiry.predictions())
+    kept = held == every or least <= _NEAR
     if say is not None:
       say('  table %d of %d: loss %.4f -> %.5f, %d of %d predictions '
           'hold%s' % (member + 1, count, first, least, held, every,
-                      '' if held == every else ': left out'))
-    if held == every:
+                      '' if kept else ': left out'))
+    if kept:
       tables.append(physics)
   return tuple(tables)
 

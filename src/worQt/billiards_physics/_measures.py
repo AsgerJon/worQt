@@ -29,11 +29,16 @@ REACH = RADIUS * COSINE
 #  table, and how far its nose line lies along that normal.
 CUSHIONS = (('left', (1.0, 0.0), 0.0), ('right', (-1.0, 0.0), -WIDTH),
             ('foot', (0.0, 1.0), 0.0), ('head', (0.0, -1.0), -LENGTH))
-#  The time steps a table is played by, in seconds: on open cloth, and
-#  near a cushion, where a ball is pushed and rubbed for a hundredth of
-#  a second or so and much happens in little time.
+#  The time steps a table is played by, in seconds: on open cloth; near
+#  a cushion, where a ball is pushed and rubbed for a hundredth of a
+#  second or so; and while two balls are together, which they are for
+#  a quarter of a thousandth of a second.
 STEP = 0.002
 FINE = 0.0001
+FINEST = 0.000005
 #  How deep a ball's middle may sink past the place where it first
 #  touches a cushion: no rubber gives more.
 DEEPEST = 0.02
+#  How much nearer than two radii two balls' middles may come: no ball
+#  gives more.
+CLOSEST = 0.003

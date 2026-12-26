@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import torch
 
+from worQt.billiards_physics import ContactLedger, FINE, FINEST
 from worQt.billiards_physics import Inquiry, Physics, Prediction
 from worQt.billiards_physics import hardRules, predictions
 
@@ -124,6 +125,34 @@ class TestInquiry(PhysicsTest):
         self.assertEqual(each.heldOf(told), each.held(physics))
         self.assertAlmostEqual(float(each.lossOf(told)),
                                float(each.loss(physics)), 3)
+
+  def test_only_what_was_asked(self) -> None:
+    """The ledger answers the balls written in the first pass and no
+    others: balls of the same number that are not the same balls, as
+    from a prediction whose balls hang on an earlier contact, raise,
+    and so does a step of time of one's own."""
+    ledger = ContactLedger(Physics())
+    came = torch.tensor(((0.0, -2.0, 0.0, 0.0, 0.0),))
+    one = torch.tensor(((0.5, 0.5, 0.0, 2.0, 0.0, 0.0, 0.0),))
+    other = torch.tensor(((0.5, 0.5615, 0.0, 0.0, 0.0, 0.0, 0.0),))
+    with torch.no_grad():
+      ledger.struck(came)
+      ledger.collided(one, other)
+      self.assertEqual(ledger.entered(), 2)
+      ledger.played()
+      ledger.turnedTo(0)
+      self.assertGreater(float(ledger.struck(came)[0, 1]), 1.0)
+      self.assertGreater(float(ledger.collided(one, other)[1][0, 3]), 1.0)
+      ledger.turnedTo(0)
+      with self.assertRaises(ValueError):
+        ledger.struck(0.5 * came)
+      ledger.turnedTo(1)
+      with self.assertRaises(ValueError):
+        ledger.collided(one, one)
+      with self.assertRaises(ValueError):
+        ledger.struck(came, 0.5 * FINE)
+      with self.assertRaises(ValueError):
+        ledger.collided(one, other, 0.5 * FINEST)
 
   def test_open_questions(self) -> None:
     """Tables that are the same have no questions open; where one has

@@ -8,7 +8,8 @@ is in it a hundredth of a second, sinks a tenth of its width and
 comes back along its way with most of its speed; the cushion holds
 what it took of the ball's energy meanwhile and gives no more back; a
 table played is the same played in pieces, its balls' places, speeds
-and spins carried on; a full stun
+and spins carried on; two balls meeting are together a quarter of a
+thousandth of a second, pressed a sixth of a millimetre; a full stun
 hit stops ball 1; right side on ball 1 sends ball 2 to the left and
 turns it the other way; a ball coming along a cushion with running
 side leaves it faster along it; a ball with draw or with side loses
@@ -178,14 +179,54 @@ class TestLaws(PhysicsTest):
       other = torch.tensor(((0.5, 0.5 + 2.0 * RADIUS, 0.0, 0.0, 0.0, 0.0,
                              0.0),))
       first, second = physics.collided(one, other)
-      self.assertAlmostEqual(float(first[0, 3]), 0.05, 4)
-      self.assertAlmostEqual(float(second[0, 3]), 1.95, 4)
+      self.assertAlmostEqual(float(first[0, 3]), 0.05, 2)
+      self.assertAlmostEqual(float(second[0, 3]), 1.95, 2)
       one[0, 6] = 30.0
       first, second = physics.collided(one, other)
       self.assertLess(float(second[0, 2]), -0.01)
       self.assertLess(float(second[0, 6]), -0.5)
       self.assertLess(float(first[0, 6]), 30.0)
       self.assertGreater(float(first[0, 2]), 0.01)
+
+  def test_meeting_in_time(self) -> None:
+    """Two balls meeting at 2 m/s are together about a quarter of a
+    thousandth of a second and pressed a sixth of a millimetre into
+    each other, the table stepping at its finest meanwhile; the energy
+    of their motion and what the spring between them holds never rises
+    on the way; and they part as 'parted' has it."""
+    physics = Physics()
+    start = torch.tensor((((0.5, 0.5, 0.0, 2.0, 0.0, 0.0, 0.0),
+                           (0.5, 0.5 + 2.0 * RADIUS + 0.0002, 0.0, 0.0,
+                            0.0, 0.0, 0.0)),))
+    with torch.no_grad():
+      balls, deepest, within, energies = start, 0.0, 0, []
+      for _ in range(60):
+        balls = physics.played(balls, 0.00001)
+        overlap = 2.0 * RADIUS - float(balls[0, 1, 1] - balls[0, 0, 1])
+        deepest = max(deepest, overlap)
+        within += 1 if overlap > 0.0 else 0
+        energies.append(float(physics.energyOf(balls)))
+      self.assertGreater(deepest, 0.0001)
+      self.assertLess(deepest, 0.0002)
+      self.assertGreater(within * 0.00001, 0.0002)
+      self.assertLess(within * 0.00001, 0.0003)
+      for before, after in zip(energies, energies[1:]):
+        self.assertLessEqual(after, before * (1.0 + 2e-3))
+      self.assertLess(energies[-1], 0.97 * energies[0])
+      self.assertAlmostEqual(float(balls[0, 0, 3]), 0.05, 2)
+      self.assertAlmostEqual(float(balls[0, 1, 3]), 1.95, 2)
+      one = torch.tensor(((0.0, 2.0, 0.0, 0.0, 0.0),))
+      still = torch.zeros(1, 5)
+      first, second = physics.parted(one, still)
+      self.assertAlmostEqual(float(second[0, 1]), float(balls[0, 1, 3]), 2)
+      self.assertEqual(physics.metImpulsesOf(one, still).shape, (1, 9))
+      works = physics.metWorksOf(one, still)
+      self.assertEqual(works.shape, (1, 2))
+      self.assertLess(float(works.max()), 1e-6)
+      apart = torch.tensor(((0.0, -1.0, 0.0, 0.0, 0.0),))
+      first, second = physics.parted(apart, still)
+      self.assertTrue(torch.equal(first, apart))
+      self.assertTrue(torch.equal(second, still))
 
   def test_played(self) -> None:
     """Three balls played for a second and a half stay on the cloth,

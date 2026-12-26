@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from ._cushion_ledger import CushionLedger
+from ._contact_ledger import ContactLedger
 
 if TYPE_CHECKING:  # pragma: no cover, no mutate
   from typing import Callable
@@ -26,8 +26,9 @@ class Inquiry:
   predictions it is taught by: one round of the user's procedure
   ("iterate through addition of rules and predictions that iteratively
   improve the billards physics model"). 'measures' is the numbers each
-  prediction is judged by, every ball they send at a cushion played
-  through it in one go ('CushionLedger'); 'loss' is what the table
+  prediction is judged by, every ball they send at a cushion and
+  every two they have meet played through in one go
+  ('ContactLedger'); 'loss' is what the table
   loses on the predictions, summed. 'taught' teaches the table by
   that loss,
   a number of small steps, and returns the loss before and after;
@@ -66,9 +67,10 @@ class Inquiry:
   def measures(self, ) -> tuple[Tensor, ...]:
     """The 'measures' method returns the numbers each prediction is
     judged by as the table shows them, in the predictions' order. The
-    balls of all of them are played through the cushion in one go: a
-    first pass writes them down, a second measures."""
-    ledger = CushionLedger(self.__inquiry_physics__)
+    balls of all of them are played through the cushion, and through
+    their meetings, in one go: a first pass writes them down, a second
+    measures."""
+    ledger = ContactLedger(self.__inquiry_physics__)
     first, spans = [], []
     for each in self.__inquiry_predictions__:
       begun = ledger.entered()

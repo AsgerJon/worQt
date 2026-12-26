@@ -219,11 +219,14 @@ a summary. Add new notes to the package's own file, not here.
   memory).
 - `billiards_physics` — research into the physics of billiards, apart
   from the game: a small learned table (rigid spheres whose cloth,
-  cushion and ball-on-ball laws are small nets), a list of hard rules
-  it obeys by how it is built, a list of softer predictions that give
-  it a loss, and rounds that add to both and teach it again; torch,
-  Qt-free. `python -m worQt.billiards_physics` runs the rounds. Notes:
-  `src/worQt/billiards_physics/CLAUDE.md`.
+  cushion and ball-on-ball laws are small nets of forces), played a
+  step of time after a step, the steps finer at a cushion and finer
+  still while two balls are together; a list of hard rules it obeys
+  by how it is built, a list of softer predictions that give it a
+  loss, and rounds that add to both and teach it again; shots laid
+  out in diamonds to ask a player about; torch, Qt-free. `python -m
+  worQt.billiards_physics` runs the rounds (`questions`, `shots` as
+  first word for those). Notes: `src/worQt/billiards_physics/CLAUDE.md`.
 - `phys` — the lab's own rigid body physics, first for a vehicle:
   bodies, the ground, ties, welds, springs, dampers, actuators,
   contacts, the hexapod, compiled Warp stepping, sleeping; the tower
