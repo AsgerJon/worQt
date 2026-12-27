@@ -24,6 +24,14 @@ carambole first: the table and its balls, needing no Qt;
 - Recorder, Recording, Stretch, STATE, PIN_STATE: a shot played at
   once and sampled, streamed a stretch at a time, and shown from the
   samples, keglebillard's pins with the balls.
+- SteppedMotion, SteppedRecorder: the other engine, handed wherever
+  'Motion' plays a shot and 'Recorder' records one: the research's
+  table ('worQt.billiards_physics'), stepped through time, compiled;
+  hundreds of tables played in one go. It knows no pockets and no pins.
+- SteppedTrenches: what 'Trenches' finds, on that table: the ways ball 1
+  and ball 2 go, cut from the shot aimed as it plays it.
+- SteppedData, steppedData, STEPPED_FILE: the numbers that table has
+  learned, read from the data file '_stepped_writer' writes.
 - Outcome, DECIDING, LOOKS: from when in a shot recorded its outcome is
   settled as a player at the table sees it: no touch of a kind in
   'DECIDING' to come, the pins counted as they end, and no ball moving
@@ -101,8 +109,12 @@ from ._mathavan import mathavanRebound
 from ._carom import Carom
 from ._motion import CUSHIONS, Touch, Glide, Hits, Motion
 from ._recorder import STATE, PIN_STATE, Stretch, Recording, Recorder
+from ._stepped_data import STEPPED_FILE, SteppedData, steppedData
+from ._stepped_motion import SteppedMotion
+from ._stepped_recorder import SteppedRecorder
 from ._trails import Trails, ribbonMesh
 from ._trenches import Trench, Trenches, trenchMesh
+from ._stepped_trenches import SteppedTrenches
 from ._room import TABLES, Room
 from ._shot_worker import ShotWorker
 from ._cue import Cue
@@ -156,6 +168,12 @@ __all__ = (
   'Stretch',
   'Recording',
   'Recorder',
+  'STEPPED_FILE',
+  'SteppedData',
+  'steppedData',
+  'SteppedMotion',
+  'SteppedRecorder',
+  'SteppedTrenches',
   'Trails',
   'ribbonMesh',
   'Trench',

@@ -18,14 +18,16 @@ if TYPE_CHECKING:  # pragma: no cover, no mutate
 
   from ._carom_table import Ball
   from ._recorder import Recorder, Stretch
+  from ._stepped_recorder import SteppedRecorder
 
 
 def _served(connection: Connection) -> None:
   """Plays each shot asked for over 'connection', its number, a
   'Recorder' and the balls, sending back each 'Stretch' with the shot's
-  number as it is done; a new shot asked for drops the one under way;
-  each shot taken is told the asker at once ('_latest'); 'None' asked
-  for, or the asker gone, ends it."""
+  number as it is done; a new shot asked for drops the one under way, and
+  so does one with 'None' for a recorder, no shot at all
+  ('ShotWorker.drop'); each taken is told the asker at once ('_latest');
+  'None' asked for, or the asker gone, ends it."""
   message, pending = None, False
   try:
     while True:
@@ -35,6 +37,8 @@ def _served(connection: Connection) -> None:
       if message is None:
         return
       number, recorder, balls = message
+      if recorder is None:
+        continue
       for stretch in recorder.stretches(balls):
         if connection.poll():
           message, pending = _latest(connection, connection.recv()), True
@@ -65,10 +69,10 @@ class ShotWorker(BaseObject):
   goes on showing them as they come: 'start' asks for a shot, a
   'Recorder' and the balls as they are struck, dropping any under way;
   'received' returns the stretches of it come so far, never waiting;
-  'waited' waits for one at most so long first. The process is spawned,
-  nothing of the asker carried over, on the first 'start' or on 'warm',
-  and ends on 'close' or with the asker. 'running' tells whether it is
-  there.
+  'waited' waits for one at most so long first; 'drop' lets go of the
+  shot under way for none. The process is spawned, nothing of the asker
+  carried over, on the first 'start' or on 'warm', and ends on 'close' or
+  with the asker. 'running' tells whether it is there.
 
   The asker never waits for the process (the user: never block a GUI
   thread; with both ends writing and neither reading, the window froze
@@ -84,7 +88,9 @@ class ShotWorker(BaseObject):
   raises where it is written: out of the 'start' that asks for it if the
   process has taken the shot before, else out of the 'received' or
   'waited' that finds it has since; replaced by a later 'start' before
-  that, it is let go unwritten and nothing is raised.
+  that, it is let go unwritten and nothing is raised. A shot dropped is
+  told the process at once, taken or not: a few bytes, and once a shot,
+  so the pipe holds a shot and that at the most.
   """
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
@@ -99,10 +105,12 @@ class ShotWorker(BaseObject):
   __shot_pipe__: Connection | None = None
   __shot_number__: int = 0
   #  The shot asked for and not yet written to the process, the number
-  #  of the shot last written, and of the last the process told it took.
+  #  of the shot last written, of the last the process told it took, and
+  #  of the last word to drop one ('drop'), numbered as a shot is.
   __shot_asked__: tuple | None = None
   __shot_sent__: int = 0
   __shot_taken__: int = 0
+  __shot_dropped__: int = 0
 
   #  Virtual Variables
   running: Field[bool] = Field()
@@ -136,7 +144,8 @@ class ShotWorker(BaseObject):
     self.__shot_process__ = process
     self.__shot_pipe__ = mine
 
-  def start(self, recorder: Recorder, balls: tuple[Ball, ...]) -> None:
+  def start(self, recorder: Recorder | SteppedRecorder,
+            balls: tuple[Ball, ...]) -> None:
     """The 'start' method asks for the shot 'recorder' plays of 'balls',
     dropping any under way, and never waits for the process: the shot is
     written to it at once if it has taken the one written before, else
@@ -187,11 +196,32 @@ class ShotWorker(BaseObject):
         self.close()
         return []
 
+  def drop(self, ) -> None:
+    """The 'drop' method lets go of the shot last asked for, never
+    waiting: nothing more of it comes back, and the process, if it was
+    written there, is told to play it no further. It stops as it has the
+    stretch it is on, and is there for the next shot. Nothing asked for
+    since the last 'drop', nothing is told."""
+    self.__shot_number__ += 1
+    self.__shot_asked__ = None
+    self.received()
+    pipe = self.__shot_pipe__
+    if pipe is None or self.__shot_sent__ == self.__shot_dropped__:
+      return
+    try:
+      pipe.send((self.__shot_number__, None, ()))
+    except OSError:
+      self.close()
+      return
+    self.__shot_sent__ = self.__shot_dropped__ = self.__shot_number__
+
   def close(self, ) -> None:
     """The 'close' method ends the process, if it is there, never
     waiting on the pipe: the process is asked to end only if it has
     taken all written to it, and ends as the pipe closes besides. A shot
-    asked for and not yet written is let go."""
+    asked for and not yet written is let go. The process itself is waited
+    for, a second or two at the most, one still on a stretch as long as
+    that takes: only to let go of a shot, 'drop' is for."""
     pipe, process = self.__shot_pipe__, self.__shot_process__
     idle = self.__shot_sent__ <= self.__shot_taken__
     self.__shot_pipe__ = None
@@ -199,6 +229,7 @@ class ShotWorker(BaseObject):
     self.__shot_asked__ = None
     self.__shot_sent__ = 0
     self.__shot_taken__ = 0
+    self.__shot_dropped__ = 0
     if pipe is not None:
       try:
         if idle:

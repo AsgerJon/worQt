@@ -10,7 +10,9 @@ room, walking, cue in hand, to either table. PyInstaller builds it
 
 Set 'KEGLEBILLARD_SMOKE' to some seconds and it tries itself instead,
 saying a line for each thing it proves ('PROOFS', '[smoke] ' before
-each): it compiles the billiards' Warp kernels, opens the room and,
+each): it compiles the billiards' Warp kernels, those of both engines
+the menu 'Physics' offers, and reads the new one's data file, opens the
+room and,
 those seconds later, holds that the scene is in whole, saves a picture
 of its window to 'KEGLEBILLARD_SHOT' (if set), holds that the room is
 walked, speaks every language in turn, sits down to a game at the
@@ -67,15 +69,20 @@ WHOLE = 60.0
 
 def kernelsReady() -> float:
   """The 'kernelsReady' function loads (compiling the first time) the
-  billiards' Warp kernels on the processor and returns how long it
-  took, s: the frozen app must carry their sources and Warp's own."""
+  billiards' Warp kernels on the processor, the game's own engine's,
+  keglebillard's and the stepped table's, and returns how long it took,
+  s: the frozen app must carry their sources and Warp's own, and the
+  stepped table's data file, read here too."""
   import warp as wp
 
+  from worQt.gaming.billiards import SteppedMotion
   from worQt.gaming.billiards import _hits_kernels, _kegle_kernels
+  from worQt.gaming.billiards._stepped import _play
   began = time.perf_counter()
   wp.init()
-  for module in (_hits_kernels, _kegle_kernels):
+  for module in (_hits_kernels, _kegle_kernels, _play):
     wp.load_module(module, device='cpu')
+  SteppedMotion()
   return time.perf_counter() - began
 
 

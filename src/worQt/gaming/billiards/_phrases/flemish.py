@@ -121,6 +121,12 @@ WORDS = {
   'status.waiting': ('{0}. Een witte zit in een gat, de rode ligt op '
                      'zijn stip ({1}): Nieuwe opstelling, of Doorspelen, '
                      'en hij komt terug zodra de stip vrij is.'),
+  'status.readying': (
+    'De nieuwe simulatie wordt klaargemaakt: de eerste keer duurt dat '
+    'even'),
+  'status.lacking': (
+    'De nieuwe simulatie is niet beschikbaar, het gegevensbestand '
+    'ontbreekt of is fout: driebanden wordt gespeeld zoals voorheen'),
   'choose.break': 'Aanstoten',
   'choose.pass': 'De ander laten aanstoten',
   'choose.layout': 'Opstellen',
@@ -194,6 +200,12 @@ WORDS = {
   'menu.rules': 'Regels',
   'rules.ffb': 'Franse, Code sportif van de FFB',
   'rules.ddbu': 'Deense, spelregels van de DDBU',
+  'menu.physics': 'Fysica',
+  'physics.classic': 'Zoals voorheen',
+  'physics.stepped': 'De nieuwe simulatie',
+  'physics.kegler': (
+    'Kegelbiljart wordt altijd gespeeld zoals voorheen: de nieuwe '
+    'simulatie heeft nog geen kegels en geen gaten'),
   'menu.opening': 'Beginstand',
   'opening.told': 'Zoals op de Koreaanse tour: {0}',
   'opening.drawn': 'Voor elke partij geloot uit negen stippen',

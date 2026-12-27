@@ -129,6 +129,12 @@ WORDS = {
                      'sa mouche ({1}) : Nouvelle mise en place, ou '
                      'Continuer, et elle revient dès que la mouche est '
                      'libre.'),
+  'status.readying': (
+    'La nouvelle simulation se prépare : la première fois, cela prend un '
+    'petit moment'),
+  'status.lacking': (
+    'La nouvelle simulation est indisponible, son fichier de données '
+    'manque ou est erroné : le trois bandes se joue comme avant'),
   'choose.break': 'Commencer',
   'choose.pass': "Laisser l'autre commencer",
   'choose.layout': 'Mise en place',
@@ -203,6 +209,12 @@ WORDS = {
   'menu.rules': 'Règles',
   'rules.ffb': 'Françaises, Code sportif de la FFB',
   'rules.ddbu': 'Danoises, règles de la DDBU',
+  'menu.physics': 'Physique',
+  'physics.classic': 'Comme avant',
+  'physics.stepped': 'La nouvelle simulation',
+  'physics.kegler': (
+    'Le billard à quilles se joue toujours comme avant : la nouvelle '
+    "simulation n'a encore ni quilles ni blouses"),
   'menu.opening': 'Position de départ',
   'opening.told': 'Comme sur le circuit coréen : {0}',
   'opening.drawn': 'Tirée au sort parmi neuf mouches à chaque match',

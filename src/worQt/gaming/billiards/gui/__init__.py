@@ -33,8 +33,9 @@ The 'worQt.gaming.billiards.gui' package shows a three-cushion table in
   'savedOpponent', whom it was last told to play against,
   'savedOpening', how it was last told to open a three-cushion game,
   one of 'OPENINGS', 'savedBallDesign', how the balls were last told
-  to look, and 'savedRules', the rule book it was last told to judge
-  three-cushion by.
+  to look, 'savedRules', the rule book it was last told to judge
+  three-cushion by, and 'savedPhysics', the engine it was last told to
+  play three-cushion by, one of 'PHYSICS'.
 - BilliardsApp: the application, run with 'python -m
   worQt.gaming.billiards'.
 """
@@ -57,6 +58,7 @@ from ._billiards_window import BilliardsWindow, savedLanguage
 from ._billiards_window import savedOpponent
 from ._billiards_window import OPENINGS, savedOpening
 from ._billiards_window import savedBallDesign, savedRules
+from ._billiards_window import PHYSICS, savedPhysics
 from ._billiards_app import BilliardsApp
 
 __all__ = (
@@ -87,5 +89,7 @@ __all__ = (
   'savedOpening',
   'savedBallDesign',
   'savedRules',
+  'PHYSICS',
+  'savedPhysics',
   'BilliardsApp',
 )

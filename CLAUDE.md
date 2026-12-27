@@ -212,7 +212,9 @@ a summary. Add new notes to the package's own file, not here.
   coin pusher in real 3D on our own Warp coin solver, sounds in a
   process of their own. Notes: `src/worQt/gaming/pusher/CLAUDE.md`.
   `gaming.billiards`: three-cushion carambole and Danish keglebillard in
-  real 3D (Qt Quick 3D): exact cloth phases, the Mathavan cushion, the
+  real 3D (Qt Quick 3D): two engines to choose between (menu Physics):
+  exact cloth phases with the Mathavan cushion, or the research table
+  of `billiards_physics` compiled; the
   cue as a spring, the FFB and DDBU referees, recordings played in
   workers, unfolded maps, the walking room. Notes:
   `src/worQt/gaming/billiards/CLAUDE.md` (and the user's physics in

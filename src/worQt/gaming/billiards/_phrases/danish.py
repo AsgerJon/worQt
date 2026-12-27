@@ -123,6 +123,11 @@ WORDS = {
   'status.waiting': ('{0}. En hvid er i hul, og rød ligger på dens plet '
                      '({1}): Nyt udlæg, eller Spil videre, så lægges den '
                      'på pletten, når den er fri.'),
+  'status.readying': (
+    'Den nye simulering bliver gjort klar: første gang tager det lidt tid'),
+  'status.lacking': (
+    'Den nye simulering kan ikke bruges, dens datafil mangler eller er '
+    'forkert: der spilles 3-bande som før'),
   'choose.break': 'Læg selv ud',
   'choose.pass': 'Lad den anden lægge ud',
   'choose.layout': 'Læg ud',
@@ -195,6 +200,12 @@ WORDS = {
   'menu.rules': 'Regler',
   'rules.ffb': "Franske, FFB's Code sportif",
   'rules.ddbu': "Danske, DDBU's spilleregler",
+  'menu.physics': 'Fysik',
+  'physics.classic': 'Som før',
+  'physics.stepped': 'Den nye simulering',
+  'physics.kegler': (
+    'Keglebillard spilles altid som før: den nye simulering har endnu '
+    'hverken kegler eller huller'),
   'menu.opening': 'Udlæg',
   'opening.told': 'Som på den koreanske tour: {0}',
   'opening.drawn': 'Trukket blandt ni pletter for hver kamp',

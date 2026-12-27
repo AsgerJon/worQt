@@ -123,6 +123,12 @@ WORDS = {
   'status.waiting': ('{0}. A white waits in its pocket, red on its spot '
                      '({1}): New layout, or Play on and it comes back '
                      'once the spot is free.'),
+  'status.readying': (
+    'The new simulation is being made ready: the first time takes a '
+    'little while'),
+  'status.lacking': (
+    'The new simulation is not to be had, its data file missing or '
+    'wrong: three-cushion is played as before'),
   'choose.break': 'Break',
   'choose.pass': 'Let the other break',
   'choose.layout': 'Lay out',
@@ -195,6 +201,12 @@ WORDS = {
   'menu.rules': 'Rules',
   'rules.ffb': "French, the FFB's Code sportif",
   'rules.ddbu': "Danish, DDBU's Spilleregler",
+  'menu.physics': 'Physics',
+  'physics.classic': 'As before',
+  'physics.stepped': 'The new simulation',
+  'physics.kegler': (
+    'Keglebillard is always played as before: the new simulation has no '
+    'pins and no pockets yet'),
   'menu.opening': 'Opening',
   'opening.told': 'As on the Korean tour: {0}',
   'opening.drawn': 'Drawn from nine spots for each match',

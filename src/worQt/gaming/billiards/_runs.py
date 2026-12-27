@@ -28,6 +28,9 @@ BILLIARDS_TESTS = ('tests.test_gaming.test_billiards.test_carom_table',
                    'tests.test_gaming.test_billiards.test_lies',
                    'tests.test_gaming.test_billiards.test_cue',
                    'tests.test_gaming.test_billiards.test_recorder',
+                   'tests.test_gaming.test_billiards.test_stepped_kernels',
+                   'tests.test_gaming.test_billiards.test_stepped_recorder',
+                   'tests.test_gaming.test_billiards.test_stepped_trenches',
                    'tests.test_gaming.test_billiards.test_literature',
                    'tests.test_gaming.test_billiards.test_referee',
                    'tests.test_gaming.test_billiards.test_match',
@@ -92,7 +95,8 @@ def billiardsShow(filling: bool = False,
   itself)."""
   from worQt.gaming.billiards.gui import BilliardsApp, savedLanguage
   from worQt.gaming.billiards.gui import savedBallDesign, savedOpening
-  from worQt.gaming.billiards.gui import savedOpponent, savedRules
+  from worQt.gaming.billiards.gui import savedOpponent, savedPhysics
+  from worQt.gaming.billiards.gui import savedRules
   with BilliardsApp(*sys.argv) as app:
     app.window.show()
     if filling:
@@ -100,6 +104,7 @@ def billiardsShow(filling: bool = False,
     app.window.setLanguage(savedLanguage())
     app.window.setOpponent(savedOpponent())
     app.window.setRules(savedRules())
+    app.window.resumePhysics(savedPhysics())
     app.window.setOpening(savedOpening())
     app.window.setBallDesign(savedBallDesign())
     app.window.enterRoom()

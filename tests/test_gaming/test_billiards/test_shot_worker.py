@@ -11,7 +11,9 @@ next is played by a new one; a shot that cannot be sent is refused
 loudly as it is written, at once if the process has taken the shot
 before, else by the 'waited' that finds it has since, and the next is
 played; kept and then replaced by a later shot before it is written, it
-is let go and refused nowhere; closed, its process is gone, at once.
+is let go and refused nowhere; a shot dropped for none is let go at
+once, nothing of it coming back, its process there for the next; closed,
+its process is gone, at once.
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen
@@ -408,6 +410,52 @@ class TestShotWorker(BilliardsTest):
         self.assertEqual(worker.received(), [])
       finally:
         worker.close()
+
+  def test_dropped(self) -> None:
+    """A shot let go for none, 'drop', never waits for the process, be
+    it deaf for three seconds: nothing of the shot comes back; dropped
+    again, or with nothing ever asked, nothing is told; and the same
+    process plays the next shot whole, the one dropped, which would never
+    end, played no further."""
+    worker, struck = ShotWorker(), aimed(1)[0]
+    deaf = StubRecorder(3.0, 0, False)
+    try:
+      worker.drop()
+      self.assertFalse(worker.running)
+      self.assertTrue(roused(worker))
+      process = worker.__shot_process__
+      for recorder in (ENDLESS, FLOOD, deaf):
+        worker.start(recorder, struck)
+        while worker.__shot_asked__ is not None:
+          worker.received()
+          time.sleep(0.01)
+        time.sleep(0.2)
+        began = time.monotonic()
+        worker.drop()
+        self.assertLess(time.monotonic() - began, AT_ONCE)
+        told = worker.__shot_sent__
+        self.assertEqual(worker.received(), [])
+        worker.drop()
+        self.assertEqual(worker.__shot_sent__, told)
+      self.assertEqual(worker.waited(0.3), [])
+      worker.start(PREVIEWER, struck)
+      recording = streamed(worker, NAMES, PREVIEWER.rate)
+      self.assertTrue(recording.over)
+      self.assertEqual(recording, PREVIEWER.recorded(struck))
+      self.assertIs(worker.__shot_process__, process)
+      #  Let go for none, the process is not playing on: it takes the
+      #  word itself, with no other shot asked for after it.
+      worker.start(ENDLESS, struck)
+      self.assertTrue(worker.waited(PATIENCE))
+      worker.drop()
+      deadline = time.monotonic() + PATIENCE
+      while (worker.__shot_taken__ < worker.__shot_sent__
+             and time.monotonic() < deadline):
+        self.assertEqual(worker.received(), [])
+        time.sleep(0.01)
+      self.assertEqual(worker.__shot_taken__, worker.__shot_sent__)
+    finally:
+      worker.close()
 
   def test_closes(self) -> None:
     """Closed with a shot of no end under way, nothing read and the

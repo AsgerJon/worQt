@@ -22,6 +22,7 @@ if TYPE_CHECKING:  # pragma: no cover, no mutate
   from ._kegle_referee import Streak
   from ._kegle_table import KegleTable
   from ._motion import Motion
+  from ._stepped_motion import SteppedMotion
 
 #  Samples a second a keglebillard stroke is played at in the head: the
 #  pins' count and the touches are the same at any rate, and fewer
@@ -34,9 +35,10 @@ _LONGEST = 60.0
 class Imagination:
   """
   Imagination is the table the computer opponent thinks on. Its
-  imagination IS the real engine: it plays a stroke as meant, through
-  the same 'cue' ('Cue.sent') on the same 'motion', the balls as they
-  lie, and reads the same referee's call. What it knows is where the
+  imagination IS the real engine, the one that will play the stroke,
+  the game's own or the stepped table: it plays a stroke as meant,
+  through the same 'cue' ('Cue.sent') on the same 'motion', the balls as
+  they lie, and reads the same referee's call. What it knows is where the
   balls lie and the rules; its hand is another matter ('Skill'). Its
   stick is a stick like the player's: it lies as level as the cushion
   behind the ball lets it, its butt lifted as far as it takes to pass
@@ -51,7 +53,7 @@ class Imagination:
   #  CONSTRUCTORS   # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 
-  def __init__(self, motion: Motion, cue: Cue,
+  def __init__(self, motion: Motion | SteppedMotion, cue: Cue,
                kegle: KegleTable = None) -> None:
     """The '__init__' method keeps the 'motion' and the 'cue' strokes
     are played with, and keglebillard's table 'kegle', none for

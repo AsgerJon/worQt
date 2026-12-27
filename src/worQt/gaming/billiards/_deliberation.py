@@ -26,6 +26,7 @@ if TYPE_CHECKING:  # pragma: no cover, no mutate
   from ._kegle_table import KegleTable
   from ._motion import Motion
   from ._skill import Skill
+  from ._stepped_motion import SteppedMotion
 
 #  What may be asked of the opponent: a three-cushion stroke, a
 #  keglebillard stroke, or a lag.
@@ -79,8 +80,8 @@ class Deliberation:
   #  CONSTRUCTORS   # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 
-  def __init__(self, kind: str, motion: Motion, stick: Cue,
-               kegle: KegleTable | None, cue: str, opening: bool,
+  def __init__(self, kind: str, motion: Motion | SteppedMotion,
+               stick: Cue, kegle: KegleTable | None, cue: str, opening: bool,
                streak: Streak | None, inHand: bool, skill: Skill,
                seed: int) -> None:
     """The '__init__' method keeps what is asked; a kind not in 'KINDS'

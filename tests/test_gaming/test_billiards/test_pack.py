@@ -17,7 +17,9 @@ but the picture's, which is Qt's to save): each finds every fault it
 names, one fault for one thing amiss, and nothing in a window that is
 well, so none can be emptied unseen; the shot's steps strike it at a
 table sat down to, wait for its worker no longer than they say, and
-stand up again whatever came of it; the run itself ('rehearsal') asks
+stand up again whatever came of it; the kernels it compiles are all
+there are in the billiards, so no engine the menu offers goes unproven;
+the run itself ('rehearsal') asks
 every finder of its window, where and when it says it does, and keeps
 what each finds under the proof it belongs to, so no proof is said for
 nothing, and tries nothing more of a scene that is not in whole; and a
@@ -390,6 +392,36 @@ class TestPack(BilliardsTest):
     finally:
       sys.stdout = before
     self.assertEqual(written, ['[smoke] scene ok\n', None])
+
+  def test_every_kernel(self) -> None:
+    """The run loads every module of the billiards that has a Warp
+    kernel, each once, on the processor, and reads the data file of the
+    stepped table: an engine left out would only be missed by whoever
+    chooses it on his Mac."""
+    import warp
+
+    from worQt.gaming.billiards import _runs, _stepped_motion
+    folder = Path(_runs.__file__).parent
+    there = sorted(str(path) for path in folder.rglob('*.py')
+                   if '\n@wp.kernel' in path.read_text('utf-8'))
+    self.assertGreater(len(there), 2)
+    loaded, read = [], []
+    before = warp.load_module, _stepped_motion.steppedData
+
+    def noted(path: object) -> object:
+      """Notes that a data file is read, and reads it."""
+      read.append(path)
+      return before[1](path)
+
+    warp.load_module = lambda module, device: loaded.append(
+      (module.__file__, device))
+    _stepped_motion.steppedData = noted
+    try:
+      packEntry().kernelsReady()
+    finally:
+      warp.load_module, _stepped_motion.steppedData = before
+    self.assertEqual(sorted(loaded), [(path, 'cpu') for path in there])
+    self.assertEqual(read, [None])
 
   def test_scene_faults(self) -> None:
     """A scene loaded, with its root object and no problems met, has no

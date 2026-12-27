@@ -104,13 +104,24 @@ too, a shot cut at the engine's limit leaves the balls stopped and the
 game going on, and one let go after its call was counted leaves the
 game as kept; and a table left that was never sat down to still shows
 its game on its board; and the cue ball dragged flush into a corner
-and stroked along the cushion comes to rest in good time.
+and stroked along the cushion comes to rest in good time. The menu
+'Physics' has three-cushion played by the engine as before or by the new
+simulation, and keeps the choice; the stroke, its trenches, the maps'
+ways and the computer's strokes are then that engine's, a stroke under
+way playing out by the one it was struck in; the window waits for
+nothing while the new one is made ready, the status saying so, and
+neither does a stroke of the one as before; trenches of an aim no longer
+taken are never drawn; the new one not to be had, the window opens and
+plays on by the one as before, and says so; and keglebillard is played
+as before, whatever is chosen.
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen
 from __future__ import annotations
 
+import contextlib
 import gc
+import io
 import math
 import tempfile
 import time
@@ -127,12 +138,14 @@ from worQt.gaming.billiards import Formation
 from worQt.gaming.billiards import Shot, Touch
 from worQt.gaming.billiards import KegleCall, KegleGame, KegleRecorder
 from worQt.gaming.billiards import KegleReferee, KegleTable, Phrasebook
-from worQt.gaming.billiards import Recorder, Skill
+from worQt.gaming.billiards import Motion, Recorder, Skill
+from worQt.gaming.billiards import SteppedMotion, SteppedRecorder
+from worQt.gaming.billiards import SteppedTrenches
 from worQt.gaming.billiards import Streak, turnOf
 from worQt.gaming.billiards.gui import BilliardsApp, BilliardsWindow, Prism
 from worQt.gaming.billiards.gui import STROKE_MOST, savedLanguage
 from worQt.gaming.billiards.gui import savedBallDesign, savedOpening
-from worQt.gaming.billiards.gui import savedRules
+from worQt.gaming.billiards.gui import savedPhysics, savedRules
 
 from . import LIFTED_BREAK_AIM, BilliardsWidgetTest, breakAim
 
@@ -180,8 +193,9 @@ class RunBilliardsWindow(BilliardsWidgetTest):
   #  the fifty-nine; the four added last (2026-12-25: the outcome
   #  settled, a ball rolling at a pin, the first aim, the pitch kept
   #  facing the foot) took 4 to 14 s each offscreen, 31 s together, the
-  #  load average 4 to 9. A test added here adds a window.
-  __time_out__ = 975.0
+  #  load average 4 to 9; the five of the engines (2026-12-26) allow
+  #  for fifteen a window more. A test added here adds a window.
+  __time_out__ = 1050.0
 
   #  The windows a test opened ('openWindow'): 'tearDown' closes those
   #  it left showing.
@@ -1713,6 +1727,465 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     self.assertEqual(other.match().rules.code, 'ddbu')
     other.close()
 
+  def madeReady(self, window: BilliardsWindow) -> None:
+    """Has three-cushion played by the new simulation and runs the
+    window's frames until a worker has it ready: compiled there, if this
+    machine never did."""
+    window.setPhysics('stepped')
+
+    def ready() -> bool:
+      window.tick()
+      return window.__physics_ready__
+
+    self.assertTrue(self.waitUntil(ready, WORKED))
+
+  def assertPlayedBy(self, window: BilliardsWindow,
+                     recorder: object) -> None:
+    """Asserts that the shot last shown is the one 'recorder' plays of
+    the balls it was struck with, sample for sample, and that the balls
+    it left rest as they came to lie."""
+    recording = window.recording()
+    self.assertTrue(recording.over)
+    self.assertEqual(recording, recorder.recorded(recording.ballsAt(0.0)))
+    self.assertEqual(window.__play_recorder__, recorder)
+
+  def run_physics_choice(self) -> None:
+    """Three-cushion is played by the engine there was before unless
+    told the new simulation (the user: "Give the billards game a
+    selector between physics engine"): the menu 'Physics', beside
+    'Rules', takes the engine and keeps it ('savedPhysics'), the one in
+    use ticked, in every language; the balls lie as they lay, the match
+    goes on. Keglebillard is played as before whatever is chosen, the
+    menu greyed there and saying why, the choice there again at the
+    three-cushion table. A window opened by itself has the engine as
+    before; an engine there is not raises."""
+    window = self.openWindow()
+    window.frameTimer.stop()
+    self.assertEqual((window.physicsCode(), savedPhysics()),
+                     ('classic', 'classic'))
+    self.assertIs(window.engine(), window.motion)
+    menu = self.actionOf(window.mainMenuBar, 'Physics').menu()
+
+    def shown() -> list:
+      """The menu's lines: the words, ticked or not, to be had or
+      not."""
+      return [(action.text(), action.isChecked(), action.isEnabled())
+              for action in menu.actions() if action.isVisible()]
+
+    self.assertEqual(shown(), [('As before', True, True),
+                               ('The new simulation', False, True)])
+    window.skipLag('white')
+    match, balls = window.match(), window.view.balls
+    self.actionOf(menu, 'The new simulation').trigger()
+    self.assertEqual((window.physicsCode(), savedPhysics()),
+                     ('stepped', 'stepped'))
+    self.assertEqual(QSettings(*SETTINGS).value('physics'), 'stepped')
+    self.assertIsInstance(window.engine(), SteppedMotion)
+    self.assertEqual((window.match(), window.view.balls), (match, balls))
+    self.assertEqual(shown(), [('As before', False, True),
+                               ('The new simulation', True, True)])
+    window.setLanguage('da')
+    self.assertIs(self.actionOf(window.mainMenuBar, 'Fysik').menu(), menu)
+    self.assertEqual(shown(), [('Som før', False, True),
+                               ('Den nye simulering', True, True)])
+    window.setLanguage('en')
+    window.setKind('kegler')
+    self.assertIs(window.engine(), window.motion)
+    self.assertIsInstance(window.recorderFor(window.view.balls),
+                          KegleRecorder)
+    self.assertEqual(window.physicsCode(), 'stepped')
+    lines = shown()
+    self.assertEqual(lines[:2], [('As before', True, False),
+                                 ('The new simulation', False, False)])
+    self.assertEqual(len(lines), 3)
+    self.assertIn('no pins', lines[2][0])
+    self.assertFalse(lines[2][2])
+    window.setKind('carom')
+    self.assertIsInstance(window.engine(), SteppedMotion)
+    self.assertEqual(shown(), [('As before', False, True),
+                               ('The new simulation', True, True)])
+    with self.assertRaises(ValueError):
+      window.setPhysics('unreal')
+    self.assertEqual(window.physicsCode(), 'stepped')
+    window.close()
+    other = self.openWindow()
+    self.assertEqual(other.physicsCode(), 'classic')
+    other.setPhysics(savedPhysics())
+    self.assertEqual(other.physicsCode(), 'stepped')
+    other.choosePhysics('classic')
+    self.assertEqual((other.physicsCode(), savedPhysics()),
+                     ('classic', 'classic'))
+    other.close()
+
+  def run_physics_strokes(self) -> None:
+    """A stroke is played by the engine chosen, through to its call,
+    sample for sample what that engine's own recorder plays; changed
+    while balls roll, the stroke under way plays out by the one it was
+    struck in and the next is the other's; 'Replay' shows the shot as
+    it was played. The new simulation is made ready by a worker, the
+    window going on, the status saying so till it is. The trenches and
+    the maps are the engine's own, shown anew as it is changed. A ball
+    the new simulation leaves pressed into a cushion by a hair lies at
+    rest, to be struck again. Keglebillard's stroke is the engine's as
+    before."""
+    window = self.openWindow()
+    window.frameTimer.stop()
+    view, panel = window.view, window.panel
+    drawn, setTrenches = [], view.setTrenches
+
+    def kept(trenches: tuple) -> None:
+      """Keeps what is drawn, and draws it."""
+      drawn.append(trenches)
+      setTrenches(trenches)
+
+    view.setTrenches = kept
+    window.setMode('sandbox')
+    white, yellow, red = view.balls
+    aim = (red.x - white.x + 40.0, red.y - white.y)
+    plain, stepped = Recorder(Motion()), SteppedRecorder(SteppedMotion())
+    window.shoot(*aim)
+    window.setPhysics('stepped')
+    window.finish()
+    self.assertPlayedBy(window, plain)
+    self.assertTrue(window.callShown)
+    window.mulligan()
+    self.assertEqual(view.balls, (white, yellow, red))
+    #  Made ready: not waited for, and said.
+    self.assertFalse(window.__physics_ready__)
+    before = time.monotonic()
+    window.tick()
+    self.assertLess(time.monotonic() - before, 0.5)
+    self.assertIn('being made ready', panel.status)
+    self.madeReady(window)
+    self.assertNotIn('being made ready', panel.status)
+    #  The trenches: the shot aimed, as the new simulation plays it.
+    view.faceCamera(*aim)
+
+    def trenched() -> bool:
+      """Whether the trenches of the aim taken are drawn."""
+      window.tick()
+      shown = window.__trench_shown__
+      heading = view.cameraHeading()
+      return shown is not None and heading is not None and (
+        shown[0][0].aimX, shown[0][0].aimY) == tuple(heading)
+
+    self.assertTrue(self.waitUntil(trenched, WORKED))
+    heading = view.cameraHeading()
+    shot = SteppedTrenches(SteppedMotion(), window.cue, 'white', *heading,
+                           panel.speed, panel.top, panel.side,
+                           window.leastRise())
+    self.assertEqual(drawn[-1], shot.trenchesOf(view.balls))
+    #  The maps: the engine's own ways, and the other's once changed.
+    window.toggleUnfolded()
+    shownMap = window.unfoldedMap
+
+    def ran() -> bool:
+      """Whether the map shows the shot's three ways."""
+      window.tick()
+      return len(shownMap.runs()) == 3
+
+    way = math.atan2(heading[1], heading[0])
+    struck = SteppedTrenches(SteppedMotion(), window.cue, 'white',
+                             math.cos(way), math.sin(way), panel.speed,
+                             panel.top, panel.side,
+                             window.leastRise()).struckOf(view.balls)
+    ways = {}
+    for code, recorder in (('stepped', SteppedRecorder(SteppedMotion(),
+                                                       250.0)),
+                           ('classic', Recorder(Motion(), 250.0))):
+      window.setPhysics(code)
+      self.assertTrue(self.waitUntil(ran, WORKED))
+      played = recorder.recorded(struck)
+      ways[code] = shownMap.runs()[0]
+      self.assertEqual(ways[code], shownMap.unfolded.runOf(played))
+      window.setPhysics('stepped' if code == 'classic' else 'classic')
+      self.assertEqual(shownMap.runs(), ())
+    self.assertNotEqual(ways['classic'], ways['stepped'])
+    window.toggleUnfolded()
+    #  The stroke, its call, its replay; then changed back mid-shot.
+    window.setPhysics('stepped')
+    window.shoot(*aim)
+    window.setPhysics('classic')
+    window.finish()
+    self.assertPlayedBy(window, stepped)
+    self.assertTrue(window.callShown)
+    self.assertTrue(panel.callWords)
+    self.assertTrue(window.resting())
+    lying = view.balls
+    window.replay()
+    self.assertTrue(window.playing)
+    window.finish()
+    self.assertEqual(view.balls, lying)
+    window.shoot(0.3, 1.0)
+    window.finish()
+    self.assertPlayedBy(window, plain)
+    #  A game: the lag and the break by the new simulation, called.
+    window.setPhysics('stepped')
+    window.setMode('game')
+    self.lagPlayed(window)
+    self.assertPlayedBy(window, stepped)
+    window.newGame()
+    window.skipLag('white')
+    white, yellow, red = view.balls
+    window.shoot(yellow.x - white.x, yellow.y - white.y)
+    window.finish()
+    self.assertPlayedBy(window, stepped)
+    self.assertIn('2.2.03', panel.callWords)
+    self.assertEqual(window.match().cueBall(), 'yellow')
+    #  Pressed by a hair, at rest: moved the hair, and struck again.
+    reach = window.motion.reach()
+    sunk = (Ball('white', reach - 2e-4, 700.0), *view.balls[1:])
+    self.assertTrue(window.motion.inContact(sunk))
+    self.assertTrue(stepped.resting(sunk))
+    lain = window._laidStill(sunk)
+    self.assertFalse(window.motion.inContact(lain))
+    self.assertLess(abs(lain[0].x - sunk[0].x), 1e-3)
+    self.assertEqual(lain[1:], tuple(
+      Ball(ball.name, ball.x, ball.y, ball.turn) for ball in sunk[1:]))
+    window.setMode('sandbox')
+    window.setKind('kegler')
+    window.shoot(0.0, 1.0)
+    self.assertIsInstance(window.__play_recorder__, KegleRecorder)
+    self.assertIsInstance(window.__play_recorder__.motion.motion, Motion)
+    window.finish()
+    self.assertFalse(window.playing)
+    window.close()
+
+  def run_physics_opponent(self) -> None:
+    """The computer imagines its strokes in the engine that will play
+    them (its honesty): asked by the new simulation it thinks in that,
+    in its lag as in its stroke, and the stroke it strikes is played by
+    it; changed while it thinks, what it thought is dropped, its process
+    told so and not waited for (the window stood still for up to a
+    second), and it thinks anew by the other; in keglebillard it thinks
+    in the engine as before. It is not asked before the new simulation is
+    ready."""
+    window = self.openWindow()
+    window.frameTimer.stop()
+    window.__computer_skill__ = Skill('quick', 0.1, 0.02, 0.02, 60, 12)
+    window.__computer_seed__ = 40
+    window.__computer_beat__ = 0.0
+    window.setOpponent('club')
+    window.newGame()
+    asked, start = [], window.opponentWorker.start
+
+    def noted(job: object, balls: tuple) -> None:
+      """Notes what the computer is asked, and asks it."""
+      asked.append(job)
+      start(job, balls)
+
+    window.opponentWorker.start = noted
+    window.setPhysics('stepped')
+    window.skipLag('yellow')
+    self.assertTrue(window.computerDue())
+    cue = window.match().cueBall()
+    window.tick()
+    self.assertIsNone(window.computerThinking())
+    self.madeReady(window)
+    self.computerPlays(window)
+    self.assertEqual([job.kind for job in asked], ['carom'])
+    self.assertIsInstance(asked[-1].motion, SteppedMotion)
+    self.assertIsInstance(window.__play_recorder__, SteppedRecorder)
+    self.assertIsNone(window.computerThinking())
+    struck = {ball.name: ball for ball in window.recording().ballsAt(0.0)}
+    self.assertGreater(math.hypot(struck[cue].vx, struck[cue].vy), 300.0)
+    window.finish()
+    self.assertEqual(window.match().innings[1], 1)
+    #  Changed while it thinks.
+    window.newGame()
+    window.skipLag('yellow')
+    window.tick()
+    self.assertIsNotNone(window.computerThinking())
+    process = window.opponentWorker.__shot_process__
+    window.setPhysics('classic')
+    self.assertIsNone(window.computerThinking())
+    window.tick()
+    self.assertIs(asked[-1].motion, window.motion)
+    self.assertIs(window.opponentWorker.__shot_process__, process)
+    self.assertTrue(process.is_alive())
+    #  The lag, and keglebillard.
+    window.setPhysics('stepped')
+    window.newGame()
+    window.shoot(0.0, -1.0)
+    self.computerPlays(window)
+    self.assertEqual(asked[-1].kind, 'lag')
+    self.assertIsInstance(asked[-1].motion, SteppedMotion)
+    window.finish()
+    self.assertIsInstance(window.__play_recorder__, SteppedRecorder)
+    window.setKind('kegler')
+    window.skipLag('yellow')
+    window.tick()
+    self.assertEqual(asked[-1].kind, 'kegler')
+    self.assertIs(asked[-1].motion, window.motion)
+    window.close()
+    self.assertFalse(window.opponentWorker.running)
+
+  def run_physics_readying(self) -> None:
+    """No stroke waits for the new simulation to be made ready but its
+    own: while it is, the worker that plays the strokes is asked for
+    none of it, no trenches either, the shadow showing alone; the engine
+    as before chosen again plays its stroke at once, and keglebillard's
+    is played so whatever is chosen; one of the new simulation's is
+    asked of that worker, which then has it ready itself. Once it is
+    ready the trenches drawn are of the aim taken alone: none of an aim
+    taken before another ball was looked from, or the engine as before
+    was played by."""
+    window = self.openWindow()
+    window.frameTimer.stop()
+    view, panel = window.view, window.panel
+    window.setMode('sandbox')
+    drawn, setTrenches = [], view.setTrenches
+    asked, start = [], window.worker.start
+
+    def kept(trenches: tuple) -> None:
+      """Keeps what is drawn, and draws it."""
+      drawn.append(trenches)
+      setTrenches(trenches)
+
+    def noted(shot: object, balls: tuple) -> None:
+      """Notes what the worker is asked, and asks it."""
+      asked.append(shot)
+      start(shot, balls)
+
+    view.setTrenches, window.worker.start = kept, noted
+    #  One that has it ready never: whoever waited for it would wait on.
+    readier, readied = window.previewerHigh, []
+    readier.start = lambda shot, balls: readied.append(shot)
+    readier.received = lambda: []
+    aim = (0.3, -1.0)
+    view.faceCamera(*aim)
+    window.setPhysics('stepped')
+    for _ in range(5):
+      window.tick()
+    self.assertEqual(readied, [SteppedRecorder(SteppedMotion())])
+    self.assertIn('being made ready', panel.status)
+    self.assertEqual((asked, drawn), ([], []))
+    self.assertFalse(view.sceneValue('trenchesShown'))
+    window.setPhysics('classic')
+    window.tick()
+    self.assertNotIn('being made ready', panel.status)
+    window.shoot(*aim)
+    self.settle(window)
+    self.assertPlayedBy(window, Recorder(Motion()))
+    window.setPhysics('stepped')
+    window.setKind('kegler')
+    window.tick()
+    self.assertNotIn('being made ready', panel.status)
+    window.shoot(0.0, 1.0)
+    self.settle(window)
+    self.assertEqual([type(each) for each in asked],
+                     [Recorder, KegleRecorder])
+    self.assertFalse(window.__physics_ready__)
+    window.setKind('carom')
+    window.shoot(*aim)
+    window.tick()
+    self.assertIn('being made ready', panel.status)
+    self.settle(window)
+    self.assertPlayedBy(window, SteppedRecorder(SteppedMotion()))
+    window.tick()
+    self.assertTrue(window.__physics_ready__)
+    self.assertNotIn('being made ready', panel.status)
+
+    def trenched(way: tuple) -> None:
+      """Turns the aim 'way' and runs frames until trenches are drawn,
+      every one of them of that aim."""
+      drawn.clear()
+      view.faceCamera(*way)
+      wanted = math.atan2(way[1], way[0])
+
+      def ran() -> bool:
+        """Whether any are drawn yet, after another frame."""
+        window.tick()
+        return len(drawn) > 0
+
+      self.assertTrue(self.waitUntil(ran, WORKED))
+      for trenches in drawn:
+        (x, y), (toX, toY) = trenches[0].points[:2]
+        self.assertAlmostEqual(math.atan2(toY - y, toX - x), wanted, 2)
+
+    trenched((0.3, 1.0))
+    panel.chooseLook('red')
+    window.tick()
+    view.faceCamera(-0.4, -1.0)
+    panel.chooseLook('white')
+    trenched((-0.4, -1.0))
+    window.setPhysics('classic')
+    window.tick()
+    view.faceCamera(0.8, 0.6)
+    window.setPhysics('stepped')
+    trenched((0.8, 0.6))
+    window.close()
+
+  def run_physics_lacking(self) -> None:
+    """The new simulation not to be had, its data file missing: chosen
+    in the menu it raises, the engine as before ticked still, played by
+    and kept, and the status says so till a stroke of three-cushion is
+    struck, not in keglebillard; kept from the run before, the room opens
+    all the same, what was raised printed, a game sat down to says so,
+    and the choice stays kept: the file there again, it is taken."""
+    window = self.openWindow()
+    window.frameTimer.stop()
+    window.setMode('sandbox')
+    panel = window.panel
+    actions = window.__physics_actions__
+    made = SteppedMotion.__init__
+    self.addCleanup(setattr, SteppedMotion, '__init__', made)
+
+    def gone(*_) -> None:
+      """Stands in for the engine with its data file missing."""
+      raise FileNotFoundError('stepped_table.json')
+
+    def asBefore() -> None:
+      """Holds the window to the engine as before."""
+      self.assertEqual(window.physicsCode(), 'classic')
+      self.assertIs(window.engine(), window.motion)
+      self.assertEqual([actions[code].isChecked() for code in (
+        'classic', 'stepped')], [True, False])
+
+    SteppedMotion.__init__ = gone
+    actions['stepped'].setChecked(True)
+    with self.assertRaises(FileNotFoundError):
+      window.choosePhysics('stepped')
+    asBefore()
+    self.assertEqual(savedPhysics(), 'classic')
+    window.tick()
+    self.assertIn('not to be had', panel.status)
+    window.setKind('kegler')
+    window.tick()
+    self.assertNotIn('not to be had', panel.status)
+    window.setKind('carom')
+    window.tick()
+    self.assertIn('not to be had', panel.status)
+    window.shoot(0.3, -1.0)
+    window.finish()
+    window.tick()
+    self.assertNotIn('not to be had', panel.status)
+    window.close()
+    other = self.openWindow()
+    other.frameTimer.stop()
+    QSettings(*SETTINGS).setValue('physics', 'stepped')
+    said = io.StringIO()
+    with contextlib.redirect_stderr(said):
+      other.resumePhysics(savedPhysics())
+    self.assertIn('FileNotFoundError: stepped_table.json', said.getvalue())
+    window, actions = other, other.__physics_actions__
+    asBefore()
+    other.enterRoom()
+    other.sitDown('carom', 'game')
+    other.tick()
+    self.assertIn('not to be had', other.panel.status)
+    self.assertIn('not to be had', other.boards()[0]['line'])
+    self.assertEqual(savedPhysics(), 'stepped')
+    with self.assertRaises(ValueError):
+      other.resumePhysics('unreal')
+    SteppedMotion.__init__ = made
+    other.resumePhysics(savedPhysics())
+    self.assertIsInstance(other.engine(), SteppedMotion)
+    self.assertTrue(actions['stepped'].isChecked())
+    other.tick()
+    self.assertNotIn('not to be had', other.panel.status)
+    other.close()
+
   def run_ball_design(self) -> None:
     """The balls look as chosen (the user: "make the rotation
     indicators be customizable: no indicators, circular indicators,
@@ -1964,7 +2437,15 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     self.assertIsNotNone(window.computerThinking())
     window.newGame()
     self.assertIsNone(window.computerThinking())
-    self.assertFalse(window.opponentWorker.running)
+    worker = window.opponentWorker
+
+    def letGo() -> bool:
+      """Whether its process has heard that the stroke is dropped."""
+      self.assertEqual(worker.received(), [])
+      return worker.__shot_taken__ == worker.__shot_sent__
+
+    self.assertTrue(self.waitUntil(letGo, WORKED))
+    self.assertTrue(worker.running)
     window.setOpponent('')
     self.assertEqual(window.match().names, ('Player 1', 'Player 2'))
     self.assertFalse(window.computerDue())
@@ -3479,8 +3960,8 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     bar, panel, view = window.toolBar, window.panel, window.view
     self.assertFalse(QSettings(*SETTINGS).contains('language'))
     menus = [action.text() for action in window.mainMenuBar.actions()]
-    self.assertEqual(menus[-6:], ['Debug', 'Opening', 'Balls', 'Rules',
-                                  'Language', 'Opponent'])
+    self.assertEqual(menus[-7:], ['Debug', 'Opening', 'Balls', 'Rules',
+                                  'Physics', 'Language', 'Opponent'])
     against = [action.text() for action in
                window.mainMenuBar.actions()[-1].menu().actions()]
     self.assertEqual(against, ['Another player', 'Computer: beginner',
@@ -3490,8 +3971,8 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     self.assertEqual(window.language(), 'da')
     menus = [action.text() for action in window.mainMenuBar.actions()]
     self.assertEqual(menus, ['Filer', 'Rediger', 'Vis', 'Hjælp', 'Debug',
-                             'Udlæg', 'Baller', 'Regler', 'Sprog',
-                             'Modstander'])
+                             'Udlæg', 'Baller', 'Regler', 'Fysik',
+                             'Sprog', 'Modstander'])
     names = [action.text() for action in
              window.mainMenuBar.actions()[-2].menu().actions()]
     self.assertEqual(names, ['English', 'Dansk', 'Français', '한국어',
@@ -3544,7 +4025,8 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     english = [action.text() for action in bar.actions()]
     self.assertEqual(english[-1], 'Help')
     danish = ['Filer', 'Rediger', 'Vis', 'Hjælp', 'Debug', 'Udlæg',
-              'Baller', 'Regler', 'Sprog', 'Modstander', 'Hjælp']
+              'Baller', 'Regler', 'Fysik', 'Sprog', 'Modstander',
+              'Hjælp']
     for language in ('da', 'fr', 'ko', 'da', 'nl-BE', 'en'):
       gc.collect()
       window.setLanguage(language)
@@ -3553,7 +4035,7 @@ class RunBilliardsWindow(BilliardsWidgetTest):
                          danish)
       kept = [action.property('englishTitle') for action in bar.actions()]
       self.assertEqual(kept, ['File', 'Edit', 'View', 'Help', None, None,
-                              None, None, None, None, 'Help'])
+                              None, None, None, None, None, 'Help'])
     gc.collect()
     self.assertEqual([action.text() for action in bar.actions()], english)
     window.close()

@@ -10,7 +10,9 @@ after every action: nothing raised, by the action or in a slot Qt
 called; the three balls finite, on the cloth or, in keglebillard, kept
 in a pocket, and at rest none moving and no two overlapping; in
 keglebillard at rest the pins standing; the panel's cue ball the
-match's; 'Replay' lit only when the last shot can be shown again, and
+match's; three-cushion's shot struck in the engine chosen in the menu
+'Physics', keglebillard's in the one as before, and that one ticked;
+'Replay' lit only when the last shot can be shown again, and
 showing it when pressed; the club board showing the match; no dead end,
 a table at rest always leaving a stroke or a choice; no ball held once
 the left button is up or the window is to have let go of it, as E's
@@ -46,9 +48,11 @@ from PySide6.QtCore import QSettings
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QApplication
 
-from worQt.gaming.billiards import KegleTable, Phrasebook
+from worQt.gaming.billiards import KegleRecorder, KegleTable, Phrasebook
+from worQt.gaming.billiards import Recorder, SteppedMotion
+from worQt.gaming.billiards import SteppedRecorder
 from worQt.gaming.billiards._carom_table import isParked
-from worQt.gaming.billiards.gui import BilliardsWindow
+from worQt.gaming.billiards.gui import PHYSICS, BilliardsWindow
 
 from . import BilliardsWidgetTest
 
@@ -57,8 +61,10 @@ if TYPE_CHECKING:  # pragma: no cover, no mutate
 
 #  The names the window keeps its settings under.
 SETTINGS = ('worQt', 'billiards')
-#  The walks' seeds, one a test, and how many actions each takes.
-SEEDS = (2, 4, 6)
+#  The walks' seeds, one a test, and how many actions each takes: taken
+#  from the first few (2026-12-26) for each having shots of both engines
+#  three-cushion is played by and of keglebillard's.
+SEEDS = (3, 5, 7)
 STEPS = 200
 #  How many draws a walk may take to find its actions: a draw of an
 #  action out of reach as the window stands is drawn again.
@@ -66,8 +72,8 @@ DRAWS = 100 * STEPS
 #  How many of the actions before the failing one a walk tells.
 TOLD = 25
 #  How many shots a walk must have struck, at the least: fewer, and it
-#  no longer walks where the game is (the three here strike 22, 14 and
-#  25).
+#  no longer walks where the game is (the three here strike 20, 20 and
+#  19).
 SHOTS = 5
 #  How long the worker may take to play one shot out, in ms.
 WORKER = 120000
@@ -93,7 +99,7 @@ ACTIONS = (
   ('move', 4), ('away', 4), ('placing', 2), ('place', 4), ('mark', 2),
   ('tap', 2), ('look', 2), ('cue', 2), ('views', 1), ('table', 10),
   ('language', 1), ('menu', 2), ('inventory', 1), ('flinging', 1),
-  ('fling', 3), ('history', 2), ('key', 2),
+  ('fling', 3), ('history', 2), ('key', 2), ('physics', 3),
 )
 
 
@@ -248,6 +254,7 @@ class RunBilliardsWalk(BilliardsWidgetTest):
     QApplication.processEvents()
     if window.__struck_balls__ is not struck:
       self.__shots_struck__ += 1
+      found.extend(self.engineWrong())
     try:
       found.extend(self.standing())
       found.extend(self.leftOver())
@@ -329,6 +336,8 @@ class RunBilliardsWalk(BilliardsWidgetTest):
       'history': (lambda: self.tableFree() and not window.overhead,
                   self.historyShown),
       'key': (lambda: window.turnLeftKey.isEnabled(), self.keyStruck),
+      'physics': (lambda: self.free() and not window.isKegler(),
+                  self.physicsSet),
     }
 
   @staticmethod
@@ -840,6 +849,13 @@ class RunBilliardsWalk(BilliardsWidgetTest):
       keys[index].activated.emit()
     return '%d' % index
 
+  def physicsSet(self) -> str:
+    """An engine three-cushion is played by, chosen, not kept; the menu
+    is greyed in keglebillard."""
+    code = self.__walk_dice__.choice(PHYSICS)
+    self.__walk_window__.setPhysics(code)
+    return code
+
   def playedOut(self) -> str:
     """Has frames alone show the shot under way to its end, as they do
     for a player who waits: it must end."""
@@ -865,6 +881,7 @@ class RunBilliardsWalk(BilliardsWidgetTest):
     found.extend(self.holdWrong())
     found.extend(self.shotWrong())
     found.extend(self.cueWrong())
+    found.extend(self.physicsWrong())
     found.extend(self.replayWrong())
     found.extend(self.boardWrong())
     if not window.playing and not window.walking:
@@ -1001,6 +1018,34 @@ class RunBilliardsWalk(BilliardsWidgetTest):
                    'sandbox')
     if panel.cueName == 'red' and not window.isKegler():
       found.append('the cue ball is red in three-cushion')
+    return found
+
+  def engineWrong(self) -> list:
+    """What is wrong with the engine the shot just struck is played by:
+    not the one chosen, or in keglebillard not the one as before. The
+    action that struck it chose no other after."""
+    window = self.__walk_window__
+    recorder = window.__play_recorder__
+    due = SteppedRecorder if isinstance(
+      window.engine(), SteppedMotion) else (
+        KegleRecorder if window.isKegler() else Recorder)
+    if type(recorder) is due:
+      return []
+    return ['the shot is played by a %s, not a %s' % (
+      type(recorder).__name__, due.__name__)]
+
+  def physicsWrong(self) -> list:
+    """What is wrong with the menu 'Physics': another engine ticked than
+    plays the strokes, or the new simulation playing keglebillard."""
+    window = self.__walk_window__
+    due = 'classic' if window.isKegler() else window.physicsCode()
+    found = []
+    ticked = [code for code, action in window.__physics_actions__.items()
+              if action.isChecked()]
+    if ticked != [due]:
+      found.append('%r ticked, %s due' % (ticked, due))
+    if isinstance(window.engine(), SteppedMotion) != (due == 'stepped'):
+      found.append('%s due, the engine is %r' % (due, window.engine()))
     return found
 
   def replayWrong(self) -> list:
