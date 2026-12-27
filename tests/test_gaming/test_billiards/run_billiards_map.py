@@ -8,8 +8,8 @@ where it is while there is room under it; the shot as the engine played
 it is kept only while the shot stays the one it was played for, and
 what the map draws of it is reckoned once, anew only for another run
 shown for the same shot; the copies and the diamonds
-are painted once for a size, the balls over them anew as they move, in
-the colours of the game played; a shot of one ball alone is drawn as
+are painted once for a size and a cloth, the balls over them anew as
+they move or are coloured; a shot of one ball alone is drawn as
 any other; in keglebillard a ball's way ends at the pocket that takes
 it, on the map, numbering no cushion; a cue ball lying on a cushion's
 line and aimed away has no cushion numbered where it lies; a press on
@@ -33,6 +33,7 @@ from worQt.gaming.billiards import KegleRecorder, Motion, Recorder
 from worQt.gaming.billiards import Recording, Run, Unfolded
 from worQt.gaming.billiards._phrasebook import ENGLISH, Phrasebook
 from worQt.gaming.billiards.gui import UnfoldedMap
+from worQt.utils import Color
 
 from . import BilliardsWidgetTest
 
@@ -334,22 +335,32 @@ class RunBilliardsMap(BilliardsWidgetTest):
     self.assertEqual(colourAt(pixels, side.pointOf(moved.x, moved.y)),
                      YELLOW)
 
-  def run_kegler_backdrop(self) -> None:
-    """Told the game is keglebillard, the map paints the marked white
-    pale grey at once, and yellow again told it is three-cushion; the
-    copies and the diamonds stay as painted."""
+  def run_coloured_backdrop(self) -> None:
+    """Told the balls' colours, the map paints them so at once,
+    keglebillard's marked white pale grey and yellow again, the copies
+    and the diamonds staying as painted; told the cloth's, it paints
+    the table and, darker, its copies in it."""
     side = mapOf(2, 1, 480, 900, False)
     balls = TABLE.opening()
     yellow = balls[1]
     side.showShot(balls, 'white', None, 0.0, 0.0, 3000.0)
     place = side.pointOf(yellow.x, yellow.y)
     self.assertEqual(colourAt(pixelsOf(side), place), YELLOW)
-    side.setKegler(True)
-    self.assertEqual(colourAt(pixelsOf(side), place), MARKED)
     still = side.__map_still__[1]
-    side.setKegler(False)
+    side.setBallColors({'yellow': Color(*MARKED)})
+    self.assertEqual(colourAt(pixelsOf(side), place), MARKED)
+    side.setBallColors({'yellow': Color(*YELLOW)})
     self.assertEqual(colourAt(pixelsOf(side), place), YELLOW)
     self.assertIs(side.__map_still__[1], still)
+    bare = side.pointOf(0.31 * TABLE.width, 0.37 * TABLE.length)
+    copy = side.pointOf(-0.31 * TABLE.width, 0.37 * TABLE.length)
+    self.assertEqual(colourAt(pixelsOf(side), bare), CLOTH)
+    side.setClothColor(Color(30, 122, 60))
+    pixels = pixelsOf(side)
+    self.assertEqual(colourAt(pixels, bare), (30, 122, 60))
+    self.assertEqual(colourAt(pixels, copy), (16, 63, 31))
+    side.setClothColor(Color(*CLOTH))
+    self.assertEqual(colourAt(pixelsOf(side), bare), CLOTH)
 
   def run_one_ball(self) -> None:
     """A shot of the cue ball alone, played by the engine, is drawn as

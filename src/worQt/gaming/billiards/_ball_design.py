@@ -1,25 +1,17 @@
 """
-BallDesign is how the balls look: their colours and the marks that
-show how they turn.
+BallDesign is the marks on the balls that show how they turn: their
+kind, number, size and shape.
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen
 from __future__ import annotations
 
 import math
-import re
 
 #  The kinds of marks a ball may carry to show how it turns.
 MARKS = ('none', 'circles', 'rectangles')
 #  The most marks a ball carries: its shader looks at no more.
 MOST = 24
-#  The balls' own colours until chosen otherwise, as '#rrggbb': the
-#  ivory white, the yellow and the red of a carom set.
-BODIES = {'white': '#f2ecd9', 'yellow': '#f5b21b', 'red': '#c4141b'}
-#  What a ball is drawn with where it is flat, a disc, a trail or a
-#  button, while it has its own colour: red a brighter red than the
-#  ball itself, which a lamp lights.
-_TINTS = {'red': '#e0262d'}
 #  Radians: how far each mark's long side is turned from the one
 #  before, so no two bars of a ball lie alike.
 TWIST = math.pi / 3.0
@@ -28,40 +20,44 @@ TWIST = math.pi / 3.0
 GOLDEN = math.pi * (3.0 - math.sqrt(5.0))
 #  mm: the longest a mark is, a third of the way round the ball.
 LONGEST = 60.0
-_COLOUR = re.compile('#[0-9a-f]{6}')
+#  What is offered to be chosen: how many marks a ball; a mark's length
+#  in mm at each size, by kind (a circle's width across); and a
+#  rectangle's width as a share of its length at each shape, the last the
+#  Korean tours' bar.
+MARK_COUNTS = (2, 4, 6, 8, 12, 20)
+MARK_SIZES = {'circles': (5.0, 7.5, 11.0, 16.0),
+              'rectangles': (14.0, 20.0, 26.0, 34.0)}
+MARK_SHAPES = (1.0, 0.4, 5.0 / 26.0)
 
 
 class BallDesign:
   """
-  BallDesign is how the balls look (the user: "make the rotation
+  BallDesign is the marks the balls carry (the user: "make the rotation
   indicators be customizable: no indicators, circular indicators,
   rectangular indicators. Then for either, have variable colour, shape,
-  size and amount of indicators. Besides the above, also make the
-  colours of the balls be customizable. I have seen the red ball in
-  carambole be blue instead. I want the default be yellow, white and
-  red with relatively large rectangular black indicators as in Korea.
-  In PBA/LPBA").
+  size and amount of indicators ... I want the default be yellow, white
+  and red with relatively large rectangular black indicators as in
+  Korea. In PBA/LPBA"). Their colours, each ball's marks its own, and
+  the balls' are the livery's ('Livery').
 
   The marks show how a ball turns: 'marks' is their kind, one of
-  'MARKS'; 'count' how many a ball carries, up to 'MOST'; 'color'
-  their colour, '#rrggbb'; 'length' how long one is, in mm along the
-  ball's surface, a circle's width across; 'width' how wide a
-  rectangle is; 'corners' how round its corners are, nought sharp, one
-  its ends half circles. 'bodies' are the colours of the balls
-  themselves, 'white', 'yellow' and 'red' by their names in the game,
-  whatever colour they are given: the rules and the words go by the
-  names.
+  'MARKS'; 'count' how many a ball carries, up to 'MOST'; 'length' how
+  long one is, in mm along the ball's surface, a circle's width across;
+  'width' how wide a rectangle is; 'corners' how round its corners are,
+  nought sharp, one its ends half circles.
 
   As made with nothing said it is the default the user asked for, the
   ball of the Korean tours (the Helix Vision Black set, looked at in
-  its maker's pictures): six black bars, long and narrow with round
-  ends, each lying its own way, on ivory, yellow and red. 'dotted' is
-  the six round dots of a Super Aramith Pro-Cup set, as the balls were
-  before; 'plain' has no marks. A design is never changed: 'withMarks',
-  'withCount', 'withColor', 'withLength', 'withWidth', 'withCorners'
-  and 'withBody' each return another. 'saved' and 'fromSaved' write it
-  as plain values and read it back, a design that cannot be read back
-  being the default.
+  its maker's pictures): six bars, long and narrow with round ends,
+  each lying its own way. 'dotted' is the six round dots of a Super
+  Aramith Pro-Cup set, as the balls were before; 'plain' has no marks.
+  A design is never changed: 'withMarks', 'withCount', 'withLength',
+  'withWidth' and 'withCorners' each return another. To choose from a
+  few there are steps, 'MARK_SIZES' by kind and 'MARK_SHAPES': 'sizeStep'
+  and 'shapeStep' tell the nearest to a design's own, and 'withKind',
+  'withSize', 'withShape' and 'withRound' take one. 'saved' and
+  'fromSaved' write it as plain values and read it back, a design that
+  cannot be read back being the default.
 
   The marks lie where 'placesOf' says, each its middle and the way its
   long side runs: six on the ball's own axes, as the faces of a cube;
@@ -81,17 +77,14 @@ class BallDesign:
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 
   def __init__(self, marks: str = 'rectangles', count: int = 6,
-               color: str = '#0e0e0e', length: float = 26.0,
-               width: float = 5.0, corners: float = 1.0,
-               bodies: dict = None) -> None:
+               length: float = 26.0, width: float = 5.0,
+               corners: float = 1.0) -> None:
     """The '__init__' method keeps the design: the kind of 'marks',
-    their 'count', 'color', 'length' and 'width' in mm, how round their
-    'corners' are, and the balls' own colours 'bodies', those of
-    'BODIES' for the balls it does not name. A kind not in 'MARKS', a
-    count not from nought to 'MOST', a colour not '#rrggbb', a length
-    or width not above nought, a length past 'LONGEST', a width past
-    the length, corners not from nought to one and a ball not of the
-    game raise."""
+    their 'count', 'length' and 'width' in mm, and how round their
+    'corners' are. A kind not in 'MARKS', a count not from nought to
+    'MOST', a length or width not above nought, a length past
+    'LONGEST', a width past the length and corners not from nought to
+    one raise."""
     if marks not in MARKS:
       raise ValueError('the marks are one of %r, not %r' % (MARKS, marks))
     if count != int(count) or not 0 <= count <= MOST:
@@ -105,21 +98,13 @@ class BallDesign:
     if not 0.0 <= corners <= 1.0:
       raise ValueError("a mark's corners are from nought, sharp, to "
                        "one, round, not %r" % (corners,))
-    colours = dict(BODIES)
-    for name, colour in (bodies or {}).items():
-      if name not in BODIES:
-        raise ValueError('the balls are %r, not %r'
-                         % (tuple(BODIES), name))
-      colours[name] = _colour(colour)
-    self.__design_values__ = (
-      marks, int(count), _colour(color), length, width, corners,
-      tuple(colours[name] for name in BODIES))
+    self.__design_values__ = marks, int(count), length, width, corners
 
   @classmethod
   def dotted(cls, ) -> BallDesign:
     """The 'dotted' method returns the balls as a Super Aramith Pro-Cup
-    set has them: six round black dots, 7.5 mm across."""
-    return cls('circles', 6, '#0e0e0e', 7.5, 7.5, 1.0)
+    set has them: six round dots, 7.5 mm across."""
+    return cls('circles', 6, 7.5, 7.5, 1.0)
 
   @classmethod
   def plain(cls, ) -> BallDesign:
@@ -129,12 +114,16 @@ class BallDesign:
   @classmethod
   def fromSaved(cls, saved: object) -> BallDesign:
     """The 'fromSaved' method returns the design 'saved' was written
-    from ('saved'); the default for anything that is no design."""
+    from ('saved'), or was before the colours were the livery's, the
+    marks' third among its values and the balls' last; the default for
+    anything that is no design."""
     try:
-      marks, count, color, length, width, corners, bodies = saved
-      return cls(str(marks), int(count), str(color), float(length),
-                 float(width), float(corners),
-                 dict(zip(BODIES, (str(body) for body in bodies))))
+      if len(saved) == 7:
+        marks, count, _, length, width, corners, _ = saved
+      else:
+        marks, count, length, width, corners = saved
+      return cls(str(marks), int(count), float(length), float(width),
+                 float(corners))
     except (TypeError, ValueError):
       return cls()
 
@@ -152,12 +141,11 @@ class BallDesign:
     return hash(self.__design_values__)
 
   def __repr__(self, ) -> str:
-    return 'BallDesign(%r, %r, %r, %r, %r, %r, %r)' % (
-      *self.__design_values__[:6], self.bodies())
+    return 'BallDesign(%r, %r, %r, %r, %r)' % self.__design_values__
 
   def __reduce__(self, ) -> tuple:
     """A design goes to another process as its values."""
-    return BallDesign, (*self.__design_values__[:6], self.bodies())
+    return BallDesign, self.__design_values__
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   #  GETTERS  # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
@@ -172,40 +160,35 @@ class BallDesign:
     whether or not its kind shows any ('shown')."""
     return self.__design_values__[1]
 
-  def color(self, ) -> str:
-    """The 'color' method returns the marks' colour, '#rrggbb'."""
-    return self.__design_values__[2]
-
   def length(self, ) -> float:
     """The 'length' method returns how long a mark is, in mm along the
     ball's surface: a rectangle's long side, a circle's width across."""
-    return self.__design_values__[3]
+    return self.__design_values__[2]
 
   def width(self, ) -> float:
     """The 'width' method returns how wide a rectangle is, in mm."""
-    return self.__design_values__[4]
+    return self.__design_values__[3]
 
   def corners(self, ) -> float:
     """The 'corners' method returns how round a rectangle's corners
     are: nought sharp, one its ends half circles."""
-    return self.__design_values__[5]
+    return self.__design_values__[4]
 
-  def bodies(self, ) -> dict:
-    """The 'bodies' method returns the balls' own colours, by name."""
-    return dict(zip(BODIES, self.__design_values__[6]))
+  def isRound(self, ) -> bool:
+    """The 'isRound' method tells whether the corners are round rather
+    than sharp."""
+    return self.corners() >= 0.5
 
-  def bodyOf(self, name: str) -> str:
-    """The 'bodyOf' method returns the colour of the ball 'name'
-    itself, '#rrggbb'; a ball not of the game raises."""
-    return self.bodies()[name]
+  def sizeStep(self, ) -> int:
+    """The 'sizeStep' method returns which of its kind's sizes
+    ('MARK_SIZES') the marks are nearest to."""
+    return _nearest(self._sizes(), self.length())
 
-  def tintOf(self, name: str) -> str:
-    """The 'tintOf' method returns the colour the ball 'name' is drawn
-    with where it is flat, a disc, a trail, a button: its own colour,
-    but, while red is the red it was made, the brighter red such
-    drawings always had."""
-    body = self.bodyOf(name)
-    return _TINTS.get(name, body) if body == BODIES[name] else body
+  def shapeStep(self, ) -> int:
+    """The 'shapeStep' method returns which of 'MARK_SHAPES' the
+    rectangles are nearest to, by how wide they are for their
+    length."""
+    return _nearest(MARK_SHAPES, self.width() / self.length())
 
   def shown(self, ) -> int:
     """The 'shown' method returns how many marks a ball shows: its
@@ -237,38 +220,51 @@ class BallDesign:
     ball."""
     return self._with(1, count)
 
-  def withColor(self, color: str) -> BallDesign:
-    """The 'withColor' method returns the design with marks of the
-    colour 'color'."""
-    return self._with(2, color)
-
   def withLength(self, length: float) -> BallDesign:
     """The 'withLength' method returns the design with marks 'length'
     mm long, and no wider than that."""
-    return self._with(4, min(self.width(), length))._with(3, length)
+    return self._with(3, min(self.width(), length))._with(2, length)
 
   def withWidth(self, width: float) -> BallDesign:
     """The 'withWidth' method returns the design with rectangles
     'width' mm wide, and no shorter than that."""
-    return self._with(3, max(self.length(), width))._with(4, width)
+    return self._with(2, max(self.length(), width))._with(3, width)
 
   def withCorners(self, corners: float) -> BallDesign:
     """The 'withCorners' method returns the design with rectangles'
     corners as round as 'corners'."""
-    return self._with(5, corners)
+    return self._with(4, corners)
 
-  def withBody(self, name: str, color: str) -> BallDesign:
-    """The 'withBody' method returns the design with the ball 'name'
-    itself of the colour 'color'."""
-    bodies = self.bodies()
-    bodies[name] = color
-    return self._with(6, bodies)
+  def withKind(self, marks: str) -> BallDesign:
+    """The 'withKind' method returns the design with marks of the kind
+    'marks', the size step they had, in that kind's own sizes.
+    Rectangles made of circles are the long bars of the default: as wide
+    as long and with round corners they would be circles still."""
+    shape = self.shapeStep()
+    if self.marks() == 'circles' or (self.isRound()
+                                     and self.width() == self.length()):
+      shape = len(MARK_SHAPES) - 1
+    return self.withMarks(marks)._sized(self.sizeStep(), shape)
+
+  def withSize(self, step: int) -> BallDesign:
+    """The 'withSize' method returns the design with marks of the size
+    'step' of its kind, their shape kept."""
+    return self._sized(step, self.shapeStep())
+
+  def withShape(self, step: int) -> BallDesign:
+    """The 'withShape' method returns the design with rectangles of the
+    shape 'step', their size kept."""
+    return self._sized(self.sizeStep(), step)
+
+  def withRound(self, rounded: bool) -> BallDesign:
+    """The 'withRound' method returns the design with the rectangles'
+    corners all 'rounded', or sharp."""
+    return self.withCorners(1.0 if rounded else 0.0)
 
   def saved(self, ) -> list:
     """The 'saved' method returns the design as plain values, to be
     kept and read back by 'fromSaved'."""
-    values = self.__design_values__
-    return [*values[:6], list(values[6])]
+    return list(self.__design_values__)
 
   def placesOf(self, ) -> tuple:
     """The 'placesOf' method returns where the marks shown lie on a
@@ -301,20 +297,31 @@ class BallDesign:
   #  PRIVATE METHODS  # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 
+  def _sizes(self, ) -> tuple:
+    """Returns the lengths offered for marks of the design's kind; a
+    ball without marks has the rectangles'."""
+    return MARK_SIZES.get(self.marks(), MARK_SIZES['rectangles'])
+
+  def _sized(self, size: int, shape: int) -> BallDesign:
+    """Returns the design with marks of the size step 'size' and,
+    rectangles, as wide for their length as the shape step 'shape' has
+    them; circles are as wide as long."""
+    length = self._sizes()[size]
+    share = 1.0 if self.marks() == 'circles' else MARK_SHAPES[shape]
+    return BallDesign(self.marks(), self.count(), length, length * share,
+                      self.corners())
+
   def _with(self, index: int, value: object) -> BallDesign:
     """Returns the design with the value at 'index' replaced."""
-    values = [*self.__design_values__[:6], self.bodies()]
+    values = list(self.__design_values__)
     values[index] = value
     return BallDesign(*values)
 
 
-def _colour(colour: str) -> str:
-  """Returns 'colour' as '#rrggbb' in small letters; raises for what is
-  no such colour."""
-  text = str(colour).lower()
-  if _COLOUR.fullmatch(text) is None:
-    raise ValueError("a colour is '#rrggbb', not %r" % (colour,))
-  return text
+def _nearest(steps: tuple, value: float) -> int:
+  """Returns the index of that of 'steps' nearest to 'value'."""
+  gaps = [abs(step - value) for step in steps]
+  return gaps.index(min(gaps))
 
 
 def _middleOf(index: int, count: int) -> tuple[float, float, float]:

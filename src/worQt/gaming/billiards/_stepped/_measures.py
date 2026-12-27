@@ -16,10 +16,12 @@ wp.set_module_options({'enable_backward': False})
 
 @wp.struct
 class TableMeasures:
-  """What the research takes as given, each by the name it has there."""
+  """What the research takes as given, each by the name it has there;
+  'STEEPEST', which '_heights' has there, follows from three of them."""
   RADIUS: real
   MASS: real
   GRAVITY: real
+  NOSE: real
   LENGTH: real
   WIDTH: real
   INERTIA: real
@@ -27,22 +29,26 @@ class TableMeasures:
   COSINE: real
   TANGENT: real
   REACH: real
+  BACK: real
+  CREST: real
   STEP: real
   FINE: real
   FINEST: real
+  HAIR: real
   DEEPEST: real
   CLOSEST: real
+  SUNK: real
+  STEEPEST: real
 
 
 @wp.func
-def cushionOf(given: TableMeasures, side: int) -> wp.vec3d:
-  """The cushion 'side' (left, right, foot, head), as 'CUSHIONS' has
-  it: its inward normal across and along the table, and how far its
-  nose line lies along that normal."""
+def cushionOf(side: int) -> wp.vec2d:
+  """The way square off the cushion 'side' (left, right, foot, head)
+  into the table, across it and along it, as 'CUSHIONS' has it."""
   if side == 0:
-    return wp.vec3d(real(1.0), real(0.0), real(0.0))
+    return wp.vec2d(real(1.0), real(0.0))
   if side == 1:
-    return wp.vec3d(real(-1.0), real(0.0), -given.WIDTH)
+    return wp.vec2d(real(-1.0), real(0.0))
   if side == 2:
-    return wp.vec3d(real(0.0), real(1.0), real(0.0))
-  return wp.vec3d(real(0.0), real(-1.0), -given.LENGTH)
+    return wp.vec2d(real(0.0), real(1.0))
+  return wp.vec2d(real(0.0), real(-1.0))

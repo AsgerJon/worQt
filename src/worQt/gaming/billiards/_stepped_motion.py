@@ -39,6 +39,15 @@ class SteppedMotion:
   in one go, each as 'played' would, which for hundreds is far quicker
   than one after another. 'SteppedRecorder' samples a shot of it.
 
+  THE BALLS LEAVE THE BED here: a hard one hops off a cushion, one that
+  comes down hops back, and one that rides over a cushion's top goes off
+  the table. 'Ball.z' and 'Ball.vz' say how high it is and how fast it
+  rises; whoever plays a shot a piece at a time hands the balls on as they
+  came, or a hop is forgotten where one piece ends. A ball is at rest only
+  on the bed. One off the table is told by a 'Touch' of kind 'off', its
+  'second' empty, and lies from then on where a ball out of play is kept
+  ('isParked'), no ball touching it; one handed in lying there stays.
+
   'plain' is the game's own motion on the same table, asked only where
   things lie, never how they move. The stepped table was taught on a
   match table with its balls and knows no pockets and no pins: a
@@ -129,7 +138,8 @@ class SteppedMotion:
 
   def resting(self, balls: tuple[Ball, ...]) -> bool:
     """The 'resting' method tells whether every ball of 'balls' is
-    still, pushed by nothing the cloth does not hold it against."""
+    still, on the bed or off the table, pushed by nothing the cloth does
+    not hold it against."""
     tables = SteppedTables(self.data(), (balls,), 0.0, True)
     tables.run()
     return tables.rests()

@@ -25,6 +25,8 @@ BILLIARDS_TESTS = ('tests.test_gaming.test_billiards.test_carom_table',
                    'tests.test_gaming.test_billiards.test_cloth',
                    'tests.test_gaming.test_billiards.test_cushion',
                    'tests.test_gaming.test_billiards.test_carom',
+                   'tests.test_gaming.test_billiards.test_kernel_loading',
+                   'tests.test_gaming.test_billiards.test_stroke_lanes',
                    'tests.test_gaming.test_billiards.test_lies',
                    'tests.test_gaming.test_billiards.test_cue',
                    'tests.test_gaming.test_billiards.test_recorder',
@@ -40,6 +42,7 @@ BILLIARDS_TESTS = ('tests.test_gaming.test_billiards.test_carom_table',
                    'tests.test_gaming.test_billiards.test_unfolded',
                    'tests.test_gaming.test_billiards.test_table_shapes',
                    'tests.test_gaming.test_billiards.test_room',
+                   'tests.test_gaming.test_billiards.test_descent',
                    'tests.test_gaming.test_billiards.test_room_light',
                    'tests.test_gaming.test_billiards.test_hand_picture',
                    'tests.test_gaming.test_billiards.test_dot_line',
@@ -49,6 +52,7 @@ BILLIARDS_TESTS = ('tests.test_gaming.test_billiards.test_carom_table',
                    'tests.test_gaming.test_billiards.test_kegle_pin',
                    'tests.test_gaming.test_billiards.test_kegle_pins',
                    'tests.test_gaming.test_billiards.test_kegle_motion',
+                   'tests.test_gaming.test_billiards.test_kegle_lane',
                    'tests.test_gaming.test_billiards.test_kegle_endings',
                    'tests.test_gaming.test_billiards.test_kegle_referee',
                    'tests.test_gaming.test_billiards.test_kegle_match',
@@ -56,9 +60,19 @@ BILLIARDS_TESTS = ('tests.test_gaming.test_billiards.test_carom_table',
                    'tests.test_gaming.test_billiards.test_outcome',
                    'tests.test_gaming.test_billiards.test_stance',
                    'tests.test_gaming.test_billiards.test_clearance',
+                   'tests.test_gaming.test_billiards.test_stance_library',
                    'tests.test_gaming.test_billiards.test_formation',
                    'tests.test_gaming.test_billiards.test_ball_design',
+                   'tests.test_gaming.test_billiards.test_colour_sums',
+                   'tests.test_gaming.test_billiards.test_livery',
+                   'tests.test_gaming.test_billiards.test_livery_history',
+                   'tests.test_gaming.test_billiards.test_still_life',
+                   'tests.test_gaming.test_billiards.test_itinerary',
+                   'tests.test_gaming.test_billiards.test_slip_ledger',
+                   'tests.test_gaming.test_billiards.test_tournament',
+                   'tests.test_gaming.test_billiards.test_carom_ideas',
                    'tests.test_gaming.test_billiards.test_opponent',
+                   'tests.test_gaming.test_billiards.test_kegle_opponent',
                    'tests.test_gaming.test_billiards.test_phrasebook',
                    'tests.test_gaming.test_billiards.test_boot',
                    'tests.test_gaming.test_billiards.test_pack',
@@ -68,7 +82,8 @@ BILLIARDS_TESTS = ('tests.test_gaming.test_billiards.test_carom_table',
                    'tests.test_gaming.test_billiards.run_billiards_previews',
                    'tests.test_gaming.test_billiards.run_billiards_scene',
                    'tests.test_gaming.test_billiards.run_billiards_walk',
-                   'tests.test_gaming.test_billiards.run_billiards_window')
+                   'tests.test_gaming.test_billiards.run_billiards_window',
+                   'tests.test_gaming.test_billiards.run_colour_window')
 
 
 def billiardsTests() -> int:
@@ -95,6 +110,7 @@ def billiardsShow(filling: bool = False,
   itself)."""
   from worQt.gaming.billiards.gui import BilliardsApp, savedLanguage
   from worQt.gaming.billiards.gui import savedBallDesign, savedOpening
+  from worQt.gaming.billiards.gui import savedLiveries
   from worQt.gaming.billiards.gui import savedOpponent, savedPhysics
   from worQt.gaming.billiards.gui import savedRules
   with BilliardsApp(*sys.argv) as app:
@@ -107,6 +123,8 @@ def billiardsShow(filling: bool = False,
     app.window.resumePhysics(savedPhysics())
     app.window.setOpening(savedOpening())
     app.window.setBallDesign(savedBallDesign())
+    for livery in savedLiveries():
+      app.window.setLivery(livery)
     app.window.enterRoom()
     if opened is not None:
       opened(app)

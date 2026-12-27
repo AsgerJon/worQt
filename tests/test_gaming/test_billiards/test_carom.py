@@ -26,7 +26,11 @@ that moves must be stepped in plain Python, the kernel is not launched
 to no end. Two balls a hair apart and parting are seen coming back when
 their slides turn them round; and a roll ending a hair after the balls
 are cut off ends as when they are played at once. Should a glide ever
-leave a moving ball sunk into another, a contact missed, it raises.
+leave a moving ball sunk into another, a contact missed, it raises. When
+two balls meet is asked of numpy the short way, and not at all where
+their size alone tells they never do: over a thousand such questions
+of real shots, and balls all but grazing each other, the same float
+comes out as asked the long way, or none where that finds none.
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen
@@ -34,6 +38,8 @@ from __future__ import annotations
 
 import math
 import random
+
+import numpy
 
 from worQt.gaming.billiards import STILL, Ball, Carom, Cloth, Cue, Hits
 from worQt.gaming.billiards import Motion, Recorder, Recording
@@ -92,6 +98,64 @@ def edgePair() -> tuple[Ball, Ball]:
       if min(rooted, other) > press:
         break
       x = math.nextafter(x, 0.0)
+
+
+def rootAtLength(coefficients: list, span: float) -> float | None:
+  """The first time in nought to 'span' the polynomial of 'coefficients'
+  falls to nought, asked of numpy the long way, 'numpy.roots' and
+  'numpy.polyval' whole, and always: the reference
+  '_motion._firstQuarticRoot' is held to."""
+  values = [float(c) for c in coefficients]
+  scale = max(abs(c) for c in values)
+  while values and abs(values[0]) <= 1e-15 * scale:
+    values.pop(0)
+  if len(values) < 2:
+    return None
+  slopes = numpy.polyder(values)
+  found = []
+  for root in numpy.roots(values):
+    if abs(root.imag) > 1e-6 * (1.0 + abs(root.real)):
+      continue
+    time = float(root.real)
+    for _ in range(3):
+      slope = float(numpy.polyval(slopes, time))
+      if slope == 0.0:
+        break
+      time -= float(numpy.polyval(values, time)) / slope
+    if 0.0 < time <= span and float(numpy.polyval(slopes, time)) <= 0.0:
+      found.append(time)
+  return min(found) if found else None
+
+
+def quarticsAsked(count: int) -> list:
+  """The quartics asked for a root, 'count' of them at the least, as
+  shots are played one after another from a seed: 0.5 to 7 m/s, balls
+  anywhere on the table, spun any way, a third of them with two balls
+  frozen together; each its coefficients and its span."""
+  asked, root = [], _motion._firstQuarticRoot
+  rng = random.Random(7)
+
+  def kept(coefficients: list, span: float) -> float | None:
+    """'_firstQuarticRoot', what it is asked kept."""
+    asked.append((list(coefficients), span))
+    return root(coefficients, span)
+
+  _motion._firstQuarticRoot = kept
+  try:
+    while len(asked) < count:
+      speed, way = rng.uniform(500.0, 7000.0), rng.uniform(-3.1, 3.1)
+      x, y = rng.uniform(100.0, 1300.0), rng.uniform(300.0, 2500.0)
+      apart = 2.0 * RADIUS if rng.random() < 0.3 else 150.0
+      MOTION.played((
+        Ball('white', 710.0, 120.0, STILL, speed * math.cos(way),
+             speed * math.sin(way),
+             *(rng.uniform(-150.0, 150.0) for _ in range(3))),
+        Ball('yellow', x, y),
+        Ball('red', x + apart * math.cos(way), y + apart * math.sin(way))),
+                    6.0)
+  finally:
+    _motion._firstQuarticRoot = root
+  return asked
 
 
 def tallied(balls: tuple[Ball, ...]) -> tuple[Recording, dict]:
@@ -181,6 +245,44 @@ class TestCarom(BilliardsTest):
     phase = MOTION.cloth.phaseOf(white, RADIUS)
     moved = MOTION.cloth.moved(white, phase, time, RADIUS)
     self.assertAlmostEqual(MOTION.pressedOf(moved, red), 0.0, 6)
+
+  def test_roots_asked_short(self) -> None:
+    """When two balls meet, asked the short way and only where their
+    size does not tell it already, is the very float the long way finds,
+    or none where that finds none: over a thousand quartics as shots ask
+    them, most of them without a root; balls passing each other by a
+    hair, or not quite, down to a tenth of a millionth of a mm; a ball
+    sent off along one it lies frozen to, 1 to 12 m/s, for spans long
+    and short, where the two roots lie off the real line by less than
+    makes them count as none; and one whose last value is nought."""
+    asked = quarticsAsked(1000)
+    found = 0
+    for coefficients, span in asked:
+      wanted = rootAtLength(coefficients, span)
+      self.assertEqual(_motion._firstQuarticRoot(coefficients, span),
+                       wanted)
+      found += 0 if wanted is None else 1
+    self.assertGreater(found, 10)
+    self.assertLess(found, len(asked) // 2)
+    told = sum(1 for one in asked if _motion._rootless(*one))
+    self.assertGreater(told, len(asked) // 2)
+    reach, near = 2.0 * RADIUS, []
+    for speed in (100.0, 1500.0, 6000.0, 12000.0):
+      for off in (-1e-3, -1e-7, 0.0, 1e-9, 1e-7, 2e-6, 1e-4, 0.01):
+        for slow in (0.0, 70.0, 2093.0):
+          for ahead in (0.0, 0.5, 300.0):
+            aside = reach + off
+            gap = ahead * ahead + aside * aside - reach * reach
+            near.append([0.25 * slow * slow, -slow * speed,
+                         speed * speed - ahead * slow, -2.0 * speed * ahead,
+                         _motion._watched(gap, reach)])
+    near.append([1.0, -3.0, 2.0, -1.0, 0.0])
+    near.append([0.0, 0.0, 0.0, 0.0, 5.0])
+    for coefficients in near:
+      for span in (1e-5, 1e-3, 0.1, 2.0, 60.0, math.inf):
+        self.assertEqual(_motion._firstQuarticRoot(coefficients, span),
+                         rootAtLength(coefficients, span),
+                         (coefficients, span))
 
   def test_rally(self) -> None:
     """Three balls, white struck hard into the others: they never press

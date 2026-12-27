@@ -10,7 +10,8 @@ back as soon as one moves or spins; one lying wholly still needs no
 moving, and stays with the kernel, untouched, awake, till something
 meets it, as the plain step leaves it too. Its pieces are functions,
 the pushes of one ball or pair a step, shared with keglebillard's
-kernel ('_kegle_kernels.kegleRun').
+kernel ('_kegle_kernels.kegleRun') and with the one playing whole
+strokes ('_stroke_kernels.strokeRun').
 
 Units are mm, s and g; float64 throughout, every number named, as Warp
 keeps float64 and float32 apart. A ball's turn is a quaternion, scalar
@@ -38,6 +39,8 @@ CLOSING = wp.constant(wp.float64(_CLOSING))
 ROLL = wp.constant(wp.float64(3.5))  # 1 + R²/I, a share
 PAIR = wp.constant(wp.float64(7.0))  # both balls' 3.5
 TINY = wp.constant(wp.float64(1e-15))
+#  A hair over one: far more than the sums here round off.
+OVER = wp.constant(wp.float64(1.0 + 1e-9))
 
 
 @wp.struct
@@ -206,7 +209,12 @@ def sidePushed(rules: HitRules, speed: wp.array(dtype=wp.vec2d),
   ey = iy * rules.across
   ez = rules.down
   giving = -away * (ix * vx + iy * vy) / apart
-  spring = rules.stiffness * wp.pow(given, rules.stiffening)
+  #  A power is dear, and this runs every step of every hit: to the first
+  #  it is the number itself.
+  bent = given
+  if rules.stiffening != ONE:
+    bent = wp.pow(given, rules.stiffening)
+  spring = rules.stiffness * bent
   push = wp.max(spring + rules.damping * giving, ZERO)
   vx = vx + push * ex * step
   vy = vy + push * ey * step
@@ -238,9 +246,16 @@ def sidePushed(rules: HitRules, speed: wp.array(dtype=wp.vec2d),
       ax = -iy
       ay = ix
       along = vx * ax + vy * ay
-      stored = rules.storingShare * wp.pow(given, rules.storing)
-      comes = wp.sqrt(giving * giving + TWO * stored) / rules.across
-      over = comes - rules.squaringFrom
+      #  Nor is the other asked where the square, a hair over it, shows
+      #  that the ball came slower than squaring begins.
+      comes = ZERO
+      over = ZERO
+      begins = rules.squaringFrom * rules.across
+      if rules.storing != TWO or OVER * (giving * giving + TWO * (
+          rules.storingShare * given * given)) >= begins * begins:
+        stored = rules.storingShare * wp.pow(given, rules.storing)
+        comes = wp.sqrt(giving * giving + TWO * stored) / rules.across
+        over = comes - rules.squaringFrom
       if over > ZERO and along != ZERO:
         hard = over * over / (over + rules.squaringOnset)
         angle = wp.atan2(wp.abs(along), comes)
@@ -343,7 +358,8 @@ def slated(rules: HitRules, place: wp.array(dtype=wp.vec2d),
   """Moves ball 'k', touching a cushion or ball, on for 'step' on the
   slate, bearing its weight less 'lift', as '_slate' does: hit again,
   set going faster than the felt's push back, it will be pushed back
-  as its next roll ends."""
+  as its next roll ends. Its dots are turned only where 'turn' has room
+  for them: given none, an array of nought, they are let be."""
   bearing = wp.max(rules.gravity - lift, ZERO)
   vx = speed[k][0]
   vy = speed[k][1]
@@ -369,7 +385,8 @@ def slated(rules: HitRules, place: wp.array(dtype=wp.vec2d),
   speed[k] = wp.vec2d(vx, vy)
   spin[k] = wp.vec3d(wx, wy, wz)
   place[k] = place[k] + wp.vec2d(vx * step, vy * step)
-  turn[k] = turned(turn[k], wx * step, wy * step, wz * step)
+  if turn.shape[0] != 0:
+    turn[k] = turned(turn[k], wx * step, wy * step, wz * step)
   if wp.sqrt(vx * vx + vy * vy) > rules.settleSpeed:
     settling[k] = int(0)
 

@@ -201,6 +201,23 @@ class TestCaromTable(BilliardsTest):
     self.assertEqual(spotsOf(table, alone)['white'], 2)
     self.assertIs(alone[2], stays[2])
 
+  def test_respotted_red_struck(self) -> None:
+    """Red struck, as a sandbox lets a player, any ball is put back too:
+    red on its own spot, white on the cue ball's, yellow on the middle
+    one, and none is lost."""
+    table = CaromTable()
+    off = tuple(Ball(name, -20000.0, -20000.0 - 100.0 * k) for k, name
+                in enumerate(('white', 'yellow', 'red')))
+    lying = table.laid({'white': (300.0, 300.0), 'yellow': (500.0, 900.0),
+                        'red': (900.0, 1700.0)})
+    for k, (name, number) in enumerate((('white', 3), ('yellow', 2),
+                                        ('red', 1))):
+      balls = (*lying[:k], off[k], *lying[k + 1:])
+      after = table.respotted(balls, 'red', (name,))
+      self.assertEqual((after[k].x, after[k].y), table.spot(number))
+      self.assertEqual([one for one in after if one.name != name],
+                       [one for one in lying if one.name != name])
+
   def test_respotted_strangers(self) -> None:
     """Only the three balls, lying on the table, are put back: a name
     that is no ball at all, a fourth ball that does lie there, and one

@@ -11,7 +11,9 @@
 //  centre the distance, the inning or series, the shot clock or the pins
 //  due, a lamp for match ball or the final series; under it all a
 //  dot-matrix line saying what just happened. 'info' holds it all, as
-//  'TableView.setBoards' sends it, its words in the language chosen; a
+//  'TableView.setBoards' sends it, its words in the language chosen: a
+//  ball of any colour, with a paler rim, 'rims', and paler digits,
+//  'leds', where it is too dark to show on the glass; a
 //  line in letters the 5 by 7 glyphs cannot draw (Korean) comes as its
 //  dots, 'dots' and 'dotRows', sampled from a font.
 
@@ -23,6 +25,7 @@ Rectangle {
   property var info: ({})
   readonly property var names: info.names || ["", ""]
   readonly property var balls: info.balls || ["#f2ecd9", "#f5b21b"]
+  readonly property var rims: info.rims || balls
   readonly property var leds: info.leds || ["#f6f0e4", "#ffad2a"]
   readonly property var points: info.points || [0, 0]
   readonly property var stats: info.stats || [["", "", ""], ["", "", ""]]
@@ -151,6 +154,8 @@ Rectangle {
         width: 30; height: 30; radius: 15
         anchors.verticalCenter: parent.verticalCenter
         color: board.balls[side.index]
+        border.width: Qt.colorEqual(board.rims[side.index], color) ? 0 : 2
+        border.color: board.rims[side.index]
       }
       Text {
         text: (board.names[side.index] || "").toUpperCase()

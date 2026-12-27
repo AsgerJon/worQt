@@ -113,7 +113,14 @@ nothing while the new one is made ready, the status saying so, and
 neither does a stroke of the one as before; trenches of an aim no longer
 taken are never drawn; the new one not to be had, the window opens and
 plays on by the one as before, and says so; and keglebillard is played
-as before, whatever is chosen.
+as before, whatever is chosen. The computer opponent's process is made
+ready before it is asked for a stroke; it begins to think as the player
+could set up his own next shot, of the balls as they will lie, strikes
+once all rest the stroke it would have come to then, and thinks anew, or
+no more, as the opponent, the engine or the game is changed meanwhile. A
+ball that goes off the table is seen to fall to the room's floor, and
+heard, and is put back, in a game by the referee, in the sandbox as he
+would, shown again by a replay and taken back by a mulligan.
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen
@@ -128,12 +135,12 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QSettings, Qt
-from PySide6.QtGui import QColor, QMouseEvent, QVector3D
+from PySide6.QtGui import QMouseEvent, QVector3D
 from PySide6.QtWidgets import QApplication
 from PySide6.QtTest import QTest
 
 from worQt.gaming.billiards import STILL, Ball, Call, CaromTable
-from worQt.gaming.billiards import BODIES, BallDesign, Clearance
+from worQt.gaming.billiards import BallDesign, Clearance
 from worQt.gaming.billiards import Formation
 from worQt.gaming.billiards import Shot, Touch
 from worQt.gaming.billiards import KegleCall, KegleGame, KegleRecorder
@@ -142,6 +149,7 @@ from worQt.gaming.billiards import Motion, Recorder, Skill
 from worQt.gaming.billiards import SteppedMotion, SteppedRecorder
 from worQt.gaming.billiards import SteppedTrenches
 from worQt.gaming.billiards import Streak, turnOf
+from worQt.gaming.billiards._carom_table import isParked
 from worQt.gaming.billiards.gui import BilliardsApp, BilliardsWindow, Prism
 from worQt.gaming.billiards.gui import STROKE_MOST, savedLanguage
 from worQt.gaming.billiards.gui import savedBallDesign, savedOpening
@@ -194,8 +202,10 @@ class RunBilliardsWindow(BilliardsWidgetTest):
   #  settled, a ball rolling at a pin, the first aim, the pitch kept
   #  facing the foot) took 4 to 14 s each offscreen, 31 s together, the
   #  load average 4 to 9; the five of the engines (2026-12-26) allow
-  #  for fifteen a window more. A test added here adds a window.
-  __time_out__ = 1050.0
+  #  for fifteen a window more, and so do the five of the computer
+  #  thinking early and of a ball off the table (2026-12-27), 6 to 35 s
+  #  each offscreen on one busy core. A test added here adds a window.
+  __time_out__ = 1125.0
 
   #  The windows a test opened ('openWindow'): 'tearDown' closes those
   #  it left showing.
@@ -734,6 +744,25 @@ class RunBilliardsWindow(BilliardsWidgetTest):
       self.assertEqual(window.markBall(), '')
       self.assertFalse(view.sceneValue('markShown'))
       self.assertFalse(panel.lookGhostButton.isEnabled())
+    window.close()
+
+  def run_look_from_off_the_table(self) -> None:
+    """Looking from a ball that flew off the table, laid aside in no hole,
+    the camera turns round the middle of the cloth, where it turned round
+    the last of the holes; from one waiting in a hole, round that hole."""
+    window = self.openWindow()
+    window.frameTimer.stop()
+    view, panel = window.view, window.panel
+    self.click(window.toolBar.sandboxButton)
+    self.assertEqual(panel.lookName, 'white')
+    kegle = KegleTable(view.table)
+    aside, down = kegle.parkedAt(0)
+    for place, wanted in (((aside + 1000.0, down), kegle.middle()),
+                          ((aside, down), kegle.holes()[0]),
+                          (kegle.parkedAt(5), kegle.holes()[5])):
+      view.balls = (Ball('white', *place), *view.balls[1:])
+      ball = window.lookBall()
+      self.assertEqual((ball.name, ball.x, ball.y), ('white', *wanted))
     window.close()
 
   def run_overhead(self) -> None:
@@ -1967,14 +1996,7 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     window.__computer_beat__ = 0.0
     window.setOpponent('club')
     window.newGame()
-    asked, start = [], window.opponentWorker.start
-
-    def noted(job: object, balls: tuple) -> None:
-      """Notes what the computer is asked, and asks it."""
-      asked.append(job)
-      start(job, balls)
-
-    window.opponentWorker.start = noted
+    noted = self.askedOf(window)
     window.setPhysics('stepped')
     window.skipLag('yellow')
     self.assertTrue(window.computerDue())
@@ -1983,6 +2005,7 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     self.assertIsNone(window.computerThinking())
     self.madeReady(window)
     self.computerPlays(window)
+    asked = [job for job, _ in self.strokesOf(noted)]
     self.assertEqual([job.kind for job in asked], ['carom'])
     self.assertIsInstance(asked[-1].motion, SteppedMotion)
     self.assertIsInstance(window.__play_recorder__, SteppedRecorder)
@@ -2000,7 +2023,7 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     window.setPhysics('classic')
     self.assertIsNone(window.computerThinking())
     window.tick()
-    self.assertIs(asked[-1].motion, window.motion)
+    self.assertIs(self.strokesOf(noted)[-1][0].motion, window.motion)
     self.assertIs(window.opponentWorker.__shot_process__, process)
     self.assertTrue(process.is_alive())
     #  The lag, and keglebillard.
@@ -2008,15 +2031,17 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     window.newGame()
     window.shoot(0.0, -1.0)
     self.computerPlays(window)
-    self.assertEqual(asked[-1].kind, 'lag')
-    self.assertIsInstance(asked[-1].motion, SteppedMotion)
+    lag = self.strokesOf(noted)[-1][0]
+    self.assertEqual(lag.kind, 'lag')
+    self.assertIsInstance(lag.motion, SteppedMotion)
     window.finish()
     self.assertIsInstance(window.__play_recorder__, SteppedRecorder)
     window.setKind('kegler')
     window.skipLag('yellow')
     window.tick()
-    self.assertEqual(asked[-1].kind, 'kegler')
-    self.assertIs(asked[-1].motion, window.motion)
+    stroke = self.strokesOf(noted)[-1][0]
+    self.assertEqual(stroke.kind, 'kegler')
+    self.assertIs(stroke.motion, window.motion)
     window.close()
     self.assertFalse(window.opponentWorker.running)
 
@@ -2187,32 +2212,27 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     other.close()
 
   def run_ball_design(self) -> None:
-    """The balls look as chosen (the user: "make the rotation
+    """The balls carry the marks chosen (the user: "make the rotation
     indicators be customizable: no indicators, circular indicators,
     rectangular indicators. Then for either, have variable colour,
-    shape, size and amount of indicators ... also make the colours of
-    the balls be customizable ... the default ... relatively large
-    rectangular black indicators as in Korea"). Never told, they are
-    the Korean tours': six long black bars with round ends. The menu
+    shape, size and amount of indicators ... the default ... relatively
+    large rectangular black indicators as in Korea"). Never told, they
+    are the Korean tours': six long bars with round ends. The menu
     'Balls' changes one thing at a time, ticks what is in use, keeps
-    the design for the next run ('savedBallDesign') and hands it to
-    the scene, the panel, the maps and the boards: marks of each kind
-    or none, their number, size and shape, sharp corners, any colour
-    from a colour dialog, the red ball blue. In keglebillard the white
-    stays plain and the marked white white."""
+    the design for the next run ('savedBallDesign') and hands it to the
+    scene and to the window of the colours, whose the colours are
+    ('run_colour_window'): marks of each kind or none, their number,
+    size and shape, sharp corners. They are the same in
+    keglebillard."""
     window = self.openWindow()
     window.frameTimer.stop()
-    view, panel = window.view, window.panel
+    view = window.view
     self.assertEqual(window.ballDesign(), BallDesign())
     self.assertEqual(savedBallDesign(), BallDesign())
     self.assertEqual(view.sceneValue('dotCount'), 6)
     self.assertEqual((view.sceneValue('dotLong'),
                       view.sceneValue('dotWide'),
                       view.sceneValue('dotRound')), BallDesign().halves())
-    self.assertEqual(view.sceneValue('dotShade').name(), '#0e0e0e')
-    for name in BODIES:
-      self.assertEqual(view.sceneValue('%sBody' % name).name(),
-                       BODIES[name])
     menu = self.actionOf(window.mainMenuBar, 'Balls').menu()
 
     def ticked(title: str) -> list:
@@ -2244,7 +2264,10 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     self.assertEqual(view.sceneValue('dotCount'), 0)
     self.assertFalse(self.actionOf(menu, 'Size').isEnabled())
     self.assertEqual(savedBallDesign().marks(), 'none')
+    window.colours.chooseThing('red')
+    self.assertFalse(window.colours.second.isEnabled())
     take('Marks', 'Rectangles')
+    self.assertTrue(window.colours.second.isEnabled())
     take('Marks a ball', '8')
     take('Size', 'Small')
     take('Shape', 'Square')
@@ -2257,31 +2280,6 @@ class RunBilliardsWindow(BilliardsWidgetTest):
                       view.sceneValue('dotWide'),
                       view.sceneValue('dotRound')), (7.0, 7.0, 0.0))
     self.assertEqual(ticked('Shape'), ['Square'])
-    self.actionOf(menu, 'Blue instead of red').trigger()
-    self.assertEqual(window.ballDesign().bodyOf('red'), '#1b4fc4')
-    self.assertEqual(view.sceneValue('redBody').name(), '#1b4fc4')
-    self.assertEqual(view.sceneValue('redTint').name(), '#1b4fc4')
-    self.assertEqual(view.bodyOf('red'), '#1b4fc4')
-    self.assertEqual(panel.colourOf('red').Q.name(), '#1b4fc4')
-    self.assertEqual(window.unfoldedMap.colorOf('red').Q.name(),
-                     '#1b4fc4')
-    self.assertTrue(self.actionOf(menu, 'Blue instead of red').isChecked())
-    self.actionOf(menu, 'Mark colour…').trigger()
-    dialog = window.__colour_dialog__
-    self.assertEqual(dialog.currentColor().name(), '#0e0e0e')
-    dialog.colorSelected.emit(QColor('#b01020'))
-    dialog.close()
-    self.assertEqual(window.ballDesign().color(), '#b01020')
-    self.assertEqual(view.sceneValue('dotShade').name(), '#b01020')
-    self.actionOf(menu, 'Yellow ball…').trigger()
-    dialog = window.__colour_dialog__
-    self.assertEqual(dialog.currentColor().name(), BODIES['yellow'])
-    dialog.colorSelected.emit(QColor('#20a060'))
-    dialog.close()
-    self.assertEqual(window.ballDesign().bodyOf('yellow'), '#20a060')
-    self.assertEqual(panel.colourOf('yellow').Q.name(), '#20a060')
-    window.skipLag('white')
-    self.assertEqual(window.boards()[0]['balls'][1], '#20a060')
     kept = window.ballDesign()
     self.assertEqual(savedBallDesign(), kept)
     window.setLanguage('da')
@@ -2290,7 +2288,6 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     self.assertEqual(ticked('Mærker'), ['Rektangler'])
     window.setLanguage('en')
     window.showKegler()
-    self.assertEqual(view.bodyOf('yellow'), view.bodyOf('white'))
     self.assertEqual(view.sceneValue('dotCount'), 8)
     self.actionOf(menu, 'As on the Korean tour').trigger()
     self.assertEqual(window.ballDesign(), BallDesign())
@@ -2301,7 +2298,7 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     other = self.openWindow()
     self.assertEqual(other.ballDesign(), BallDesign())
     other.setBallDesign(kept)
-    self.assertEqual(other.view.sceneValue('redBody').name(), '#1b4fc4')
+    self.assertEqual(other.view.sceneValue('dotCount'), 8)
     other.close()
 
   def run_score_bar(self) -> None:
@@ -2452,6 +2449,80 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     with self.assertRaises(ValueError):
       window.setOpponent('wizard')
 
+  def run_computer_aim_locked(self) -> None:
+    """While it is the computer's turn the aim is not the player's (the
+    user: "when the computer is thinking, the user can still move his
+    aim causing him to miss. It should be locked"): neither the keys
+    nor a map's drag turn it, the point struck, the butt and the power
+    stay, the view does not turn under the mouse; and whatever the
+    panel is made to show, the stroke struck is the one it decided on.
+    His own turn, all is his again."""
+    window = self.openWindow()
+    window.frameTimer.stop()
+    panel, view = window.panel, window.view
+    window.__computer_skill__ = Skill('quick', 0.1, 0.02, 0.02, 60, 12)
+    window.__computer_seed__ = 40
+    window.__computer_beat__ = 1e9
+    window.setOpponent('club')
+    window.setMode('game')
+    window.newGame()
+    window.skipLag('white')
+    window.chooseBreak(True)
+    window.tick()
+    self.assertFalse(window.aimLocked())
+    self.assertTrue(panel.picker.isEnabled())
+    self.assertFalse(view.rootObject().property('aimLocked'))
+    window.spinBy(1.0, 0.0)
+    self.assertGreater(panel.picker.top, 0.0)
+
+    def tried() -> None:
+      """Has the player try to spoil it in every way he has."""
+      window.spinBy(3.0, -3.0)
+      window.raiseBy(4.0)
+      window.turnAim(5.0, 0.0)
+      window.aimFromMap(0.3, 0.7)
+      window.centreHit()
+      window.levelCue()
+
+    window.newGame()
+    window.skipLag('yellow')
+    window.tick()
+    self.assertTrue(window.computerDue())
+    self.assertTrue(window.aimLocked())
+    self.assertFalse(panel.picker.isEnabled())
+    self.assertFalse(panel.powerSlider.isEnabled())
+    self.assertTrue(view.rootObject().property('aimLocked'))
+    heading, hit = view.cameraHeading(), (panel.top, panel.side)
+    tried()
+    self.assertEqual(view.cameraHeading(), heading)
+    self.assertEqual((panel.top, panel.side), hit)
+    self.assertEqual(panel.picker.lifted, 0.0)
+
+    def decided() -> bool:
+      """Whether it has decided and shows its stroke."""
+      window.tick()
+      return window.__computer_answer__ is not None
+
+    self.assertTrue(self.waitUntil(decided, 240000))
+    balls, answer, _ = window.__computer_answer__
+    shown = (panel.top, panel.side, panel.speed)
+    tried()
+    self.assertEqual((panel.top, panel.side, panel.speed), shown)
+    #  However the panel came to show something else, it strikes its own.
+    panel.picker.setHit(-0.5, 0.3)
+    panel.powerSlider.quantity = panel.powerSlider.low
+    window.__computer_answer__ = (balls, answer, 0.0)
+    self.computerPlays(window)
+    self.assertFalse(window.aimLocked())
+    self.assertEqual((panel.top, panel.side, panel.speed), shown)
+    ball = {each.name: each for each in window.recording().ballsAt(0.0)}[
+      window.match().cueBall()]
+    self.assertAlmostEqual(0.001 * math.hypot(ball.vx, ball.vy),
+                           0.001 * shown[2], 1)
+    window.tick()
+    self.assertTrue(panel.picker.isEnabled())
+    self.assertFalse(view.rootObject().property('aimLocked'))
+
   def run_computer_keglebillard(self) -> None:
     """In keglebillard the computer lays out when it wins the lag, puts
     red in hand down where the rules let it, and strikes red: the shot
@@ -2484,6 +2555,435 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     window.finish()
     self.assertFalse(window.playing)
     self.assertIn(window.match().phase, ('play', 'over'))
+
+  def askedOf(self, window: BilliardsWindow) -> list:
+    """The list every job the computer's process is asked goes into from
+    now on, with the balls it is asked for; asked all the same."""
+    asked, start = [], window.opponentWorker.start
+
+    def noted(job: object, balls: tuple) -> None:
+      """Notes what the computer is asked, and asks it."""
+      asked.append((job, balls))
+      start(job, balls)
+
+    window.opponentWorker.start = noted
+    return asked
+
+  def strokesOf(self, asked: list) -> list:
+    """The strokes among what the computer was 'asked', and the balls
+    each was asked for: not to be ready."""
+    return [each for each in asked if each[0].kind != 'ready']
+
+  def quickly(self, window: BilliardsWindow, seed: int) -> None:
+    """Has the computer think only a little way ahead, its hand's slips
+    drawn from 'seed', and strike as soon as it may."""
+    window.__computer_skill__ = Skill('quick', 0.1, 0.02, 0.02, 60, 12)
+    window.__computer_seed__ = seed
+    window.__computer_beat__ = 0.0
+
+  def thinks(self, window: BilliardsWindow) -> None:
+    """Gives the computer its turn over and over, the shot shown standing
+    still meanwhile, until it has its stroke thought out."""
+    def thought() -> bool:
+      window._computerTurn(time.monotonic())
+      return window.__computer_answer__ is not None
+    self.assertTrue(self.waitUntil(thought, 240000))
+
+  def rolledPast(self, window: BilliardsWindow) -> float:
+    """Strikes the shot after which the computer plays yellow, which never
+    moved, while red still rolls (as 'run_early_outcome' has it), and
+    returns from when in it the next shot may be set up, shown so far as
+    a moment before."""
+    panel = window.panel
+    window.newGame()
+    window.skipLag('white')
+    named = {ball.name: ball for ball in window.view.balls}
+    white, red = named['white'], named['red']
+    panel.picker.setHit(0.0, 0.0)
+    panel.powerSlider.quantity = 0.8
+    window.shoot(red.x - white.x, red.y - white.y)
+    self.assertTrue(self.waitUntil(lambda: window.recording().over, WORKED))
+    self.shownTo(window, 0.05)
+    name, when = window.__early_at__
+    self.assertEqual(name, 'yellow')
+    self.assertLess(when, window.recording().known() - 0.3)
+    self.shownTo(window, when - 0.02)
+    return when
+
+  def assertThinksEarly(self, window: BilliardsWindow, asked: list,
+                        when: float) -> None:
+    """Holds that the computer is asked for its stroke at 'when' in the
+    shot shown, as the player could set up his, and no sooner; for the
+    balls as they come to lie; that it strikes only once all rest; and
+    that what it strikes is the very stroke it would have thought out
+    with the balls at rest."""
+    asked.clear()
+    window._computerTurn(time.monotonic())
+    self.assertEqual(self.strokesOf(asked), [])
+    self.shownTo(window, when + 0.02)
+    self.assertTrue(window.playing and window.settingUp())
+    self.assertFalse(window.resting())
+    self.assertTrue(window.computerDue())
+    window._computerTurn(time.monotonic())
+    (job, balls), = self.strokesOf(asked)
+    self.assertIsNotNone(window.computerThinking())
+    self.assertIn('%', window.panel.status)
+    recording = window.recording()
+    self.thinks(window)
+    self.assertIsNone(window.computerThinking())
+    self.assertNotIn('%', window.panel.status)
+    for _ in range(5):
+      window._computerTurn(time.monotonic())
+    self.assertIs(window.recording(), recording)
+    self.assertTrue(window.playing)
+    self.assertFalse(window.aimLocked())
+    window.finish()
+    self.assertEqual(window.view.balls, balls)
+    self.assertFalse(window.playing)
+    answer = window.__computer_answer__[1]
+    self.assertEqual(answer, job.answered(window.view.balls))
+    self.computerPlays(window)
+    self.assertEqual(len(self.strokesOf(asked)), 1)
+    struck = {ball.name: ball for ball in window.recording().ballsAt(0.0)}
+    ball = struck[job.cue]
+    speed = math.hypot(ball.vx, ball.vy)
+    self.assertAlmostEqual(ball.vx / speed, answer['aim'][0], 6)
+    self.assertAlmostEqual(ball.vy / speed, answer['aim'][1], 6)
+
+  def run_computer_thinks_early(self) -> None:
+    """The computer begins to think as the player could set up his own
+    next shot, the balls it does not play rolling on still, and strikes
+    once all rest; its stroke is the one it would have come to with all
+    at rest. So by either engine of three-cushion, and in
+    keglebillard."""
+    window = self.openWindow()
+    window.frameTimer.stop()
+    window.setOpponent('club')
+    self.quickly(window, 40)
+    asked = self.askedOf(window)
+    self.assertThinksEarly(window, asked, self.rolledPast(window))
+    self.madeReady(window)
+    self.assertThinksEarly(window, asked, self.rolledPast(window))
+    self.assertIsInstance(self.strokesOf(asked)[0][0].motion, SteppedMotion)
+    window.setKind('kegler')
+    window.skipLag('white')
+    game = window.kegleGame()
+    window.__kegle_game__ = KegleGame(game.table, game.match._with(
+      ('layout', False), ('inHand', False)))
+    window.view.balls = (Ball('white', 1128.0, 764.0),
+                         Ball('yellow', 872.0, 855.0),
+                         Ball('red', 1317.0, 649.0))
+    window.refresh()
+    window.panel.picker.setHit(-0.1, 0.0)
+    window.panel.powerSlider.quantity = 1.5
+    window.shoot(1128.0 - 1317.0, 764.0 - 649.0)
+    self.assertTrue(self.waitUntil(lambda: window.recording().over, WORKED))
+    self.shownTo(window, 0.05)
+    name, when = window.__early_at__
+    self.assertEqual(name, 'red')
+    self.shownTo(window, when - 0.02)
+    self.assertThinksEarly(window, asked, when)
+    self.assertEqual(self.strokesOf(asked)[0][0].kind, 'kegler')
+
+  def run_computer_early_changes(self) -> None:
+    """What changes while the computer thinks and balls still roll: another
+    hand or another engine drops the thought and has it think anew with
+    that; a replay asked for is none, nor is a mulligan, in a game; a new
+    game, the sandbox, the other game or a person in its seat drops it for
+    good, nothing struck, its process there still."""
+    window = self.openWindow()
+    window.frameTimer.stop()
+    window.setOpponent('club')
+    self.quickly(window, 40)
+    self.madeReady(window)
+    asked = self.askedOf(window)
+
+    def thinking() -> list:
+      """Has the computer think while red rolls on, and returns the
+      strokes it has been asked for since."""
+      when = self.rolledPast(window)
+      self.shownTo(window, when + 0.02)
+      asked.clear()
+      window._computerTurn(time.monotonic())
+      self.assertIsNotNone(window.computerThinking())
+      return self.strokesOf(asked)
+
+    first, = thinking()
+    window.replay()
+    window.mulligan()
+    window._computerTurn(time.monotonic())
+    self.assertIsNotNone(window.computerThinking())
+    self.assertEqual(self.strokesOf(asked), [first])
+    window.__computer_skill__ = Skill('other', 0.2, 0.04, 0.04, 50, 12)
+    window.setOpponent('master')
+    self.assertIsNone(window.computerThinking())
+    window._computerTurn(time.monotonic())
+    window.setPhysics('classic')
+    self.assertIsNone(window.computerThinking())
+    window._computerTurn(time.monotonic())
+    first, second, third = self.strokesOf(asked)
+    self.assertEqual([job.skill.name for job, _ in (first, second, third)],
+                     ['quick', 'other', 'other'])
+    self.assertIsInstance(second[0].motion, SteppedMotion)
+    self.assertIsInstance(third[0].motion, Motion)
+    self.assertEqual(first[1], third[1])
+    window.finish()
+    self.assertEqual(window.view.balls, third[1])
+    self.computerPlays(window)
+    self.assertIsInstance(window.__play_recorder__, Recorder)
+    self.assertEqual(len(self.strokesOf(asked)), 3)
+
+    def seatTaken() -> None:
+      """A person sits down in the computer's place."""
+      window.setOpponent('')
+
+    process = window.opponentWorker.__shot_process__
+    for change in (window.newGame, lambda: window.setMode('sandbox'),
+                   lambda: window.setKind('kegler'), seatTaken):
+      window.setKind('carom')
+      window.setMode('game')
+      window.setOpponent('club')
+      thinking()
+      change()
+      self.assertIsNone(window.computerThinking())
+      asked.clear()
+      for _ in range(3):
+        window.tick()
+      self.assertEqual(self.strokesOf(asked), [])
+      self.assertIsNone(window.__computer_answer__)
+      self.assertIs(window.opponentWorker.__shot_process__, process)
+      self.assertTrue(process.is_alive())
+    window.finish()
+
+  def run_computer_ready(self) -> None:
+    """With a computer opponent chosen its process is started and made
+    ready before it is asked for any stroke, for the game played, the
+    engine and its hand, and again as one of them changes, once for each;
+    by the new simulation not before a worker has that ready; none is
+    started for a person; and no frame waits for it."""
+    window = self.openWindow()
+    window.frameTimer.stop()
+    asked = self.askedOf(window)
+    for _ in range(3):
+      window.tick()
+    self.assertEqual(asked, [])
+    self.assertFalse(window.opponentWorker.running)
+    window.setOpponent('club')
+    frames = []
+
+    def ready(count: int) -> None:
+      """Runs frames until the last job asked is done, the 'count'th."""
+      def done() -> bool:
+        began = time.monotonic()
+        window.tick()
+        frames.append(time.monotonic() - began)
+        worker = window.opponentWorker
+        return worker.__shot_taken__ == worker.__shot_sent__ > 0
+      self.assertTrue(self.waitUntil(done, WORKED))
+      for _ in range(3):
+        window.tick()
+      self.assertEqual([job.kind for job, _ in asked], ['ready'] * count)
+      self.assertTrue(window.opponentWorker.running)
+      self.assertIsNone(window.computerThinking())
+
+    ready(1)
+    self.assertIsNone(asked[-1][0].kegle)
+    self.assertEqual(asked[-1][0].skill.name, 'club')
+    window.setOpponent('master')
+    ready(2)
+    self.assertEqual(asked[-1][0].skill.name, 'master')
+    window.setPhysics('stepped')
+    if window._readying():
+      window._readyOpponent()
+      self.assertEqual(len(asked), 2)
+    self.madeReady(window)
+    ready(3)
+    self.assertIsInstance(asked[-1][0].motion, SteppedMotion)
+    window.setKind('kegler')
+    ready(4)
+    self.assertIsNotNone(asked[-1][0].kegle)
+    self.assertIsInstance(asked[-1][0].motion, Motion)
+    self.assertLess(sorted(frames)[len(frames) // 2], 0.1)
+
+  def thrownOff(self, window: BilliardsWindow, balls: tuple) -> None:
+    """Has the next shot struck send 'balls' as they are, whatever is
+    aimed: a ball thrown over a cushion, as no stroke of these can be
+    held to for good."""
+    struck = window._struckBalls
+
+    def thrown(_: tuple) -> tuple:
+      """The balls thrown, this once."""
+      window._struckBalls = struck
+      return balls
+
+    window._struckBalls = thrown
+
+  def run_ball_off_the_table(self) -> None:
+    """A ball that goes off the table is seen to fall over the rail to the
+    room's floor, and heard striking it, the shot shown till it lies,
+    while the balls the window counts with have it laid aside. In the
+    sandbox it is put back where the French code has it, red the cue ball
+    or not, and in a game so by the referee, who calls the foul; the
+    replay shows it fall again and leaves the balls as they lie, and a
+    mulligan takes the shot back. After a lag it lies on the floor till
+    the opening is laid, and gone to the sandbox with it there, it is
+    put back too."""
+    window = self.openWindow()
+    window.frameTimer.stop()
+    self.madeReady(window)
+    view, table = window.view, window.view.table
+    heard = []
+    window.sounds.dropped = heard.append
+    window.setMode('sandbox')
+    lying = (Ball('white', 100.0, 700.0), Ball('yellow', 900.0, 2100.0),
+             Ball('red', 400.0, 2300.0))
+    over = Ball('white', 100.0, 700.0, STILL, -3000.0, 0.0, 0.0, 0.0, 0.0,
+                False, 120.0)
+    floor = -table.bed + table.radius
+
+    def off() -> list:
+      """The balls laid aside, by name."""
+      return [ball.name for ball in view.balls
+              if isParked(ball.x, ball.y)]
+
+    def falls(name: str) -> None:
+      """Holds that the ball 'name', over the left cushion, falls to the
+      floor and lies there, the shot shown till then."""
+      place = '%sPlace' % name
+      self.shownTo(window, 0.03)
+      self.assertEqual(off(), [])
+      self.shownTo(window, 0.2)
+      self.assertEqual(off(), [name])
+      first = view.sceneValue(place)
+      self.assertLess(first.x(), -0.5 * table.width - 100.0)
+      self.assertLess(first.y(), 60.0)
+      self.assertGreater(first.y(), floor)
+      self.assertEqual(heard, [])
+      window.advance(0.3)
+      self.assertTrue(window.playing)
+      self.assertGreater(window.__play_time__, window.recording().known())
+      self.assertLess(view.sceneValue(place).y(), first.y())
+      self.assertLess(view.sceneValue(place).x(), first.x())
+      lowest, frames = 0.0, 0
+      while window.playing:
+        window.advance(0.016)
+        if window.playing:
+          lowest = min(lowest, view.sceneValue(place).y())
+        frames += 1
+        self.assertLess(frames, 600)
+      self.assertAlmostEqual(lowest, floor, 0)
+      self.assertGreater(len(heard), 1)
+      self.assertGreater(heard[0], 3000.0)
+      heard.clear()
+
+    view.balls = lying
+    window.refresh()
+    self.thrownOff(window, (over, *lying[1:]))
+    window.shoot(-1.0, 0.0)
+    self.assertTrue(self.waitUntil(lambda: window.recording().over, WORKED))
+    falls('white')
+    back = (Ball('white', *table.headSpot()), *lying[1:])
+    self.assertEqual(view.balls, back)
+    self.assertAlmostEqual(view.sceneValue('whitePlace').y(), table.radius,
+                           3)
+    self.assertIn('2.1.14', window.panel.callWords)
+    self.assertTrue(window.resting() and window.settingUp())
+    window.replay()
+    self.assertTrue(window.playing)
+    falls('white')
+    self.assertEqual(view.balls, back)
+    window.mulligan()
+    self.assertEqual(view.balls, lying)
+    #  Red the cue ball, which the code has no word for: yellow off.
+    window.panel.chooseCue('red')
+    other = Ball('yellow', *over[1:])
+    view.balls = (Ball('white', *lying[1][1:]),
+                  Ball('yellow', *over[1:4]), lying[2])
+    window.refresh()
+    self.thrownOff(window, (view.balls[0], other, view.balls[2]))
+    window.shoot(1.0, 0.0)
+    self.assertTrue(self.waitUntil(lambda: window.recording().over, WORKED))
+    falls('yellow')
+    self.assertEqual(off(), [])
+    self.assertEqual(view.balls[1][1:3], table.centreSpot())
+    window.mulligan()
+    #  A shot let go while the ball falls.
+    self.thrownOff(window, (view.balls[0], other, view.balls[2]))
+    window.shoot(1.0, 0.0)
+    self.assertTrue(self.waitUntil(lambda: window.recording().over, WORKED))
+    self.shownTo(window, 0.4)
+    self.assertEqual(off(), ['yellow'])
+    window.mulligan()
+    self.assertEqual((off(), window.playing), ([], False))
+    heard.clear()
+    #  A lag: it lies on the floor till the balls are laid anew.
+    window.setMode('game')
+    window.shoot(0.0, -1.0)
+    laid = {ball.name: ball for ball in view.balls}
+    self.thrownOff(window, (over, Ball('yellow', *laid['yellow'][1:4], 0.0,
+                                       -2500.0), laid['red']))
+    window.shoot(0.0, -1.0)
+    window.finish()
+    self.assertEqual(window.match().phase, 'choose')
+    self.assertEqual(off(), ['white'])
+    self.assertAlmostEqual(view.sceneValue('whitePlace').y(), floor, 0)
+    for _ in range(3):
+      window.tick()
+    window.setMode('sandbox')
+    self.assertEqual(off(), [])
+    self.assertAlmostEqual(view.sceneValue('whitePlace').y(), table.radius,
+                           3)
+
+  def run_ball_off_in_a_game(self) -> None:
+    """In a game against the computer a ball off the table is a foul,
+    called, put back by the referee once it lies on the floor, and the
+    turn passed on: sent off by the player, nothing is set up early and
+    the computer thinks of the balls only as they are laid again; sent
+    off by the computer's own stroke, the player has the table."""
+    window = self.openWindow()
+    window.frameTimer.stop()
+    self.madeReady(window)
+    window.setOpponent('club')
+    self.quickly(window, 40)
+    asked = self.askedOf(window)
+    view, table = window.view, window.view.table
+    window.newGame()
+    window.skipLag('white')
+    white, yellow, red = view.balls
+    gone = Ball('white', 100.0, 700.0, STILL, -3000.0, 0.0, 0.0, 0.0, 0.0,
+                False, 120.0)
+    rolls = Ball('red', *red[1:4], 0.0, 900.0)
+    self.thrownOff(window, (gone, yellow, rolls))
+    window.shoot(-1.0, 0.0)
+    self.assertTrue(self.waitUntil(lambda: window.recording().over, WORKED))
+    asked.clear()
+    while window.playing:
+      window.advance(0.05)
+      if window.playing:
+        window._computerTurn(time.monotonic())
+        self.assertFalse(window.settingUp())
+        self.assertEqual(self.strokesOf(asked), [])
+    self.assertIn('2.1.14', window.panel.callWords)
+    match = window.match()
+    self.assertEqual((match.current, match.scores), (1, (0, 0)))
+    self.assertFalse(any(isParked(ball.x, ball.y) for ball in view.balls))
+    self.assertTrue(window.computerDue())
+    laid = view.balls
+    window._computerTurn(time.monotonic())
+    (job, balls), = self.strokesOf(asked)
+    self.assertEqual((job.cue, balls), ('yellow', laid))
+    over = Ball('yellow', *gone[1:])
+    self.thrownOff(window, (*laid[:1], over, *laid[2:]))
+    self.computerPlays(window)
+    window.finish()
+    self.assertIn('2.1.14', window.panel.callWords)
+    self.assertEqual(window.match().current, 0)
+    self.assertFalse(window.computerDue())
+    self.assertFalse(any(isParked(ball.x, ball.y) for ball in view.balls))
+    self.assertTrue(window.canReplay())
+    window.replay()
+    window.finish()
+    self.assertTrue(window.resting())
 
   def run_early_setup(self) -> None:
     """The next shot may be set up as soon as the ball it is played with
@@ -3960,8 +4460,9 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     bar, panel, view = window.toolBar, window.panel, window.view
     self.assertFalse(QSettings(*SETTINGS).contains('language'))
     menus = [action.text() for action in window.mainMenuBar.actions()]
-    self.assertEqual(menus[-7:], ['Debug', 'Opening', 'Balls', 'Rules',
-                                  'Physics', 'Language', 'Opponent'])
+    self.assertEqual(menus[-8:], ['Debug', 'Opening', 'Balls', 'Colours',
+                                  'Rules', 'Physics', 'Language',
+                                  'Opponent'])
     against = [action.text() for action in
                window.mainMenuBar.actions()[-1].menu().actions()]
     self.assertEqual(against, ['Another player', 'Computer: beginner',
@@ -3971,8 +4472,8 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     self.assertEqual(window.language(), 'da')
     menus = [action.text() for action in window.mainMenuBar.actions()]
     self.assertEqual(menus, ['Filer', 'Rediger', 'Vis', 'Hjælp', 'Debug',
-                             'Udlæg', 'Baller', 'Regler', 'Fysik',
-                             'Sprog', 'Modstander'])
+                             'Udlæg', 'Baller', 'Farver', 'Regler',
+                             'Fysik', 'Sprog', 'Modstander'])
     names = [action.text() for action in
              window.mainMenuBar.actions()[-2].menu().actions()]
     self.assertEqual(names, ['English', 'Dansk', 'Français', '한국어',
@@ -4025,7 +4526,7 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     english = [action.text() for action in bar.actions()]
     self.assertEqual(english[-1], 'Help')
     danish = ['Filer', 'Rediger', 'Vis', 'Hjælp', 'Debug', 'Udlæg',
-              'Baller', 'Regler', 'Fysik', 'Sprog', 'Modstander',
+              'Baller', 'Farver', 'Regler', 'Fysik', 'Sprog', 'Modstander',
               'Hjælp']
     for language in ('da', 'fr', 'ko', 'da', 'nl-BE', 'en'):
       gc.collect()
@@ -4034,8 +4535,8 @@ class RunBilliardsWindow(BilliardsWidgetTest):
         self.assertEqual([action.text() for action in bar.actions()],
                          danish)
       kept = [action.property('englishTitle') for action in bar.actions()]
-      self.assertEqual(kept, ['File', 'Edit', 'View', 'Help', None, None,
-                              None, None, None, None, None, 'Help'])
+      self.assertEqual(kept, ['File', 'Edit', 'View', 'Help']
+                     + [None] * 8 + ['Help'])
     gc.collect()
     self.assertEqual([action.text() for action in bar.actions()], english)
     window.close()

@@ -5,8 +5,8 @@ carambole first: the table and its balls, needing no Qt;
 
 - CaromTable: the shape of a three-cushion table, its spots and
   diamonds, and the balls as a game opens.
-- Ball: a ball on the table, its name, where it lies and how it is
-  turned.
+- Ball: a ball on the table, its name, where it lies, how it is turned
+  and how high it is over the cloth.
 - turnOf, STILL, Turn: turns as unit quaternions, and the turn that
   leaves a ball as it is.
 - Cloth: the felt, moving a single ball over it exactly: sliding,
@@ -20,14 +20,16 @@ carambole first: the table and its balls, needing no Qt;
   also logs each contact as it begins, a 'Touch', the cushions named
   as in 'CUSHIONS'; 'glided' and 'collided' are its pieces, a 'Glide'
   on the cloth and the steps through hits, 'Hits', which a 'Recorder'
-  runs on sample by sample.
+  runs on sample by sample; 'playedAll' plays many shots in one go,
+  compiled from end to end by 'StrokeLanes'.
 - Recorder, Recording, Stretch, STATE, PIN_STATE: a shot played at
   once and sampled, streamed a stretch at a time, and shown from the
   samples, keglebillard's pins with the balls.
 - SteppedMotion, SteppedRecorder: the other engine, handed wherever
   'Motion' plays a shot and 'Recorder' records one: the research's
   table ('worQt.billiards_physics'), stepped through time, compiled;
-  hundreds of tables played in one go. It knows no pockets and no pins.
+  hundreds of tables played in one go. Its balls hop, fly and go off the
+  table, 'isParked' telling one that is. It knows no pockets and no pins.
 - SteppedTrenches: what 'Trenches' finds, on that table: the ways ball 1
   and ball 2 go, cut from the shot aimed as it plays it.
 - SteppedData, steppedData, STEPPED_FILE: the numbers that table has
@@ -41,20 +43,30 @@ carambole first: the table and its balls, needing no Qt;
   of, or past the pins, 'PIN_AIR' of a ball's width clear of them.
 - Formation: a three-cushion opening drawn from nine spots, one of
   each three, as the Korean tours draw it for a match: '3-4-8'.
-- BallDesign, MARKS, MOST, BODIES: how the balls look: their own
-  colours and the marks that show how they turn, none, circles or
-  rectangles, of any colour, size, shape and number.
+- Livery, GAMES: all the colours of a game: its cloth and cushions,
+  each ball and its marks, keglebillard's pins and their rings;
+  LiveryHistory: those a game had before, and the marks, to undo and
+  redo a change.
+- BallDesign, MARKS, MOST: the marks that show how the balls turn,
+  none, circles or rectangles, of any size, shape and number;
+  MARK_COUNTS, MARK_SIZES, MARK_SHAPES: those offered to choose from.
 - Clearance, AIR, STICK: how far the stick's butt must be lifted to
   pass over the cushion and rail behind the cue ball, 'AIR' mm clear
   of them, the stick as wide as 'STICK': the lower the point struck,
   the more.
-- Skill, LEVELS, Deliberation, KINDS, NICENESS, Imagination, Candidate,
-  Decision, Neighbourhood, CaromIdeas, KegleIdeas, CaromOpponent,
-  KegleOpponent, LagFinder: the computer opponent: a hand of a level
-  thinking a stroke out on the real engine, the strokes a player would
-  think of played in its head and rated by how forgiving they are, the
-  stroke then executed with the hand's own slips; thought out a step
-  at a time, by a 'ShotWorker' in a process of its own.
+- Skill, LEVELS, Deliberation, KINDS, NICENESS, Imagination,
+  StanceLibrary, Candidate, Decision, Neighbourhood, CaromIdeas,
+  KegleIdeas, CaromOpponent, KegleOpponent, LagFinder: the computer
+  opponent: a hand of a level thinking a stroke out on the real engine,
+  the strokes a player would think of played in its head and rated by
+  how forgiving they are, the stroke then executed with the hand's own
+  slips; thought out a step at a time, by a 'ShotWorker' in a process
+  of its own, made ready for it before the first stroke is asked.
+- RacePlan, Tournament, SlipLedger, Itinerary: how it finds the most
+  forgiving stroke in three-cushion: what is listed and how the race is
+  run on an engine, the race itself, what every slip played says of
+  every stroke near it, and what the cue ball met on its way, a kiss
+  above all, which it fears.
 - Trails, ribbonMesh: the way each ball of a shot went, as far as it is
   shown, and the flat ribbon it is drawn with on the cloth.
 - Trench, Trenches, trenchMesh: the way ball 1 sets off along the aim
@@ -64,6 +76,10 @@ carambole first: the table and its balls, needing no Qt;
   walked first person: kept on the floor, out of the walls and tables,
   near a table to play there.
 - ShotWorker: shots played in a process of their own, streamed back.
+- Descent: the way a ball that left the table falls, over the rail and
+  down to the room's floor, for the eye and the ear alone.
+- kernelsLoaded: a module of Warp kernels made ready in this process,
+  compiled by one process for all.
 - KeglePin, PROFILE: a keglebillard pin's shape and mass, toppling.
 - PinField, PinContacts: the pins as rigid bodies on the cloth, knocked
   over by balls and each other, credited to the ball that set them going.
@@ -71,7 +87,9 @@ carambole first: the table and its balls, needing no Qt;
   game loop: the match, how the balls lie for each shot, the call.
 - KegleMotion, KegleHits, KegleRecorder, ZONE: keglebillard's balls and
   pins moved together, through their hits stepped in one compiled
-  kernel, and a shot of them played at once and sampled.
+  kernel, and a shot of them played at once and sampled; KegleLane: the
+  arrays they are moved in; KegleRehearsal: a stroke played as the
+  computer opponent plays it in its head, nothing kept of the way.
 - KegleTable, KegleShot, Streak, KegleCall, KegleReferee, KegleMatch,
   DISTANCES, KEGLE_PHASES, PIN_POINTS, RED_POINTS: keglebillard, the
   second game, as Den Danske Billard Union's rules have it: the table
@@ -102,12 +120,14 @@ carambole first: the table and its balls, needing no Qt;
 from __future__ import annotations
 
 from ._phrasebook import ENGLISH, Phrasebook
+from ._kernel_loading import kernelsLoaded
 from ._carom_table import STILL, Turn, turnOf, Ball, CaromTable
 from ._cloth import Cloth
 from ._cushion import Cushion
 from ._mathavan import mathavanRebound
 from ._carom import Carom
 from ._motion import CUSHIONS, Touch, Glide, Hits, Motion
+from ._stroke_lanes import StrokeLanes
 from ._recorder import STATE, PIN_STATE, Stretch, Recording, Recorder
 from ._stepped_data import STEPPED_FILE, SteppedData, steppedData
 from ._stepped_motion import SteppedMotion
@@ -124,7 +144,9 @@ from ._match import PHASES, Match
 from ._kegle_table import KegleTable
 from ._kegle_pin import PROFILE, KeglePin
 from ._kegle_pins import PinContacts, PinField
+from ._kegle_lane import KegleLane
 from ._kegle_motion import ZONE, KegleMotion, KegleHits, KegleRecorder
+from ._kegle_rehearsal import KegleRehearsal
 from ._kegle_referee import PIN_POINTS, RED_POINTS, KegleShot, Streak
 from ._kegle_referee import KegleCall, KegleReferee
 from ._kegle_match import DISTANCES, KEGLE_PHASES, KegleMatch
@@ -133,11 +155,19 @@ from ._outcome import DECIDING, LOOKS, Outcome
 from ._stance import PIN_AIR, Stance
 from ._clearance import AIR, STICK, Clearance
 from ._formation import Formation
-from ._ball_design import BODIES, MARKS, MOST, BallDesign
+from ._ball_design import MARKS, MOST, BallDesign
+from ._ball_design import MARK_COUNTS, MARK_SHAPES, MARK_SIZES
+from ._livery import GAMES, Livery
+from ._livery_history import LiveryHistory
 from ._skill import LEVELS, Skill
 from ._candidate import Candidate
 from ._decision import Decision
 from ._neighbourhood import Neighbourhood
+from ._itinerary import Itinerary
+from ._race_plan import RacePlan
+from ._slip_ledger import SlipLedger
+from ._tournament import Tournament
+from ._stance_library import StanceLibrary
 from ._imagination import Imagination
 from ._carom_ideas import CaromIdeas
 from ._kegle_ideas import KegleIdeas
@@ -147,6 +177,7 @@ from ._lag_finder import LagFinder
 from ._deliberation import KINDS, NICENESS, Deliberation
 from ._table_shapes import prismMesh, tableMeshes, diamondMesh
 from ._table_shapes import latheMesh
+from ._descent import Descent
 
 __all__ = (
   'STILL',
@@ -163,6 +194,7 @@ __all__ = (
   'Glide',
   'Motion',
   'Hits',
+  'StrokeLanes',
   'STATE',
   'PIN_STATE',
   'Stretch',
@@ -204,6 +236,8 @@ __all__ = (
   'ZONE',
   'KegleMotion',
   'KegleHits',
+  'KegleLane',
+  'KegleRehearsal',
   'KegleRecorder',
   'PIN_POINTS',
   'RED_POINTS',
@@ -224,15 +258,25 @@ __all__ = (
   'STICK',
   'Clearance',
   'Formation',
-  'BODIES',
   'MARKS',
   'MOST',
+  'MARK_COUNTS',
+  'MARK_SHAPES',
+  'MARK_SIZES',
   'BallDesign',
+  'GAMES',
+  'Livery',
+  'LiveryHistory',
   'LEVELS',
   'Skill',
   'Candidate',
   'Decision',
   'Neighbourhood',
+  'Itinerary',
+  'RacePlan',
+  'SlipLedger',
+  'Tournament',
+  'StanceLibrary',
   'Imagination',
   'CaromIdeas',
   'KegleIdeas',
@@ -246,6 +290,8 @@ __all__ = (
   'tableMeshes',
   'diamondMesh',
   'latheMesh',
+  'Descent',
+  'kernelsLoaded',
   'ENGLISH',
   'Phrasebook',
 )

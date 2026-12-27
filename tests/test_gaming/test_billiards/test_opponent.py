@@ -1,21 +1,27 @@
 """
 TestOpponent covers the computer opponent, without Qt: a 'Skill' is a
-hand of a level, weaker hands slipping further and looking less far,
-its slips drawn from a seed; the 'Neighbourhood' is the same list of
+hand of a level, weaker hands slipping further, its slips drawn from a
+seed; the 'Neighbourhood' is the same list of
 slips every time, each block spread evenly over its bell curves; the
 strokes a player would think of in three-cushion never aim through a
 ball in the way, and at a break only at red; a 'Deliberation' thinks a
 stroke out on the real engine, a step at a time, never past its hand's
 budget, and answers with a stroke the cue can strike, the same again
 from the same seed and another from another; on a set position it
-finds a stroke that scores as meant; hands of different levels mean
+finds a stroke that scores as meant; the whole race of a level's hand
+ends the same twice and in a worker, and on the stepped table it finds
+one too; a stroke that scores by a kiss is considered only where none
+scores without, and with nothing to score with one that does not kiss is
+played before one that does; hands of different levels mean
 the same stroke and differ only in how it comes out; a break meets red
 first; a cue ball frozen in still gets a legal stroke or the least
 bad; a lag comes back near the head cushion; keglebillard's opponent
 finds points, never sends red into the pins as meant, and puts red in
 hand down where the rules let it; and a deliberation thought out by a
 'ShotWorker', in a process of its own, gives the same answer, streamed
-with its progress, and leaves no process behind when it is dropped.
+with its progress, and leaves no process behind when it is dropped; and
+one asked only to be ready decides nothing, for any game and engine, and
+changes nothing of what is decided after it.
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen
@@ -24,12 +30,15 @@ from __future__ import annotations
 import math
 import random
 import time
+from types import SimpleNamespace
 
 from worQt.gaming.billiards import Ball, CaromTable, Cue, Motion
-from worQt.gaming.billiards import CaromIdeas, Deliberation, Imagination
+from worQt.gaming.billiards import CaromIdeas, CaromOpponent
+from worQt.gaming.billiards import Deliberation, Imagination, Itinerary
 from worQt.gaming.billiards import KegleGame, KegleOpponent, KegleTable
 from worQt.gaming.billiards import LEVELS, LagFinder, Neighbourhood
-from worQt.gaming.billiards import ShotWorker, Skill, Streak
+from worQt.gaming.billiards import ShotWorker, Skill, SteppedMotion
+from worQt.gaming.billiards import Streak, Touch
 
 from . import BilliardsTest
 
@@ -43,6 +52,27 @@ QUICK = Skill('quick', 0.15, 0.03, 0.03, 150, 30)
 #  A three-cushion position the quick hand finds a scorer in.
 LIE = (Ball('white', 1104.0, 1373.0), Ball('yellow', 371.0, 2044.0),
        Ball('red', 966.0, 480.0))
+
+
+class MadeUp(Imagination):
+  """An imagination of which every stroke comes to what 'ends' says of
+  its 'Candidate's way: a point or none, a kiss or none, nothing played."""
+
+  ends = staticmethod(lambda stroke: (False, False))
+
+  def caroms(self, balls: tuple, cue: str, strokes: tuple,
+             opening: bool) -> list:
+    """As 'Imagination.caroms', the calls and touches made up."""
+    self.count += len(strokes)
+    out = []
+    for stroke in strokes:
+      point, kissed = self.ends(stroke)
+      cushion = Touch('cushion', cue, 'left')
+      hit = Touch('ball', cue, 'yellow')
+      touches = (hit, cushion, hit) if kissed else (hit, cushion)
+      out.append((SimpleNamespace(point=point, foul=False),
+                  touches + (cushion, cushion), balls))
+    return out
 
 
 def asked(kind: str, cue: str, skill: Skill, seed: int) -> Deliberation:
@@ -64,18 +94,18 @@ class TestOpponent(BilliardsTest):
 
   def test_skills(self) -> None:
     """The levels run from the weakest hand to the best: each slips
-    less than the one before and looks further; a hand's slips come
-    from the seed, the same again from the same; a level not known, a
-    deviation below nought and a hand with no stroke to think with
-    are refused."""
+    less than the one before, and all look as far, in three-cushion as
+    in keglebillard; a hand's slips come from the seed, the same again
+    from the same; a level not known, a deviation below nought and a
+    hand with no stroke to think with are refused."""
     hands = [Skill.named(level) for level in LEVELS]
     self.assertEqual(LEVELS, ('beginner', 'club', 'master'))
     for weak, strong in zip(hands[:-1], hands[1:]):
       self.assertGreater(weak.aim, strong.aim)
       self.assertGreater(weak.pace, strong.pace)
       self.assertGreater(weak.tip, strong.tip)
-      self.assertLess(weak.caroms, strong.caroms)
-      self.assertLess(weak.kegles, strong.kegles)
+      self.assertEqual(weak.caroms, strong.caroms)
+      self.assertEqual(weak.kegles, strong.kegles)
     club = Skill.named('club')
     one = club.executed(random.Random(4), 1.0, 2000.0, 0.2, -0.1)
     two = club.executed(random.Random(4), 1.0, 2000.0, 0.2, -0.1)
@@ -121,7 +151,7 @@ class TestOpponent(BilliardsTest):
     self.assertGreater(len(listed), 300)
     self.assertEqual({idea.ball for idea in listed}, {'yellow', 'red'})
     for idea in listed:
-      self.assertLessEqual(idea.speed, 4000.0)
+      self.assertLessEqual(idea.speed, 5200.0)
       self.assertLessEqual(abs(idea.side), CUE.limit)
       self.assertLess(abs(idea.thick), 1.0)
     opening = TABLE.opening()
@@ -166,6 +196,78 @@ class TestOpponent(BilliardsTest):
     self.assertNotEqual(other['aim'], answer['aim'])
     self.assertLess(abs(angleOf(other) - answer['meant'][0]),
                     math.radians(5.0 * QUICK.aim))
+
+  def test_the_whole_race(self) -> None:
+    """A master with all the strokes a level has thinks them out the
+    same twice, to the last digit, and again in a 'ShotWorker': the
+    whole list and the whole race, some 1600 strokes, each told; and the
+    stroke scores as meant."""
+    job = asked('carom', 'white', Skill.named('master'), 21)
+    steps = list(job.stretches(LIE))
+    answer = steps[-1][1]
+    self.assertGreater(answer['played'], 1200)
+    self.assertEqual([step[1] for step in steps[:-1]],
+                     list(range(1, answer['played'] + 1)))
+    self.assertEqual({step[2] >= answer['played'] for step in steps[:-1]},
+                     {True})
+    self.assertEqual(job.answered(LIE), answer)
+    call = Imagination(MOTION, CUE).carom(LIE, 'white', *answer['meant'],
+                                          False)[0]
+    self.assertTrue(answer['found'] and call.point)
+    worker = ShotWorker()
+    try:
+      worker.start(job, LIE)
+      last, deadline = None, time.monotonic() + 240.0
+      while time.monotonic() < deadline:
+        for last in worker.waited(1.0):
+          pass
+        if last is not None and last[0] == 'answer':
+          break
+      self.assertEqual(last, ('answer', answer))
+      process = worker.__shot_process__
+    finally:
+      worker.close()
+    self.assertFalse(process.is_alive())
+
+  def test_on_the_stepped_table(self) -> None:
+    """On the other engine the opponent thinks as well, by that one's
+    plan: a stroke that scores there as meant, no harder than 6 m/s, the
+    same twice, a few strokes to a launch."""
+    motion = SteppedMotion(MOTION)
+    job = Deliberation('carom', motion, CUE, None, 'white', False, None,
+                       False, QUICK, 11)
+    steps = list(job.stretches(LIE))
+    answer = steps[-1][1]
+    self.assertEqual(len(steps) - 1, answer['played'])
+    self.assertLessEqual(answer['played'], QUICK.caroms)
+    self.assertLessEqual(answer['meant'][1], 6000.0)
+    self.assertTrue(answer['found'])
+    call = Imagination(motion, CUE).carom(LIE, 'white', *answer['meant'],
+                                          False)[0]
+    self.assertTrue(call.point)
+    self.assertEqual(job.answered(LIE), answer)
+
+  def test_a_kiss_is_no_seed(self) -> None:
+    """Where some strokes score cleanly and others by a kiss, the first
+    alone are raced and one of them is chosen; where all that score do so
+    by a kiss, one of those is; and where none scores the stroke played
+    is one that did not kiss, though others as natural did."""
+    cases = (
+      (lambda angle: angle > 0.0, lambda angle: angle < 0.5, True, False),
+      (lambda angle: angle > 0.0, lambda angle: True, True, True),
+      (lambda angle: False, lambda angle: angle < 0.5, False, False))
+    for scores, kisses, found, kissed in cases:
+      imagination = MadeUp(MOTION, CUE)
+      imagination.ends = lambda stroke: (
+        scores(math.sin(stroke[0])), kisses(math.sin(stroke[0])))
+      decision = CaromOpponent(imagination).decided(
+        LIE, 'white', False, Skill.named('master'))
+      self.assertIs(decision.found, found)
+      call, touches, _ = imagination.caroms(
+        LIE, 'white', (decision.chosen.stroke(),), False)[0]
+      self.assertIs(call.point, found)
+      self.assertIs(Itinerary(touches, 'white').kissed, kissed)
+      self.assertEqual(decision.stage, 'rated' if found else 'fallback')
 
   def test_levels_differ_by_the_hand(self) -> None:
     """Two hands that look as far mean the same stroke where they find
@@ -251,6 +353,32 @@ class TestOpponent(BilliardsTest):
                    QUICK, 1)
     with self.assertRaises(ValueError):
       KegleOpponent(Imagination(MOTION, CUE))
+
+  def test_ready(self) -> None:
+    """Asked to be 'ready' it plays a stroke and a ball alone, a step
+    each, and follows the cue's blow at every point the hand strikes for
+    the strokes listed; it decides nothing, and the stroke decided after
+    it is the very one decided without. So on either engine and in
+    keglebillard."""
+    hand = Skill('quick', 0.2, 0.05, 0.041, 60, 12)
+    for motion, kegle, cue, balls in (
+        (MOTION, None, 'white', LIE), (SteppedMotion(), None, 'white', LIE),
+        (MOTION, KEGLE, 'red', KEGLE.opening())):
+      kind = 'carom' if kegle is None else 'kegler'
+      job = Deliberation(kind, motion, CUE, kegle, cue, False, None, False,
+                         hand, 3)
+      before = job.answered(balls)
+      steps = list(Deliberation('ready', motion, CUE, kegle, cue, False,
+                                None, False, hand, 0).stretches(balls))
+      self.assertEqual(steps, [('thinking', 1, 3), ('thinking', 2, 3),
+                               ('thinking', 3, 3),
+                               ('answer', {'kind': 'ready', 'played': 2})])
+      self.assertEqual(job.answered(balls), before)
+    library = Imagination(MOTION, CUE).stances
+    kept = dict(library.__kept_blows__)
+    slips = Neighbourhood().offsetsOf(hand)
+    library.blowsOf(tuple((0.42 + up, aside) for _, _, up, aside in slips))
+    self.assertEqual(library.__kept_blows__, kept)
 
   def test_thought_out_by_a_worker(self) -> None:
     """A deliberation handed to a 'ShotWorker' is thought out in a

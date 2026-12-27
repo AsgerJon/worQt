@@ -14,7 +14,9 @@ as the balls are, a turn blended the short way round whatever the
 sign its numbers come with, and a shot recorded with no pins has none
 at any moment; a contact there already as a shot begins, the cue ball
 struck into the cushion or ball it lies against, is logged at its
-start, and a ball lying flush and not struck into anything logs none.
+start, and a ball lying flush and not struck into anything logs none;
+no ball of this engine ever leaves the bed, one handed in off it raises,
+and one recorded so by the other is between two samples in height too.
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen
@@ -101,6 +103,25 @@ class TestRecorder(BilliardsTest):
       self.assertAlmostEqual(c.x, 0.5 * (a.x + b.x), 9)
       self.assertAlmostEqual(c.y, 0.5 * (a.y + b.y), 9)
       self.assertAlmostEqual(math.hypot(*c.turn), 1.0, 12)
+
+  def test_run_of_samples(self) -> None:
+    """'statesOf' gives a run of samples as they are one by one, across
+    the stretches they came in, none past the last and none backwards;
+    'placesOf' the balls' middles of the same."""
+    recording = Recorder().recorded(firstBreak())
+    self.assertGreater(len(recording.parts), 3)
+    size = len(recording.parts[0])
+    for start, stop in ((0, 3), (size - 2, size + 2), (size, 3 * size + 1),
+                        (recording.count() - 2, recording.count() + 9)):
+      rows = recording.statesOf(start, stop)
+      self.assertEqual(len(rows), min(stop, recording.count()) - start)
+      for k, row in enumerate(rows):
+        self.assertTrue(numpy.array_equal(row, recording.stateOf(start
+                                                                 + k)))
+      self.assertTrue(numpy.array_equal(recording.placesOf(start, stop),
+                                        rows[:, :, :2]))
+    self.assertEqual(recording.statesOf(5, 5).shape, (0, 3, STATE))
+    self.assertEqual(recording.placesOf(9, 4).shape, (0, 3, 2))
 
   def test_touch_times(self) -> None:
     """Each contact is timed, in order; at the first, white meeting the
@@ -281,9 +302,9 @@ class TestRecorder(BilliardsTest):
     turned = (-math.cos(0.05), -math.sin(0.05), 0.0, 0.0)
     half = (math.cos(0.025), math.sin(0.025), 0.0, 0.0)
     balls = numpy.array([[[100.0, 200.0, *STILL, 0.0, 0.0, 0.0, 0.0, 0.0,
-                           0.0]],
+                           0.0, 4.0, 90.0]],
                          [[100.0, 200.0, *turned, 0.0, 0.0, 0.0, 0.0, 0.0,
-                           0.0]]])
+                           0.0, 6.0, 70.0]]])
     pins = numpy.array([[[3.0, 10.0, 20.0, 45.0, *STILL, 1.0, -1.0]],
                         [[3.0, 12.0, 20.0, 45.0, *turned, 1.0, -1.0]]])
     recording = Recording(('white',), 100.0, (balls,), (0,), (), True,
@@ -291,6 +312,8 @@ class TestRecorder(BilliardsTest):
     ball, = recording.ballsAt(0.005)
     for value, wanted in zip(ball.turn, half):
       self.assertAlmostEqual(value, wanted, 12)
+    self.assertAlmostEqual(ball.z, 5.0, 12)
+    self.assertAlmostEqual(ball.vz, 80.0, 12)
     pin, = recording.pinsAt(0.005)
     for value, wanted in zip(pin[4:8], half):
       self.assertAlmostEqual(value, wanted, 12)
@@ -337,3 +360,21 @@ class TestRecorder(BilliardsTest):
     self.assertTrue(all(when > 0.0 for when, _ in recording.touches))
     self.assertEqual(recording.last()[1], lying)
     self.assertEqual(recorder.recorded((lying,)).touches, ())
+
+  def test_no_heights(self) -> None:
+    """No ball of this engine leaves the bed: every sample has its height
+    and its speed up nought, with pins too; and one handed in over the
+    cloth, or on its way up, is not at rest and raises."""
+    recorder = Recorder(MOTION, 250.0)
+    for recording in (firstRecording(), pinRecording()):
+      states = numpy.concatenate(recording.parts)
+      self.assertEqual(states.shape[2], STATE)
+      self.assertFalse(states[:, :, 12:].any())
+    for high, rising in ((4.0, 0.0), (0.0, 50.0)):
+      balls = (Ball('white', 700.0, 700.0, STILL, 0.0, 0.0, 0.0, 0.0, 0.0,
+                    False, high, rising),)
+      self.assertFalse(recorder.resting(balls))
+      with self.assertRaisesRegex(ValueError, 'off the bed'):
+        recorder.recorded(balls)
+      with self.assertRaisesRegex(ValueError, 'off the bed'):
+        MOTION.played(balls, 1.0)

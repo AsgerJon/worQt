@@ -16,6 +16,7 @@ from ._imagination import Imagination
 from ._kegle_opponent import KegleOpponent
 from ._kegle_referee import Streak
 from ._lag_finder import LagFinder
+from ._neighbourhood import Neighbourhood
 
 if TYPE_CHECKING:  # pragma: no cover, no mutate
   from collections.abc import Iterator
@@ -29,15 +30,18 @@ if TYPE_CHECKING:  # pragma: no cover, no mutate
   from ._stepped_motion import SteppedMotion
 
 #  What may be asked of the opponent: a three-cushion stroke, a
-#  keglebillard stroke, or a lag.
-KINDS = ('carom', 'kegler', 'lag')
+#  keglebillard stroke, a lag, or to be ready to think.
+KINDS = ('carom', 'kegler', 'lag', 'ready')
 #  How much lower than its asker a worker thinking sets itself in the
 #  system's order of who runs first (the user, after a machine went
 #  down under load: "one core on low priority"): the game's window and
 #  everything else on the machine come before the opponent's thinking.
 NICENESS = 10
-#  How a lag is struck: rolling, no English.
+#  How a lag is struck: rolling, no English; and how hard, in mm/s, the
+#  strokes are that make the opponent ready: to a cushion at least (a
+#  choice).
 _LAG_TOP = 0.42
+_READY_PACE = 2500.0
 
 
 class Deliberation:
@@ -62,6 +66,17 @@ class Deliberation:
   worker, that process is set 'NICENESS' lower in the system's order
   once, so the thinking never crowds the window. 'answered(balls)'
   thinks it out here and now and returns the answer.
+
+  A deliberation of kind 'ready' decides nothing: it makes the process it
+  is thought out in ready to think for its hand, by its engine, in
+  keglebillard if it has that table, so that the first stroke asked for
+  after it does not wait for that. The kernels thought with, those of a
+  lag too, are compiled, the first time on a machine, or read, a stroke
+  of each kind being played, and the cue's blow is followed at every
+  point the hand comes to strike for the strokes a player thinks of. A
+  step is one of these, some seconds long where it compiles; asked for
+  something else meanwhile, a worker leaves the rest and turns to that.
+  Its answer has only its 'kind' and the strokes 'played'.
 
   The answer is a dict of plain values: 'kind'; 'cue'; 'aim', the way
   the stroke is struck, along the cloth, of length one; 'speed' mm/s;
@@ -116,14 +131,18 @@ class Deliberation:
   def stretches(self, balls: tuple[Ball, ...]) -> Iterator[tuple]:
     """The 'stretches' method thinks the decision out for 'balls' as
     they lie, a step at a time: it yields ('thinking', strokes played,
-    strokes it may play) after each stroke played in the head, and last
-    ('answer', the answer). In a worker's process it first sets that
-    process lower in the system's order, once."""
+    strokes it may play) for each stroke played in the head, those
+    played in one go one after another, and last ('answer', the answer).
+    In a worker's process it first sets that process lower in the
+    system's order, once."""
     _lowered()
     imagination = Imagination(self.motion, self.stick, self.kegle)
     balls = tuple(balls)
     if self.kind == 'lag':
       yield 'answer', self._lagged(imagination, balls)
+      return
+    if self.kind == 'ready':
+      yield from self._readied(imagination, balls)
       return
     if self.kind == 'carom':
       steps = CaromOpponent(imagination).deciding(
@@ -161,6 +180,34 @@ class Deliberation:
     return self._executed(chosen.stroke(), decision.found,
                           decision.evaluations, decision.place,
                           chosen.idea)
+
+  def _readied(self, imagination: Imagination,
+               balls: tuple) -> Iterator[tuple]:
+    """Makes this process ready to think, yielding the steps and the
+    answer as 'stretches' does: a stroke of the game from 'balls', the
+    ball 'cue' alone as at a lag, and the blow at each point struck
+    where the hand of 'skill' slips from a stroke listed."""
+    down, steps = -0.5 * math.pi, 3
+    ball = {each.name: each for each in balls}[self.cue]
+    if self.kegle is None:
+      imagination.carom(balls, self.cue, down, _READY_PACE, _LAG_TOP, 0.0,
+                        False)
+      listed = CaromOpponent(imagination).grid.listed(balls, self.cue,
+                                                      False)[0]
+    else:
+      imagination.kegler(balls, down, _READY_PACE, _LAG_TOP, 0.0,
+                         self.streak, False)
+      listed = KegleOpponent(imagination).grid.candidates(balls, False)
+    yield 'thinking', 1, steps
+    imagination.alone(ball, down, _READY_PACE, _LAG_TOP, 0.0)
+    yield 'thinking', 2, steps
+    slips = Neighbourhood().offsetsOf(self.skill)
+    meant = dict.fromkeys((one.top, one.side) for one in listed)
+    imagination.stances.blowsOf(tuple(
+      (top + up, side + aside) for top, side in meant
+      for _, _, up, aside in slips))
+    yield 'thinking', steps, steps
+    yield 'answer', {'kind': self.kind, 'played': imagination.count}
 
   def _lagged(self, imagination: Imagination, balls: tuple) -> dict:
     """Returns the answer to a lag: the ball 'cue' struck straight down

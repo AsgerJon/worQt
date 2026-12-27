@@ -1,8 +1,8 @@
 """
 The small pieces the laws are made of, compiled, as the research's
-'_parts' has them: a net that tells one number, and a length smooth at
-nought. 'real' is the kind of number every kernel of the stepped table
-counts in.
+'_parts' has them: a net that tells one number, what such a net may make
+of a plain number, and a length smooth at nought. 'real' is the kind of
+number every kernel of the stepped table counts in.
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen
@@ -14,10 +14,24 @@ wp.config.log_level = wp.LOG_WARNING
 wp.set_module_options({'enable_backward': False})
 
 real = wp.float64
-#  A ball as a law sees it: (vt, vn, wt, wn, wz); and a ball on the
-#  table: (x, y, vx, vy, wx, wy, wz).
-SeenBall = wp.types.vector(5, real)
-TableBall = wp.types.vector(7, real)
+#  A ball on the table: (x, y, vx, vy, wx, wy, wz, z, vz), 'z' the height
+#  of its lowest point over where that is as it lies at rest on the cloth
+#  and 'vz' its speed up; and as a law sees it along a line: (vt, vn, wt,
+#  wn, wz, z, vz). The research tells a table without the last two as long
+#  as every ball lies on the bed; here such balls have noughts there, and
+#  nothing is worked out of a height that is nought.
+TableBall = wp.types.vector(9, real)
+SeenBall = wp.types.vector(7, real)
+#  A change of a ball's speed and spin, along the table or along a line.
+BallChange = wp.types.vector(5, real)
+
+
+#  A net of one number is told in pieces ('NetShape'): how many numbers a
+#  piece is, a power of its way each, and how far the pieces go, in what
+#  the nets are asked by, m/s most of them: twice as fast as a ball ever
+#  slips. Asked of more the net itself is worked out.
+PIECE = 8
+ASKED = 20.0
 
 
 @wp.struct
@@ -27,15 +41,19 @@ class NetShape:
   after layer, each its weights row by row and then its biases;
   'inputs', one or two; 'width' of each of its 'layers' layers under
   the last, a row of theirs and of the last's laid out 'wide' long,
-  the width filled up with noughts to whole fours; and 'says', nought
-  for a net whose last layer is nought throughout: it tells nought
-  whatever it is asked, untaught, and is not worked out."""
+  the width filled up with noughts to whole fours; 'says', nought for
+  a net whose last layer is nought throughout: it tells nought whatever
+  it is asked, untaught, and is not worked out; and, for a net of one
+  input, how many 'pieces' tell what 'timesOf' makes of it, 'PIECE'
+  numbers each, the first at 'table', nought where it is worked out."""
   first: wp.int32
   inputs: wp.int32
   width: wp.int32
   wide: wp.int32
   layers: wp.int32
   says: wp.int32
+  pieces: wp.int32
+  table: wp.int32
 
 
 @wp.func
@@ -96,19 +114,33 @@ def told(net: NetShape, numbers: wp.array(dtype=real),
 
 
 @wp.func
-def spanned(most: real, says: real) -> real:
-  """How many times its plain value a net has a law's number: 'most'
-  times it, or that much less, at the furthest, whatever the net
-  'says'; the plain value itself where it says nought."""
-  if says == real(0.0):
+def timesOf(net: NetShape, numbers: wp.array(dtype=real),
+            hidden: wp.array(dtype=real), asked: real, span: real) -> real:
+  """How many times its plain number a law has where its 'net' of one
+  input is 'asked': from one 'span'th to 'span' times, whatever the net
+  says, and once where it says nothing. It comes from the net's pieces,
+  the same to a last digit or two ('SteppedData'): the cloth asks three
+  nets of every ball at every step, and worked out they are most of what a
+  shot costs."""
+  if net.says == 0:
     return real(1.0)
-  return wp.exp(wp.log(most) * wp.tanh(says))
+  if net.pieces > 0 and asked < real(ASKED):
+    place = asked * (real(net.pieces) / real(ASKED))
+    piece = int(place)
+    way = real(2.0) * (place - real(piece)) - real(1.0)
+    at = net.table + PIECE * piece
+    out = numbers[at + 7]
+    for power in range(6, -1, -1):
+      out = out * way + numbers[at + power]
+    return out
+  return wp.exp(wp.log(span) * wp.tanh(told(net, numbers, hidden, asked,
+                                            real(0.0))))
 
 
 @wp.func
-def lengthOf(x: real, y: real) -> real:
-  """The length of 'x', 'y', smooth at nought."""
-  return wp.sqrt(x * x + y * y + real(1e-18))
+def lengthOf(x: real, y: real, z: real) -> real:
+  """The length of 'x', 'y', 'z', smooth at nought."""
+  return wp.sqrt(x * x + y * y + z * z + real(1e-18))
 
 
 @wp.func

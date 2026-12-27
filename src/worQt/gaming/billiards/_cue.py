@@ -175,13 +175,8 @@ class Cue(NamedTuple):
     its spin about its way dies. A stroke that leaves the ball nothing
     along the cloth to aim by, struck straight down, raises."""
     top, side = self.hitOf(top, side)
-    stroke = _strokeOf(self, top, side, rise)
-    level = _strokeOf(self, top, side, 0.0)
-    turnX, turnY = _turnOf(stroke, rise)
-    return self._played(ball, aimX * turnX - aimY * turnY,
-                        aimX * turnY + aimY * turnX,
-                        speed / math.hypot(level[0], level[1]), stroke,
-                        radius)
+    return _sentBy(self, _contactOf(self, top, side), ball, aimX, aimY,
+                   speed, radius, rise)
 
   def laid(self, aimX: float, aimY: float, top: float, side: float,
            rise: float = 0.0) -> tuple[float, float]:
@@ -250,24 +245,44 @@ def _rollHeight(cue: Cue, rise: float = 0.0) -> float:
 def _strokeOf(cue: Cue, top: float, side: float,
               rise: float = 0.0) -> Stroke:
   """Returns the ball after 'cue', its butt lifted 'rise' degrees,
-  strikes it at 'top' and 'side' at a speed of one: the contact as it
-  is followed in the stick's own axes ('_contactOf'), turned down with
-  the stick into the shooter's level axes, right, forward along the
-  cloth and up. The ball's speed into the slate, or its hop off it, is
-  let go. At a rise of nought the cosine is exactly one and the sine
-  exactly nought, so a level stroke is the contact's own numbers; no
-  rise is treated apart. Raises for a cue it cannot follow
-  ('_refused') and for a rise below nought or past ninety."""
+  strikes it at 'top' and 'side' at a speed of one: the contact
+  followed ('_contactOf') and turned down with the stick ('_leaned').
+  Raises for a cue it cannot follow ('_refused') and for a rise below
+  nought or past ninety."""
+  return _leaned(_contactOf(cue, top, side), rise)
+
+
+def _leaned(contact: Contact, rise: float) -> Stroke:
+  """Returns the stroke a 'contact', followed in the stick's own axes,
+  comes to with the butt lifted 'rise' degrees: turned down with the
+  stick into the shooter's level axes, right, forward along the cloth
+  and up. The ball's speed into the slate, or its hop off it, is let
+  go. At a rise of nought the cosine is exactly one and the sine exactly
+  nought, so a level stroke is the contact's own numbers; no rise is
+  treated apart. Raises for a rise below nought or past ninety."""
   if not 0.0 <= rise <= 90.0:
     raise ValueError("a cue's 'rise' is from nought to ninety degrees, "
                      "not %r" % (rise,))
-  right, along, across, spinRight, spinAlong, spinUp = _contactOf(
-    cue, top, side)
+  right, along, across, spinRight, spinAlong, spinUp = contact
   lean = math.radians(rise)
   sine, cosine = math.sin(lean), math.cos(lean)
   return (right, along * cosine + across * sine, spinRight,
           spinAlong * cosine + spinUp * sine,
           spinUp * cosine - spinAlong * sine)
+
+
+def _sentBy(cue: Cue, contact: Contact, ball: Ball, aimX: float,
+            aimY: float, speed: float, radius: float, rise: float) -> Ball:
+  """Returns 'ball', of 'radius', sent off along 'aimX', 'aimY' as
+  'Cue.sent' has it, by a stroke whose 'contact' with 'cue' at the point
+  struck has been followed ('_contactOf', or its kernel's twin,
+  '_stance_kernels.blowRun')."""
+  stroke, level = _leaned(contact, rise), _leaned(contact, 0.0)
+  turnX, turnY = _turnOf(stroke, rise)
+  return cue._played(ball, aimX * turnX - aimY * turnY,
+                     aimX * turnY + aimY * turnX,
+                     speed / math.hypot(level[0], level[1]), stroke,
+                     radius)
 
 
 def _turnOf(stroke: Stroke, rise: float) -> tuple[float, float]:

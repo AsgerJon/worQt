@@ -51,6 +51,9 @@ class Cloth(NamedTuple):
   A ball moved in pieces ends as one moved at once wherever the pieces
   are cut, on a roll's end or a hair before it too ('phaseEnded').
   The cloth knows no cushions and no other balls; 'Motion' adds them.
+  '_stroke_kernels' has these phases a second time, compiled, for the
+  strokes the computer opponent plays in its head: a change to a law
+  here is a change there, and 'test_stroke_lanes' fails until it is.
 
   A cloth without friction, or with no 'gravity', slows nothing: its
   phases never end. With 'spinStop' nought the spin in place has no
@@ -78,7 +81,11 @@ class Cloth(NamedTuple):
 
   def phaseOf(self, ball: Ball, radius: float) -> str:
     """The 'phaseOf' method returns what 'ball' is doing: 'sliding',
-    'rolling', 'spinning' in place or 'still'."""
+    'rolling', 'spinning' in place or 'still'; or 'flying', off the bed or
+    on its way up or down, however it moves along it: only the stepped
+    table has a ball do that ('SteppedMotion')."""
+    if ball.z != 0.0 or ball.vz != 0.0:
+      return 'flying'
     if math.hypot(*self.slipOf(ball, radius)) > STILL_SPEED:
       return 'sliding'
     if math.hypot(ball.vx, ball.vy) > STILL_SPEED:
@@ -109,7 +116,12 @@ class Cloth(NamedTuple):
   def phaseTime(self, ball: Ball, phase: str, radius: float) -> float:
     """The 'phaseTime' method returns how long 'ball' stays in 'phase':
     sliding until its slip is gone, rolling until it rests, spinning in
-    place until its side spin dies; still, for ever."""
+    place until its side spin dies; still, for ever. A ball 'flying' is
+    not the cloth's to move, and raises: the game's own engine knows no
+    height."""
+    if phase == 'flying':
+      raise ValueError('%s is off the bed, %.3f mm up: only the stepped '
+                       'table moves a ball there' % (ball.name, ball.z))
     if phase == 'sliding' and self.sliding * self.gravity > 0.0:
       slip = math.hypot(*self.slipOf(ball, radius))
       return 2.0 * slip / (7.0 * self.sliding * self.gravity)

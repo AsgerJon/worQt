@@ -6,6 +6,7 @@ predictions it is taught by.
 #  Copyright (c) 2026 Asger Jon Vistisen
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING
 
 import torch
@@ -99,13 +100,19 @@ class Inquiry:
     loss, 'steps' steps of 'rate', and returns the loss before and
     after. 'told', if handed, is called every step with the step and
     its loss, to show how it goes. The table kept is the best one met,
-    not the last."""
+    not the last. A loss that is no number raises, the best table met so
+    far kept: every step after it would be lost."""
     physics = self.__inquiry_physics__
     teacher = torch.optim.Adam(physics.parameters(), rate)
     first, least, best = None, None, None
     for step in range(steps + 1):
       loss = self.loss()
       now = loss.item()
+      if not math.isfinite(now):
+        if best is not None:
+          physics.load_state_dict(best)
+        raise ArithmeticError('the loss is no number at step %d of %d'
+                              % (step, steps))
       first = now if first is None else first
       if least is None or now < least:
         least = now

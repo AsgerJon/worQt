@@ -31,6 +31,10 @@ RED_PACES = (1500.0, 2500.0)
 THICKS = (0.4375, 0.1875, 0.6875, 0.0625, 0.3125, 0.5625, 0.8125, 0.9375)
 THICK_STROKES = ((2500.0, 0.42), (2500.0, 0.0), (1500.0, 0.42),
                  (3500.0, 0.0))
+#  Those thicknesses, on either side, in order: what lies next to a hit
+#  here is a little thicker or thinner.
+_IN_ORDER = tuple(sorted(sign * thick for thick in THICKS
+                         for sign in (-1.0, 1.0)))
 #  The thinnest cut a player would choose, as the cosine of the angle
 #  between red's way and the white's.
 THINNEST = 0.2
@@ -104,7 +108,7 @@ class KegleIdeas:
                                name, sign * thick, 'rolling' if top > 0.2
                                else 'stopped'))
             made.cell = (('thick', name, pace, top),
-                         int(round(sign * thick * 16.0)))
+                         _IN_ORDER.index(sign * thick))
             out.append(made)
     return out
 

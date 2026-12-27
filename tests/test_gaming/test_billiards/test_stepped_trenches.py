@@ -5,7 +5,8 @@ very shot that table plays when it is struck, every sample of it on
 them, ball 1's to the first thing it touches, then ball 2's and ball
 1's on from there, each ending at the cushion, the ball or the place
 where the shot has it; a soft shot on open cloth stops where the shot
-does; a ball touching a cushion or another ball as the shot begins ends
+does; a ball going over a cushion has its way end there, off the table;
+a ball touching a cushion or another ball as the shot begins ends
 at once aimed into it, and runs on aimed away; a stroke of no speed
 goes nowhere; the other balls are taken as lying still; as few points
 as the way needs, a roll two; and the same trenches come from another
@@ -24,7 +25,7 @@ import time
 import numpy
 
 from worQt.gaming.billiards import Ball, CaromTable, Cue, Recording
-from worQt.gaming.billiards import ShotWorker, SteppedMotion
+from worQt.gaming.billiards import STILL, ShotWorker, SteppedMotion
 from worQt.gaming.billiards import SteppedRecorder, SteppedTrenches, Trench
 
 from . import BilliardsTest
@@ -154,7 +155,7 @@ class TestSteppedTrenches(BilliardsTest):
     few points its whole way; struck with side and the butt up it bends,
     and needs more; a stroke of no speed goes nowhere."""
     balls = (Ball('white', 700.0, 500.0), Ball('red', 200.0, 2600.0))
-    shot = asked(0.0, 1.0, 700.0)
+    shot = asked(0.0, 1.0, 300.0)
     trench, = shot.trenchesOf(balls)
     self.assertRuns(trench, played(shot, balls), -1.0)
     self.assertEqual(trench.end, 'stop')
@@ -166,6 +167,22 @@ class TestSteppedTrenches(BilliardsTest):
                               *bent.points[len(bent.points) // 2]), 1.0)
     still, = asked(0.0, 1.0, 0.0).trenchesOf(balls)
     self.assertEqual((still.end, still.distance()), ('stop', 0.0))
+
+  def test_off_the_table(self) -> None:
+    """The way of a ball that goes over a cushion ends 'off', where its
+    middle goes past the cushion's cloth, 50 mm behind the nose, whichever
+    sample comes next."""
+    shot = asked(1.0, 0.0, 1000.0)
+    for away in (100.0, 100.0 + 3000.0 / 250.0 * 0.5):
+      thrown = Ball('white', away, 700.0, STILL, -3000.0, 0.0, 0.0, 0.0, 0.0,
+                    False, 60.0)
+      recording = SteppedRecorder(MOTION, 250.0).recorded((thrown,))
+      trench = shot._trenchOf('white', recording.names, numpy.concatenate(
+        recording.parts), recording.touches, -1)
+      self.assertEqual((trench.name, trench.end, trench.met),
+                       ('white', 'off', ''))
+      self.assertEqual(trench.startPlace(), (away, 700.0))
+      self.assertLess(math.dist(trench.endPlace(), (-50.0, 700.0)), NEAR)
 
   def test_touching_at_the_start(self) -> None:
     """Lying against a cushion or a ball, ball 1 ends at once aimed into

@@ -19,6 +19,12 @@ if TYPE_CHECKING:  # pragma: no cover, no mutate
 
 #  Where the billiards' sounds are made.
 BANK = 'worQt.gaming.billiards._sounds:takes'
+#  Where a ball's height and its speed up are in its state ('STATE'), the
+#  pull of the earth, mm/s a second, and the share of a sample a moment
+#  is taken to be past where rounding left it short.
+_HEIGHT, _RISE = 12, 13
+_FALL = 9810.0
+_DUE = 1e-6
 
 
 class BilliardsSounds(BaseObject):
@@ -30,10 +36,12 @@ class BilliardsSounds(BaseObject):
   each ball into a cushion as the shot shown passes them, louder the
   faster they meet, a few at most at once; a pin's own note as a ball
   knocks it and, softer, once a shot, as it comes down onto the cloth
-  (keglebillard); a fizz as a pin goes off the table; a fanfare for a
-  point; and, while a shot is played fast ('fastForward'), a wind up, a
-  whirr over and over, and a wind down. 'enabled' turns it all on and
-  off.
+  (keglebillard); a fizz as a pin goes off the table; a thump as a ball
+  comes down on the cloth after a hop, and a knock as one that left the
+  table strikes the floor ('dropped'), the louder the harder; a fanfare
+  for a point; and, while a shot is played fast ('fastForward'), a wind
+  up, a whirr over and over, and a wind down. 'enabled' turns it all on
+  and off.
   """
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
@@ -47,6 +55,11 @@ class BilliardsSounds(BaseObject):
   __landed_height__ = 30.0  # mm over the cloth a fallen pin's middle is down
   __landed_volume__ = 0.45  # how loud a pin falling onto the cloth rings
   __fizzle_volume__ = 0.75  # how loud a pin evaporating fizzes
+  #  Two choices: the least hop of a ball whose landing is heard, in mm,
+  #  one lower not being seen; and how fast, in mm/s, one comes down
+  #  that lands as loud as any, from a height of some 320 mm.
+  __least_hop__ = 2.0
+  __hard_landing__ = 2500.0
 
   #  Private Variables
   __sound_player__: SoundPlayer | None = None
@@ -110,6 +123,11 @@ class BilliardsSounds(BaseObject):
     sounds, 0 to 1."""
     return min(1.0, 0.12 + 0.88 * speed / self.__loud_speed__)
 
+  def landingVolume(self, speed: float) -> float:
+    """The 'landingVolume' method returns how loud a ball coming down
+    at 'speed' mm/s sounds, 0 to 1."""
+    return min(1.0, 0.05 + 0.95 * speed / self.__hard_landing__)
+
   def struck(self, speed: float) -> None:
     """The 'struck' method plays the cue's tock for a cue ball sent at
     'speed' mm/s."""
@@ -129,7 +147,8 @@ class BilliardsSounds(BaseObject):
     knocks it, a foul (the user), and as a pin credited to red comes
     down; happy as red meets its second white, 'rødt' (the user); and
     a ball dropping into a pocket, a white neutral, red sad (the user);
-    a few at most."""
+    and a thump for a ball landing on the cloth ('_thumps'); a few at
+    most."""
     played = 0
     opening = True if start == 0.0 and end > 0.0 else False
     for index, (time, touch) in enumerate(recording.touches):
@@ -161,7 +180,15 @@ class BilliardsSounds(BaseObject):
       else:
         continue
       played += 1
+    played += self._thumps(recording, start, end,
+                           self.__most_at_once__ - played)
     self._landings(recording, start, end, self.__most_at_once__ - played)
+
+  def dropped(self, speed: float) -> None:
+    """The 'dropped' method plays the knock of a ball that left the table
+    striking the floor, or the woodwork on its way there, at 'speed'
+    mm/s ('Descent.landingsIn')."""
+    self._play('floor', self.landingVolume(speed))
 
   def fastForward(self, fast: bool) -> None:
     """The 'fastForward' method winds up and whirrs while a shot is
@@ -184,6 +211,27 @@ class BilliardsSounds(BaseObject):
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   #  PRIVATE METHODS  # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+
+  def _thumps(self, recording: Recording, start: float, end: float,
+              room: int) -> int:
+    """Plays the thump of each ball of 'recording' landing on the cloth
+    after 'start' and by 'end', found in the samples: in the air in one,
+    and falling so that it is down by the next, though it may be up
+    again there, the slate sending it back sooner than a sample takes;
+    the louder the faster it came down; 'room' at most; returns how
+    many. One that fell from no height to be seen, '__least_hop__', makes
+    none."""
+    first, last = (int(math.floor(time * recording.rate + _DUE))
+                   for time in (start, end))
+    rows, every = recording.statesOf(first, last), 1.0 / recording.rate
+    high, rise = rows[:, :, _HEIGHT], rows[:, :, _RISE]
+    due = high + every * (rise - 0.5 * _FALL * every)
+    speeds = -rise[(high > 0.0) & (due <= 0.0)]
+    least = math.sqrt(2.0 * _FALL * self.__least_hop__)
+    heard = speeds[speeds >= least][:max(room, 0)].tolist()
+    for speed in heard:
+      self._play('landing', self.landingVolume(speed))
+    return len(heard)
 
   def _landings(self, recording: Recording, start: float, end: float,
                 room: int) -> None:

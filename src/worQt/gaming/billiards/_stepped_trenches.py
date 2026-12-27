@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 import numpy
 
-from ._carom_table import Ball
+from ._carom_table import Ball, isParked
 from ._recorder import Recording
 from ._stepped_recorder import SteppedRecorder
 from ._trenches import Trench
@@ -56,7 +56,8 @@ class SteppedTrenches:
   'Trench': ball 1's way to the first cushion or ball it touches, or to
   its rest; if that is a ball, that ball's way on from the hit, and, if
   it goes on at all, ball 1's, each to the next cushion or ball or its
-  rest. But where 'Trenches' reckons with the cloth alone, the two
+  rest, or to where it goes off the table, over a cushion it does not
+  touch. But where 'Trenches' reckons with the cloth alone, the two
   parting as frictionless balls, here the shot itself is played, as it
   will be when struck, and its ways are cut where the balls first touch:
   the throw and the spin handed on in the hit are in them.
@@ -196,6 +197,8 @@ class SteppedTrenches:
                     'stop')
     until, touch = touches[index]
     high = int(math.floor(until * _RATE + _AT))
+    if touch.kind == 'off' and isParked(*rows[high, :2]):
+      high -= 1
     points = [start, *rows[low:high + 1, :2].tolist()]
     if high >= low:
       x, y, vx, vy = rows[high, (0, 1, 6, 7)].tolist()

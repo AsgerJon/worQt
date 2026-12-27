@@ -14,17 +14,26 @@ from typing import TYPE_CHECKING
 import torch
 
 from ._doubts import openQuestions, shotQuestions, taughtTables
+from ._exams import exams
 from ._inquiry import Inquiry
 from ._physics import Physics
 from ._predictions import predictions, setAside
 from ._rules import hardRules
 from ._shots import clubShots
+from ._walls import wallShares
 
 if TYPE_CHECKING:  # pragma: no cover, no mutate
   from typing import Callable
 
+  from ._prediction import Prediction
+
 #  Where the rounds are kept: what each found, and the table as taught.
 KEPT = Path('previews') / 'billiards-research'
+#  What a step of the teaching by all the predictions takes on one core,
+#  and what the search of the rules and the exams take together, in
+#  seconds, as last measured: to say how long a round will be.
+_STEP_TAKES = 1.8
+_ROUND_TAKES = 90.0
 
 
 def researchRounds(last: int = 3, steps: int = 400, first: int = 0,
@@ -34,18 +43,21 @@ def researchRounds(last: int = 3, steps: int = 400, first: int = 0,
   in the predictions of its number ('predictions'), teaches the table
   'steps' steps by all the predictions so far, looks for a breach of
   every hard rule, and tells, through 'say', how it goes while it
-  goes and what each prediction came to. Begun past round nought, it
-  goes on from the table the round before kept. What a round found is
-  added to 'rounds.md' in 'KEPT', and the table as taught is kept
-  there too. Returns the table. It runs on one processor thread: its
-  numbers are a few to a few dozen at a time, which a graphics card
-  is slower at."""
+  goes, what each prediction came to, what the table shows of what it is
+  only looked at by ('setAside', 'exams') and how much of what each net
+  says lies at a wall ('wallShares'). Begun past round nought, it goes on
+  from the table the round before kept; one kept of laws of another shape
+  raises. What a round found is added to 'rounds.md' in 'KEPT', and the
+  table as taught is kept there too. Returns the table. It runs on one
+  processor thread: its numbers are a few to a few dozen at a time, which
+  a graphics card is slower at."""
   torch.set_num_threads(1)
   torch.manual_seed(20261225)
   physics = Physics()
   KEPT.mkdir(parents=True, exist_ok=True)
   if first > 0:
-    physics.load_state_dict(torch.load(KEPT / ('round-%d.pt' % (first - 1))))
+    physics.load_state_dict(_tableFrom(
+      KEPT / ('round-%d.pt' % (first - 1))))
   say('The learned table: %d numbers. Hard rules: %d.' % (
     physics.size(), len(hardRules())))
   for number in range(first, last + 1):
@@ -57,14 +69,29 @@ def researchRounds(last: int = 3, steps: int = 400, first: int = 0,
   return physics
 
 
+def _tableFrom(path: Path) -> dict:
+  """Returns the numbers of the table kept at 'path' ('state_dict'), as a
+  table of today's laws reads them; raises where it was taught when the
+  laws had other numbers: it must be taught anew."""
+  kept = torch.load(path)
+  try:
+    Physics().load_state_dict(kept)
+  except RuntimeError as unlike:
+    raise ValueError(
+      'the table kept in %s was taught when its laws had other numbers and '
+      'cannot be read any more: move it away and run the rounds that make '
+      'it again' % path) from unlike
+  return kept
+
+
 def _round(inquiry: Inquiry, number: int, steps: int,
            say: Callable) -> str:
   """Runs round 'number': teaches the table of 'inquiry' 'steps' steps,
   saying how it goes, proves the rules, and returns what the round
   found, as it is kept."""
   count = len(inquiry.predictions())
-  say('ROUND %d: %d predictions, %d steps (about %.0f min on one core)'
-      % (number, count, steps, steps * 0.5 / 60.0 + 0.5))
+  say('ROUND %d: %d predictions, %d steps (up to %.0f min on one core)'
+      % (number, count, steps, (steps * _STEP_TAKES + _ROUND_TAKES) / 60.0))
   began = time.perf_counter()
   before = inquiry.fares()
 
@@ -84,24 +111,13 @@ def _round(inquiry: Inquiry, number: int, steps: int,
       first, least, sum(row['held'] for row in before), count,
       sum(row['held'] for row in after)), '']
   for was, row in zip(before, after):
-    shown = ', '.join('%.3g' % value for value in row['measured'][:6])
-    more = ' ...' if len(row['measured']) > 6 else ''
-    band = '%.3g to %.3g' % (row['low'][0], row['high'][0])
-    lines.append('- %s **%s** (%s): loss %.4g -> %.4g; now %s%s; band %s'
-                 % ('holds' if row['held'] else 'MISSES', row['name'],
-                    row['source'], was['loss'], row['loss'], shown, more,
-                    band))
+    lines.append('- %s **%s** (%s): loss %.4g -> %.4g; now %s' % (
+      'holds' if row['held'] else 'MISSES', row['name'], row['source'],
+      was['loss'], row['loss'],
+      _shown(row['measured'], row['low'], row['high'])))
   physics = inquiry.physics()
-  with torch.no_grad():
-    for each in setAside():
-      told = each.measured(physics)
-      low, high = each.band()
-      lines.append('- set aside, not taught: **%s** (%s): %s; now %.3g '
-                   'to %.3g; band %.3g to %.3g' % (
-                     each.name(), each.source(),
-                     'would hold' if each.heldOf(told) else 'would miss',
-                     float(told.min()), float(told.max()), low[0],
-                     high[0]))
+  lines.extend(_lookedAt('set aside, not taught', setAside(), physics))
+  lines.extend(_lookedAt('an exam, never taught', exams(), physics))
   lines.append('')
   broken = [name for name, _, _, holds in proofs if not holds]
   lines.append('Hard rules: %d of %d hold%s.' % (
@@ -110,14 +126,51 @@ def _round(inquiry: Inquiry, number: int, steps: int,
   with torch.no_grad():
     slow, fast = (float(value) for value in physics.collision.gripOf(
       torch.tensor((0.3, 3.0))))
-  lines.append("The laws' own numbers: the nose's grip up and down %.3f, "
-               'along the cushion %.3f; the grip between balls %.3f at a '
-               'slip of 0.3 m/s, %.3f at 3.' % (
-                 float(physics.cushion.upGrip()),
-                 float(physics.cushion.alongGrip()), slow, fast))
+    lines.append("The laws' own numbers: the nose's grip up and down %.3f, "
+                 'along the cushion %.3f; the grip between balls %.3f at '
+                 'a slip of 0.3 m/s, %.3f at 3; their spring %.2f times as '
+                 'stiff as the plain one.' % (
+                   float(physics.cushion.upGrip()),
+                   float(physics.cushion.alongGrip()), slow, fast,
+                   float(physics.collision.springTimes())))
+  walls = '; '.join('%s %.0f %%' % (name, 100.0 * share)
+                    for name, share in wallShares(physics).items())
+  lines.append('How much of what each net is asked in play it answers '
+               'within 2 per cent of a wall it may not pass: %s.' % walls)
   told = '\n'.join(lines) + '\n'
   say(told)
   return told
+
+
+def _lookedAt(word: str, asked: tuple[Prediction, ...],
+              physics: Physics) -> list[str]:
+  """Returns a line to each of the predictions 'asked' that the table
+  'physics' is only looked at by: what they are, a 'word' for it, whether
+  the table shows it, the numbers, and what it is about in plain
+  words."""
+  lines = []
+  with torch.no_grad():
+    for each in asked:
+      told = each.measured(physics)
+      lines.append('- %s: %s **%s** (%s): %s. %s' % (
+        word, 'the table shows' if each.heldOf(told)
+        else 'the table DOES NOT SHOW', each.name(), each.source(),
+        _shown(tuple(told.tolist()), *each.band()), each.statement()))
+  return lines
+
+
+def _shown(measured: tuple, low: tuple, high: tuple) -> str:
+  """Returns numbers 'measured' in words, each with the band it was to lie
+  in, from 'low' to 'high'; of many, how many lie outside, the least and
+  the most of them all, and the bands' outermost edges."""
+  if len(measured) <= 6:
+    return ', '.join('%.3g (%.3g to %.3g)' % each
+                     for each in zip(measured, low, high))
+  inside = sum(a <= value <= b
+               for value, a, b in zip(measured, low, high))
+  return '%d numbers, %d outside; %.3g to %.3g (%.3g to %.3g)' % (
+    len(measured), len(measured) - inside, min(measured), max(measured),
+    min(low), max(high))
 
 
 def researchQuestions(count: int = 5, steps: int = 400, last: int = 3,
@@ -129,16 +182,18 @@ def researchQuestions(count: int = 5, steps: int = 400, last: int = 3,
   laws where none is kept. The balls at a cushion those that learned
   everything disagree most about are told through 'say', widest
   first, and added to 'rounds.md' in 'KEPT': the next things to ask
-  the user, or to measure. The tables that learned everything are
+  the user, or to measure. A table kept of other laws than today's
+  raises. The tables that learned everything are
   kept there too, 'doubt-N-K.pt' for the Kth of round N, so that what
   would tell them apart can be looked for without teaching them
   again. Returns the questions."""
   torch.set_num_threads(1)
   began = time.perf_counter()
   kept = KEPT / ('round-%d.pt' % last)
-  start = torch.load(kept) if kept.exists() else None
+  start = _tableFrom(kept) if kept.exists() else None
   say('Teaching %d tables from different starts, %d steps each (up to '
-      '%.0f min on one core)' % (count, steps, count * steps * 1.8 / 60.0))
+      '%.0f min on one core)' % (count, steps,
+                                 count * steps * _STEP_TAKES / 60.0))
   tables = taughtTables(count, steps, last, lambda words: say(
     '%s  %.0f s' % (words, time.perf_counter() - began)), start)
   lines = ['', '## Open questions after round %d (%s): %d tables that '
@@ -175,12 +230,13 @@ def researchShots(last: int = 5, most: int = 8,
   'clubShots', and the 'most' shots that tell them apart best
   ('shotQuestions') are told through 'say', the worthiest first, and
   added to 'rounds.md'. Returns them. Without tables kept for that
-  round it raises: 'researchQuestions' teaches and keeps them."""
+  round it raises, 'researchQuestions' teaches and keeps them; and so do
+  tables kept of other laws than today's."""
   torch.set_num_threads(1)
   tables = []
   for path in sorted(KEPT.glob('doubt-%d-*.pt' % last)):
     physics = Physics()
-    physics.load_state_dict(torch.load(path))
+    physics.load_state_dict(_tableFrom(path))
     tables.append(physics)
   if len(tables) < 2:
     raise FileNotFoundError('no two tables kept for round %d in %s'

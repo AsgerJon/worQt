@@ -1,28 +1,21 @@
 """
 The tool that writes the stepped table's data file from a table of the
-research ('worQt.billiards_physics'), which keeps what it was taught in
-'round-N.pt'. It alone needs torch and the research; the game reads the
-file. Run from the repo's root whenever the research has taught a
+research ('worQt.billiards_physics'), which keeps what it was taught in a
+file of its own. It alone needs torch and the research; the game reads the
+data file. Run from the repo's root whenever the research has taught a
 better table:
 
   PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src python -m \
-    worQt.gaming.billiards._stepped_writer TABLE.pt [plain] [FILE]
+    worQt.gaming.billiards._stepped_writer TABLE [FILE]
 
-'TABLE.pt' is the table kept, 'previews/billiards-research/round-6.pt'
-say; 'plain' as the second word puts its cloth back to the plain laws,
-the cloth nets' numbers at nought; 'FILE' is where it is written, the
-game's own 'stepped_table.json' if not given. The file in the package
-was written with
+'TABLE' is the file the table is kept in, 'round-6.pt' say, or 'untaught'
+for the table as nothing has taught it; 'FILE' is where the data is
+written, a '.json' file, the game's own 'stepped_table.json' if not given.
 
-  ... _stepped_writer previews/billiards-research/round-6.pt plain
-
-as the cloth round 6 was taught is false: a stun ball slides three
-times too far on it (2026-12-26). Once a table is taught with a cloth
-that holds, leave 'plain' out.
-
-Nothing is written that the kernels would play otherwise than the
-research does ('heldTo'): where its laws have changed and '_stepped' has
-not followed them, the file there was stays as it was.
+A table kept before its laws were changed does not load: it has to be
+taught anew. And nothing is written that the kernels would play otherwise
+than the research does ('heldTo'): where its laws have changed and
+'_stepped' has not followed them, the file there was stays as it was.
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen
@@ -36,20 +29,25 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ._carom_table import STILL, Ball, CaromTable
+from ._carom_table import STILL, Ball, CaromTable, isParked
+from ._recorder import _rowsOf
 from ._stepped_data import FORM, LAWS, MEASURES, STEPPED_FILE
 from ._stepped_data import SteppedData
 
 if TYPE_CHECKING:  # pragma: no cover, no mutate
+  import numpy
+
   from worQt.billiards_physics import Physics
 
 #  How near the kernels and the research must come out on the tables a
 #  data file is tried on, in mm, mm/s and rad/s, and how long those are
 #  played, in seconds: choices. Where the laws are the same the two come
-#  out ten thousand times nearer (2026-12-26); where one was changed to
-#  try it, mm apart.
+#  out a thousand times nearer (2026-12-27); where one was changed to try
+#  it, mm apart.
 _NEAR = 1e-6
 _TRIED = 0.08
+#  The word for a table as nothing has taught it, in a file's place.
+UNTAUGHT = 'untaught'
 #  The hits they are tried on: how fast each comes, in mm/s, how far off
 #  straight on, in radians, what it rolls, as a share of rolling freely,
 #  and its spin about the upright, as a share of that too. Choices: soft
@@ -57,21 +55,23 @@ _TRIED = 0.08
 _HITS = ((6000.0, 0.0, 0.0, 0.0), (4000.0, 0.0, 1.0, 0.0),
          (1500.0, 0.6, 1.0, 0.8), (3000.0, -0.9, -0.8, -0.6),
          (400.0, 0.3, 1.0, -1.0), (8000.0, -0.2, 1.6, 0.5))
+#  The heights they are tried at besides, in mm, and how fast the ball
+#  rises there, in mm/s: one that lands before it is at the cushion or the
+#  ball, one that meets it in the air, one that comes down on it, one that
+#  goes over the cushion. Choices.
+_FLIGHTS = ((0.3, -600.0), (6.0, 100.0), (45.0, -900.0), (40.0, 900.0))
 
 
-def taughtTable(kept: str | Path, plainCloth: bool) -> Physics:
+def taughtTable(kept: str | Path) -> Physics:
   """The 'taughtTable' function returns the research's table with the
-  numbers kept in the file 'kept'; with 'plainCloth' its cloth is the
-  plain laws', every number of the cloth's nets nought."""
+  numbers kept in the file 'kept', or, for 'UNTAUGHT', as nothing has
+  taught it."""
   import torch
 
   from worQt.billiards_physics import Physics
   physics = Physics()
-  physics.load_state_dict(torch.load(Path(kept)))
-  if plainCloth:
-    with torch.no_grad():
-      for each in physics.cloth.parameters():
-        each.zero_()
+  if str(kept) != UNTAUGHT:
+    physics.load_state_dict(torch.load(Path(kept)))
   return physics
 
 
@@ -120,31 +120,70 @@ def writtenTable(physics: Physics, made: str,
 def heldTo(physics: Physics, data: SteppedData) -> None:
   """The 'heldTo' function raises unless the kernels, by the numbers of
   'data', play as the research's table 'physics' does, both in float64:
-  balls through every cushion and through each other ('triedTables'), to
-  '_NEAR' after '_TRIED' seconds. The names of what is learned do not
-  tell a law that has changed; how the balls come out does."""
-  import numpy
-  import torch
-
-  from ._stepped_tables import SteppedTables
-  tables = triedTables()
-  run = SteppedTables(data, tables, _TRIED, True, 0.0, 0, 0.0)
-  while not run.over():
-    run.run()
-  scales = numpy.array([1000.0] * 4 + [1.0] * 3)
-  rows = numpy.array([_rowsOf(balls) for balls in tables]) / scales
-  with torch.no_grad():
-    theirs = copy.deepcopy(physics).double().played(
-      torch.tensor(rows), _TRIED).numpy()[:, :, :7] * scales
-  mine = numpy.array([_rowsOf(run.balls(k)) for k in range(len(tables))])
-  parted = numpy.abs(mine - theirs).max((1, 2))
-  if not (parted < _NEAR).all():
+  balls through every cushion and through each other, on the bed
+  ('triedTables') and in the air ('triedFlights'), to '_NEAR' after
+  '_TRIED' seconds. The names of what is learned do not tell a law that
+  has changed; how the balls come out does."""
+  parted = []
+  for tables in (triedTables(), triedFlights()):
+    mine, theirs = bothPlayed(physics, data, tables, _TRIED)
+    parted.extend(abs(mine - theirs).max((1, 2)).tolist())
+  if not all(each < _NEAR for each in parted):
     raise ValueError(
       'the kernels do not play this table as the research does: after '
       '%.2f s the balls are up to %.3g mm, mm/s or rad/s apart, table '
       "for table %s; have '_stepped' follow the research first"
-      % (_TRIED, parted.max(), ' '.join('%.1g' % each
-                                        for each in parted)))
+      % (_TRIED, max(parted), ' '.join('%.1g' % each for each in parted)))
+
+
+def bothPlayed(physics: Physics, data: SteppedData, tables: tuple,
+               seconds: float) -> tuple[numpy.ndarray, numpy.ndarray]:
+  """The 'bothPlayed' function returns the balls of 'tables' 'seconds'
+  later as the kernels have them by the numbers of 'data', no ball put to
+  rest, and as the research's table 'physics' does in float64: each tables
+  by balls by nine numbers, where it is, its speed, its spin, its height
+  and its speed up, in mm, mm/s and rad/s. A ball off the table is told
+  where it lies aside by both."""
+  import numpy
+  import torch
+
+  from worQt.billiards_physics import offOf
+
+  from ._stepped_tables import _SCALES, _TOLD, SteppedTables
+  run = SteppedTables(data, tables, seconds, True, 0.0, 0, 0.0)
+  while not run.over():
+    run.run()
+  mine = numpy.array([_rowsOf(run.balls(k)) for k in range(len(tables))])
+  rows = numpy.array([_rowsOf(balls) for balls in tables])[:, :, _TOLD]
+  #  What the research makes of plain numbers alone, a ball's reach where
+  #  another is off the table, is of torch's own kind, and half as fine.
+  kind = torch.get_default_dtype()
+  torch.set_default_dtype(torch.float64)
+  try:
+    with torch.no_grad():
+      after = copy.deepcopy(physics).double().played(
+        torch.tensor(rows / _SCALES), seconds)
+  finally:
+    torch.set_default_dtype(kind)
+  theirs, mine = after.numpy() * _SCALES, mine[:, :, _TOLD]
+  gone = offOf(after).numpy() & isParked(mine[:, :, 0], mine[:, :, 1])
+  theirs[gone, 0:2] = mine[gone, 0:2]
+  return mine, theirs
+
+
+def triedFlights() -> tuple[tuple[Ball, ...], ...]:
+  """The 'triedFlights' function returns the tables of 'triedTables' with
+  the ball sent off the bed, each at a height of '_FLIGHTS' in turn, and
+  one more: a ball dropped beside two lying still."""
+  tables = []
+  for k, (white, *others) in enumerate(triedTables()):
+    high, rising = _FLIGHTS[(k // 2) % len(_FLIGHTS)]
+    tables.append((Ball(
+      white.name, white.x, white.y, white.turn, white.vx, white.vy, white.wx,
+      white.wy, white.wz, False, high, rising), *others))
+  dropped = Ball('white', 700.0, 1400.0, STILL, 0.0, 0.0, 0.0, 0.0, 0.0,
+                 False, 5.0)
+  return (*tables, (dropped, *tables[0][1:]))
 
 
 def triedTables() -> tuple[tuple[Ball, ...], ...]:
@@ -181,13 +220,6 @@ def _sent(place: tuple[float, float], way: float, hit: tuple) -> Ball:
               -roll * spin * dy, roll * spin * dx, side * spin)
 
 
-def _rowsOf(balls: tuple[Ball, ...]) -> list:
-  """Returns the seven numbers each of 'balls' is told by but for its
-  turn, in mm, mm/s and rad/s."""
-  return [[ball.x, ball.y, ball.vx, ball.vy, ball.wx, ball.wy, ball.wz]
-          for ball in balls]
-
-
 def _layersOf(learned: dict, stem: str) -> list:
   """Takes the net whose numbers' names begin with 'stem' out of
   'learned' and returns its layers, in order, as the data file holds
@@ -210,16 +242,16 @@ def main(*words: str) -> int:
     print(__doc__)
     return 2
   kept = left.pop(0)
-  plain = left[:1] == ['plain']
-  if plain:
-    left.pop(0)
   if len(left) > 1:
     print(__doc__)
     return 2
-  made = '%s%s' % (Path(kept).name,
-                   ', its cloth put back to the plain laws' if plain
-                   else '')
-  data = writtenTable(taughtTable(kept, plain), made,
+  if left and Path(left[0]).suffix != '.json':
+    #  The word 'plain' stood in this place once (2026-12-26): taken for a
+    #  file, it would be written, and the game's own table stay as it was.
+    print("'%s' is no '.json' file to write the data to\n%s"
+          % (left[0], __doc__))
+    return 2
+  data = writtenTable(taughtTable(kept), Path(kept).name,
                       left[0] if left else None)
   print("'%s' written: %s, %d numbers learned" % (data.path, data.made,
                                                   data.size()))

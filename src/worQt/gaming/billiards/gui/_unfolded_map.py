@@ -81,7 +81,7 @@ class PaintUnfoldedMap(AbstractPaintOp):
     fans over them, and a shot playing only the balls anew."""
     widget = self.widget
     still = self._still()
-    key = (widget.balls, widget.cueName, widget.__map_kegler__)
+    key = widget.balls, widget.cueName
     kept = widget.__map_backdrop__
     if kept is not None and kept[0] is still and kept[1] == key:
       return kept[2]
@@ -97,10 +97,12 @@ class PaintUnfoldedMap(AbstractPaintOp):
 
   def _still(self, ) -> QPixmap:
     """Returns the copies and the diamonds painted once, for as long as
-    neither the map nor where it lies on the widget changes."""
+    neither the map, where it lies on the widget nor its cloth
+    changes."""
     widget = self.widget
     ratio = widget.devicePixelRatioF()
     key = (widget.unfolded, widget.width(), widget.height(), ratio,
+           str(widget.clothColor),
            widget.rectOf(*widget.unfolded.bounds()).getRect())
     kept = widget.__map_still__
     if kept is not None and kept[0] == key:
@@ -385,6 +387,7 @@ class UnfoldedMap(PaintedWidget):
   __fallback_paddings_color__ = Color(25, 26, 29)
   __fallback_cloth_color__ = Color(21, 147, 210)
   __fallback_copy_color__ = Color(14, 76, 110)
+  __copy_shade__ = 0.52  # of the cloth's own light, a copy's
   __fallback_line_color__ = Color(201, 180, 138)
   __fallback_rim_color__ = Color(229, 192, 123)
   __fallback_diamond_color__ = Color(240, 214, 150)
@@ -415,6 +418,7 @@ class UnfoldedMap(PaintedWidget):
   __map_room__: tuple | None = None
   __map_still__: tuple | None = None
   __map_backdrop__: tuple | None = None
+  __map_cloth__: Color | None = None
   __map_speed__: float = 3000.0
   __map_rise__: float = 0.0
   #  While dragging: the pointer's and the aim's angles as pressed.
@@ -515,11 +519,21 @@ class UnfoldedMap(PaintedWidget):
 
   @clothColor.GET
   def _getClothColor(self, ) -> Color:
-    return self.__fallback_cloth_color__
+    """The 'clothColor' getter returns the colour of the table itself:
+    its cloth's, as told ('setClothColor')."""
+    if self.__map_cloth__ is None:
+      return self.__fallback_cloth_color__
+    return self.__map_cloth__
 
   @copyColor.GET
   def _getCopyColor(self, ) -> Color:
-    return self.__fallback_copy_color__
+    """The 'copyColor' getter returns the colour of the table's copies,
+    its cloth's in the dark."""
+    cloth = self.clothColor
+    if str(cloth) == str(self.__fallback_cloth_color__):
+      return self.__fallback_copy_color__
+    return Color(*(round(self.__copy_shade__ * part) for part in (
+      cloth.red, cloth.green, cloth.blue)))
 
   @lineColor.GET
   def _getLineColor(self, ) -> Color:
@@ -783,24 +797,31 @@ class UnfoldedMap(PaintedWidget):
                   max(self.width() - 2.0 * _MARGIN, 1.0), room)
 
   def colorOf(self, name: str) -> Color:
-    """The 'colorOf' method returns the colour of the ball 'name': in
-    keglebillard the marked white, 'yellow', a pale grey to tell it from
-    the white."""
-    if self.__map_kegler__ and name == 'yellow':
-      return Color(207, 207, 207)
+    """The 'colorOf' method returns the colour the ball 'name' is drawn
+    in, as told ('setBallColors')."""
     return self.__ball_colors__.get(name, self.__fallback_arc_color__)
 
   def setBallColors(self, colours: dict) -> None:
     """The 'setBallColors' method draws the balls in 'colours', each
     by its name a 'Color' (the user: the balls' own colours to
     choose)."""
-    self.__ball_colors__ = {**self.__ball_colors__, **colours}
-    self.__map_backdrop__ = None
-    self._changed()
+    if any(str(colour) != str(self.colorOf(name))
+           for name, colour in colours.items()):
+      self.__ball_colors__ = {**self.__ball_colors__, **colours}
+      self.__map_backdrop__ = None
+      self._changed()
+
+  def setClothColor(self, colour: Color) -> None:
+    """The 'setClothColor' method draws the table in 'colour', the cloth
+    of the one played at, and its copies darker."""
+    if str(colour) != str(self.clothColor):
+      self.__map_cloth__ = colour
+      self.__map_backdrop__ = None
+      self._changed()
 
   def setKegler(self, kegler: bool) -> None:
-    """The 'setKegler' method draws keglebillard's balls, the marked
-    white pale grey, or three-cushion's."""
+    """The 'setKegler' method has the map speak of keglebillard's balls,
+    'yellow' the marked white, or of three-cushion's."""
     self.__map_kegler__ = True if kegler else False
     self._changed()
 

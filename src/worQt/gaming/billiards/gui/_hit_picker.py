@@ -230,9 +230,11 @@ class HitPicker(PaintedWidget):
 
   @ballColor.SET
   def _setBallColor(self, color: Color) -> None:
-    """The 'ballColor' setter paints the face 'color'."""
-    self.__hit_color__ = color
-    self.update()
+    """The 'ballColor' setter paints the face 'color', if it is not
+    already."""
+    if str(color) != str(self.ballColor):
+      self.__hit_color__ = color
+      self.update()
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   #  PySide6 API  # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #

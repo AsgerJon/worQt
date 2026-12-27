@@ -24,9 +24,11 @@ from worktoy.desc import AttriBox, Field
 from worktoy.dispatch import overload
 
 from ....widgets import WidgetMixin
-from .. import Ball, BallDesign, CaromTable, KeglePin, KegleTable, Turn
+from .. import Ball, BallDesign, CaromTable, KeglePin, KegleTable
+from .. import GAMES, Livery, Turn
 from .. import latheMesh
 from .. import ribbonMesh, trenchMesh
+from .._carom_table import isParked
 from .._table_shapes import APRON_DEPTH, APRON_INSET, RAIL_DEPTH
 from .._table_shapes import CUE_BUTT, CUE_FERRULE, CUE_SHAFT, CUE_TIP
 from .._ball_design import TWIST
@@ -64,6 +66,8 @@ class TableView(QQuickWidget, WidgetMixin):
   The scene is in mm with y up: the cloth's middle at the origin, its
   top at nought, the table's 'x' across and its 'y' along, the head end
   away. 'scenePlace' turns a place on the table into one in the scene.
+  A ball that went off the table is drawn falling and lying in the room
+  where 'setFallen' has it.
 
   A corner shows the table from straight above, the camera a dot on it;
   'setOverhead' shows the view from above filling the view instead, the
@@ -123,15 +127,19 @@ class TableView(QQuickWidget, WidgetMixin):
   __trail_lift__ = 0.5
   __trail_moved__ = 1.0  # mm a ball is off its start to have moved
   __ball_design__: BallDesign | None = None
+  __view_liveries__: dict | None = None
+  __mark_ball__: str = ''  # the ball the mark is a ghost of
 
   #  Private Variables
   __view_table__: CaromTable | None = None
   __view_balls__: tuple[Ball, ...] | None = None
+  __fallen_balls__: dict[str, Ball] | None = None
   __view_component__: QQmlComponent | None = None
   __view_shapes__: dict[str, Prism] | None = None
   __view_trails__: tuple | None = None
   __view_kegler__: bool = False
   __view_flinging__: bool = False
+  __aim_locked__: bool = False
   __view_words__: dict | None = None
   __walk_keys__: list | None = None
   __pin_rows__: list | None = None
@@ -408,6 +416,15 @@ class TableView(QQuickWidget, WidgetMixin):
     if root is not None:
       root.setProperty('flinging', self.__view_flinging__)
 
+  def setAimLocked(self, locked: bool) -> None:
+    """The 'setAimLocked' method keeps the camera from turning under the
+    mouse and a tap from choosing a ball, while it is not the player's
+    to aim; or lets them again."""
+    self.__aim_locked__ = True if locked else False
+    root = self.rootObject()
+    if root is not None:
+      root.setProperty('aimLocked', self.__aim_locked__)
+
   def setWords(self, book: Phrasebook) -> None:
     """The 'setWords' method has the scene say its own words, over the
     view, in 'book's language ('QML_WORDS'), and the walker walk by its
@@ -446,39 +463,32 @@ class TableView(QQuickWidget, WidgetMixin):
       self._pushKegler(root)
 
   def bodyOf(self, name: str) -> str:
-    """The 'bodyOf' method returns the colour of the ball 'name', as
-    the balls' design has it ('ballDesign'): in keglebillard the marked
-    white, 'yellow', is white (the user)."""
-    design = self.ballDesign()
-    if self.__view_kegler__ and name == 'yellow':
-      return design.bodyOf('white')
-    return design.bodyOf(name)
+    """The 'bodyOf' method returns the colour of the ball 'name' in the
+    game played, as its livery has it ('livery'): in keglebillard
+    'yellow' is the marked white."""
+    return self.livery().primaryOf(name)
 
   def ballDesign(self, ) -> BallDesign:
-    """The 'ballDesign' method returns how the balls look, their
-    colours and the marks that show how they turn: the Korean tours'
-    ball until told otherwise ('BallDesign')."""
+    """The 'ballDesign' method returns the marks that show how the balls
+    turn: the Korean tours' until told otherwise ('BallDesign')."""
     if self.__ball_design__ is None:
       return BallDesign()
     return self.__ball_design__
 
   def setBallDesign(self, design: BallDesign) -> None:
-    """The 'setBallDesign' method has the balls look as 'design' has
-    them (the user: marks of any kind, colour, size, shape and number,
-    and the balls' own colours to choose): the scene's balls, their
-    trails, halos and ghosts. In keglebillard the white stays without
-    marks and the marked white white: the marks are how they are told
-    apart."""
+    """The 'setBallDesign' method has the balls carry the marks of
+    'design' (the user: marks of any kind, size, shape and number). In
+    keglebillard the white stays without: the marks are how it and the
+    marked white are told apart."""
     self.__ball_design__ = design
     root = self.rootObject()
     if root is not None:
       self._pushDesign(root)
 
   def _pushDesign(self, root: object) -> None:
-    """Hands the scene the balls' design: how many marks a ball
-    shows, a mark's half length, half width and corner radius in mm,
-    how far each is turned from the one before, the marks' colour, the
-    balls' own colours and what each is drawn flat with."""
+    """Hands the scene the balls' marks: how many a ball shows, a mark's
+    half length, half width and corner radius in mm, and how far each is
+    turned from the one before."""
     design = self.ballDesign()
     half, wide, corner = design.halves()
     root.setProperty('dotCount', design.shown())
@@ -486,10 +496,50 @@ class TableView(QQuickWidget, WidgetMixin):
     root.setProperty('dotWide', wide)
     root.setProperty('dotRound', corner)
     root.setProperty('dotTwist', TWIST)
-    root.setProperty('dotShade', QColor(design.color()))
+
+  def livery(self, game: str = '') -> Livery:
+    """The 'livery' method returns the colours of 'game', one of
+    'GAMES', or, without one, of the game played: as made until told
+    otherwise ('Livery')."""
+    if not game:
+      game = 'kegler' if self.__view_kegler__ else 'carom'
+    return (self.__view_liveries__ or {}).get(game, Livery(game))
+
+  def setLivery(self, livery: Livery) -> None:
+    """The 'setLivery' method has the scene show the game of 'livery' in
+    its colours: its table, bed and cushions, the cloth's light on the
+    balls with it, the balls and their marks with their trails, halos
+    and ghosts while it is played, and keglebillard's pins with their
+    rings, on its table in the room too."""
+    self.__view_liveries__ = {**(self.__view_liveries__ or {}),
+                              livery.game(): livery}
+    root = self.rootObject()
+    if root is not None:
+      self._pushLiveries(root)
+      self._pushTrails()
+
+  def _pushLiveries(self, root: object) -> None:
+    """Hands the scene the colours: both tables', the pins', and the
+    balls' in the game played, each its own, its marks' and what it is
+    drawn flat with; and the mark's, a ghost of the cue ball."""
+    for game in GAMES:
+      livery = self.livery(game)
+      for name, colour in (('Cloth', livery.primaryOf('table')),
+                           ('Cushion', livery.secondaryOf('table')),
+                           ('Bounce', livery.bounce())):
+        root.setProperty('%s%s' % (game, name), QColor(colour))
+    pins = self.livery('kegler')
+    root.setProperty('pinWood', QColor(pins.primaryOf('pins')))
+    root.setProperty('pinRing', QColor(pins.secondaryOf('pins')))
+    root.setProperty('pinGlow', pins.glows('pins'))
+    livery = self.livery()
     for name in ('white', 'yellow', 'red'):
-      root.setProperty('%sBody' % name, QColor(design.bodyOf(name)))
-      root.setProperty('%sTint' % name, QColor(design.tintOf(name)))
+      root.setProperty('%sBody' % name, QColor(livery.primaryOf(name)))
+      root.setProperty('%sTint' % name, QColor(livery.tintOf(name)))
+      if livery.hasSecondary(name):
+        root.setProperty('%sDots' % name, QColor(livery.secondaryOf(name)))
+    if self.__mark_ball__:
+      root.setProperty('markColor', QColor(self.bodyOf(self.__mark_ball__)))
 
   def setPins(self, rows: object = None) -> None:
     """The 'setPins' method shows keglebillard's pins as 'rows' has them,
@@ -502,6 +552,17 @@ class TableView(QQuickWidget, WidgetMixin):
     root = self.rootObject()
     if root is not None:
       self._pushPins(root)
+
+  def setFallen(self, fallen: dict[str, Ball]) -> None:
+    """The 'setFallen' method has the scene draw a ball that went off
+    the table where 'fallen' has it by its name, on its way down to the
+    room's floor or lying there ('Descent'), for as long as the 'balls'
+    have it laid aside. The scene alone: the 'balls' are told as they
+    were, and one that is on the table is drawn there."""
+    if fallen == (self.__fallen_balls__ or {}):
+      return
+    self.__fallen_balls__ = dict(fallen)
+    self._pushBalls()
 
   def setOverhead(self, overhead: bool) -> None:
     """The 'setOverhead' method shows the table from straight above,
@@ -649,6 +710,7 @@ class TableView(QQuickWidget, WidgetMixin):
     if root is None:
       return
     root.setProperty('markPlace', self.scenePlace(x, y, self.table.radius))
+    self.__mark_ball__ = name
     root.setProperty('markColor', QColor(self.bodyOf(name)))
     root.setProperty('markShown', True)
 
@@ -1091,16 +1153,19 @@ class TableView(QQuickWidget, WidgetMixin):
     self.tableTapped.emit(*self.tablePlace(x, z))
 
   def _pushBalls(self, ) -> None:
-    """Sets the balls' places and turns in the scene; nothing before
-    the scene is loaded."""
+    """Sets the balls' places and turns in the scene, one in the air as
+    high as it is, one off the table where it fell ('setFallen');
+    nothing before the scene is loaded."""
     root = self.rootObject()
     if root is None:
       return
     radius = self.table.radius
-    kegle = KegleTable(self.table)
+    kegle, fallen = KegleTable(self.table), self.__fallen_balls__ or {}
     for ball in self.balls:
-      place = self.scenePlace(ball.x, ball.y, radius)
       hole = kegle.pocketOf(ball)
+      if hole < 0 and isParked(ball.x, ball.y):
+        ball = fallen.get(ball.name, ball)
+      place = self.scenePlace(ball.x, ball.y, radius + ball.z)
       if hole >= 0:
         #  Gone into a pocket: sunk in its hole.
         x, y = kegle.holes()[hole]
@@ -1176,6 +1241,8 @@ class TableView(QQuickWidget, WidgetMixin):
                                   for x, y in kegle.pinSpots()])
     root.setProperty('kegler', self.__view_kegler__)
     root.setProperty('flinging', self.__view_flinging__)
+    root.setProperty('aimLocked', self.__aim_locked__)
+    self._pushLiveries(root)
     self._pushPinShape(root)
 
   def _pushPinShape(self, root: object) -> None:

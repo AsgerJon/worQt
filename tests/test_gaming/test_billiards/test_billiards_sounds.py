@@ -10,7 +10,10 @@ first frame, one on a frame's edge once; red meeting its second white
 is the happy one, in
 keglebillard only; a pin rings its landing as it comes down onto the
 cloth, never in the air however it tumbles, once a shot, the sad one
-when it is red's; a pin going off the table fizzes; a shot played fast
+when it is red's; a pin going off the table fizzes; a ball landing on
+the cloth after a hop thumps, once each time it lands, louder the
+harder, never for a hop too low to see nor as it goes off the table; one
+striking the floor knocks, louder the harder; a shot played fast
 winds up, whirrs and winds down; turned off, nothing is asked. And the
 real sound process leaves no file behind: each is gone once it is
 loaded, and all of them once it is closed, however early, another
@@ -296,6 +299,61 @@ class TestBilliardsSounds(BilliardsTest):
   #  deadline is over that.
   __time_out__ = 360.0
 
+  def test_balls_landing(self) -> None:
+    """A ball that hopped is heard as it comes down on the cloth, in the
+    frame it does and that alone, each hop, lower, softer than the one
+    before, whatever the frames; one whose hop none can see is not; nor
+    does a ball going off the table, laid aside from one sample to the
+    next, land; and a ball on the cloth all the while never does."""
+    rows = ballRows(1000, 2000.0)
+    fall = 9810.0
+    starts, begin = [], 0.1
+    for speed in (1500.0, 700.0, 150.0):
+      flight = 2.0 * speed / fall
+      for k in range(1000):
+        t = 0.001 * k - begin
+        if 0.0 <= t < flight:
+          rows[k, 0, 12] = speed * t - 0.5 * fall * t * t
+          rows[k, 0, 13] = speed - fall * t
+      begin += flight
+      starts.append(begin)
+    recording = Recording(NAMES, 1000.0, (rows[:400], rows[400:]), (0, 400),
+                          (), True)
+    for frame in (0.001, FRAME, 0.05, 1.0):
+      sounds, asked = soundsOf()
+      heard = []
+      for k in range(round(1.0 / frame)):
+        sounds.between(recording, frame * k, frame * (k + 1))
+        heard.extend([frame * (k + 1)] * (len(asked) - len(heard)))
+      self.assertEqual(namesOf(asked), ['landing', 'landing'], frame)
+      for when, landed in zip(heard, starts):
+        self.assertLess(abs(when - 0.5 * frame - landed),
+                        0.5 * frame + 0.0021)
+      self.assertGreater(asked[0][2], asked[1][2])
+      self.assertAlmostEqual(asked[0][2], sounds.landingVolume(1500.0), 1)
+    gone = ballRows(100, -3000.0)
+    gone[:50, 0, 12], gone[:50, 0, 13] = 60.0, -900.0
+    gone[50:, 0, 1] = -20000.0
+    sounds, asked = soundsOf()
+    shown(sounds, Recording(NAMES, 1000.0, (gone,), (0,), (
+      (0.0495, Touch('off', 'white', '')),), True), 0.1)
+    self.assertEqual(asked, [])
+
+  def test_dropped(self) -> None:
+    """A ball off the table striking the floor knocks, louder the
+    harder, and never louder than loud."""
+    sounds, asked = soundsOf()
+    for speed in (300.0, 1600.0, 4000.0, 9000.0):
+      sounds.dropped(speed)
+    self.assertEqual(namesOf(asked), ['floor'] * 4)
+    volumes = [each[2] for each in asked]
+    self.assertEqual(volumes, sorted(volumes))
+    self.assertLess(volumes[0], volumes[1])
+    self.assertEqual(volumes[2:], [1.0, 1.0])
+    sounds.enabled = False
+    sounds.dropped(1000.0)
+    self.assertEqual(len(asked), 4)
+
   def test_touches(self) -> None:
     """Each kind of contact asks for its own sound as the shot shown
     passes it, every one of them in the bank; a ball off the table, a
@@ -324,6 +382,11 @@ class TestBilliardsSounds(BilliardsTest):
     sounds.fastForward(False)
     self.assertEqual(namesOf(asked)[6:], ['tock', 'fanfare', 'windUp',
                                           'whirr', 'whirr', 'windDown'])
+    sounds.dropped(1000.0)
+    hopped = ballRows(100, 0.0)
+    hopped[49, 0, 12], hopped[49, 0, 13] = 0.5, -900.0
+    shown(sounds, Recording(NAMES, 1000.0, (hopped,), (0,), (), True), 0.1)
+    self.assertEqual(namesOf(asked)[12:], ['floor', 'landing'])
     for number in range(5):
       for credit in (-1.0, float(NAMES.index('red'))):
         sounds, more = soundsOf()

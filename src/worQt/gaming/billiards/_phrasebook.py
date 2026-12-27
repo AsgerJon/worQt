@@ -10,7 +10,8 @@ from ._phrases import CONTROLS, LANGUAGES, NAMES, PHRASES
 
 #  In keglebillard the yellow ball is the marked white: these phrases
 #  name it so ('Phrasebook.kegler').
-_MARKED = {'ball.yellow': 'ball.marked', 'the.yellow': 'the.marked'}
+_MARKED = {'ball.yellow': 'ball.marked', 'the.yellow': 'the.marked',
+           'colours.yellow': 'colours.marked'}
 #  The language spoken for a locale's language code: Flemish for any
 #  Dutch.
 _SPOKEN = {'en': 'en', 'da': 'da', 'fr': 'fr', 'ko': 'ko', 'nl': 'nl-BE'}

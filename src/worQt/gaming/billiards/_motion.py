@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import functools
 import math
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 import numpy
 
@@ -16,6 +16,10 @@ from ._carom import Carom
 from ._carom_table import Ball, CaromTable
 from ._cloth import STILL_SPEED, Cloth, turned
 from ._cushion import Cushion, softplus
+from ._kernel_loading import kernelsLoaded
+
+if TYPE_CHECKING:  # pragma: no cover, no mutate
+  from ._stroke_lanes import StrokeLanes
 
 _TOUCH = 1e-6  # mm: nearer than this, a ball touches a cushion or ball
 _PRESS = 1e-9  # mm: pressed in further, it presses, whichever way it moves
@@ -30,6 +34,7 @@ _CLOSING = STILL_SPEED
 _SUNK = 1e-3  # mm: a glide leaving a ball in deeper has missed a contact
 _DOZE = 1e-4  # s: a ball that cannot touch anything for longer sleeps
 _EVENTS = 256  # contacts beginning: the least room a kernel launch has
+_HALVED = 5  # times a stretch is halved to tell that it holds no root
 
 #  A cushion seen from a ball: how far its middle is from the cushion's
 #  nose across the cloth, and the way into the table, across and along.
@@ -44,8 +49,8 @@ class Touch(NamedTuple):
   """
   Touch is a contact beginning: 'kind' is 'cushion' or 'ball'; 'first'
   is the ball's name; 'second' is the cushion's name, one of
-  'CUSHIONS', or the other ball's. A ball leaving the table will be
-  'off', its 'second' empty.
+  'CUSHIONS', or the other ball's. A ball leaving the table is 'off', its
+  'second' empty: on the stepped table it can ('SteppedMotion').
   """
 
   kind: str
@@ -107,6 +112,9 @@ class Motion(NamedTuple):
   and a ball. Once clear, all are back on the cloth. 'glided' and
   'collided' are the two pieces 'played' strings together: a 'Glide'
   on the cloth to the next event, and the steps through hits.
+  'playedAll' plays many shots of three balls in one go, compiled from
+  end to end ('StrokeLanes'), each as 'played' would to the last digit
+  but for the balls' turns: for whoever plays them in its head.
 
   A ball touches a cushion or a ball while it presses it by more than
   '_PRESS', more than rounding makes of a ball laid flush, or while,
@@ -122,9 +130,11 @@ class Motion(NamedTuple):
   leaves a moving ball sunk deeper than '_SUNK' has missed a contact,
   and raises rather than play on ('glided').
 
-  Not yet: a ball lifted off the slate, which a hard ball with heavy
-  top spin can be, flying; and balls frozen together or to a cushion,
-  the wedged ones, whose stored push comes from their history.
+  Not here: a ball lifted off the slate, which a hard ball with heavy
+  top spin can be, flying: that is 'SteppedMotion's, and one handed in
+  off the bed raises ('Cloth.phaseTime'). Not yet: balls frozen together
+  or to a cushion, the wedged ones, whose stored push comes from their
+  history.
 
   With 'pockets', keglebillard's holes ('Pockets'), the cushions are
   open over the slots, the slots' jaws meet a ball as the nose does, and
@@ -392,6 +402,27 @@ class Motion(NamedTuple):
       log.extend(touches)
     return balls, tuple(log)
 
+  def playedAll(self, tables: tuple, seconds: float) -> list[tuple]:
+    """The 'playedAll' method plays every one of 'tables', each a tuple
+    of balls, for 'seconds', in one go, and returns for each what
+    'played' returns of it, to the last digit, but for the balls' turns:
+    those only show the dots, no physics reads them, and they stay as
+    they were. Three balls on a table and cloth the compiled strokes
+    know ('StrokeLanes.knows') are played by them, for some fifteenth of
+    what 'played' costs; others are played by 'played' itself, and so is
+    one they could not play out, which then raises as it does there. A
+    motion with 'pockets' is refused ('hitsOf')."""
+    self._noPockets('Motion.playedAll')
+    tables = [tuple(balls) for balls in tables]
+    lanes, out = _lanesOf(self), [None] * len(tables)
+    if lanes is not None:
+      threes = [n for n, balls in enumerate(tables) if len(balls) == 3]
+      for n, shot in zip(threes, lanes.played([tables[n] for n in threes],
+                                              seconds)):
+        out[n] = shot
+    return [self._playedPlain(balls, seconds) if shot is None else shot
+            for balls, shot in zip(tables, out)]
+
   def glided(self, balls: tuple[Ball, ...], most: float) -> Glide:
     """The 'glided' method returns the 'Glide' of 'balls', touching
     nothing, over the cloth until a ball's phase ends, a ball reaches a
@@ -456,6 +487,14 @@ class Motion(NamedTuple):
       raise ValueError("'%s' knows no pockets: the balls of a table "
                        "with pockets are stepped through their hits "
                        "by 'KegleMotion'" % asked)
+
+  def _playedPlain(self, balls: tuple[Ball, ...],
+                   seconds: float) -> tuple[tuple[Ball, ...], tuple]:
+    """Returns what 'played' does, the balls turned as they were, for
+    'playedAll'."""
+    after, touches = self.played(balls, seconds)
+    return tuple(Ball(*new[:3], old.turn, *new[4:])
+                 for old, new in zip(balls, after)), touches
 
   def _nextEvent(self, balls: tuple[Ball, ...], phases: tuple,
                  span: float) -> float | None:
@@ -831,7 +870,7 @@ class Hits:
     import warp as wp
 
     from . import _hits_kernels as kernels
-    wp.init()
+    kernelsLoaded(kernels)
     state, names = self.state, self.names
     rows = [state[k] for k in awake]
     going = []
@@ -1061,6 +1100,14 @@ class _Fixed(NamedTuple):
   settleSpeed: float
 
 
+@functools.lru_cache(maxsize=4)
+def _lanesOf(motion: Motion) -> StrokeLanes | None:
+  """Returns the lanes the shots of 'motion' are played in compiled, the
+  same ones every time; 'None' if it is one they do not know."""
+  from ._stroke_lanes import StrokeLanes
+  return StrokeLanes(motion) if StrokeLanes.knows(motion) else None
+
+
 @functools.lru_cache(maxsize=32)
 def _rulesOf(motion: Motion) -> object:
   """Returns the compiled kernel's 'HitRules' for 'motion', from
@@ -1188,24 +1235,106 @@ def _fallRoot(a: float, b: float, c: float) -> float | None:
 def _firstQuarticRoot(coefficients: list, span: float) -> float | None:
   """Returns the first time in nought to 'span' where the polynomial of
   'coefficients', highest first, its value at nought above nought,
-  falls to nought; 'None' if it does not."""
+  falls to nought; 'None' if it does not. Most asked have no root, and
+  are told so by their size alone ('_rootless'). The roots of the
+  others are those 'numpy.roots' finds, asked of numpy at a third of the
+  cost ('_rootsOf'), each brought nearer three times by Newton's rule,
+  the sums taken in the order 'numpy.polyval' takes them: the same
+  float, to the last digit, as asked of numpy whole."""
+  if _rootless(coefficients, span):
+    return None
   values = [float(c) for c in coefficients]
   scale = max(abs(c) for c in values)
   while values and abs(values[0]) <= 1e-15 * scale:
     values.pop(0)
   if len(values) < 2:
     return None
-  slopes = numpy.polyder(values)
+  degree = len(values) - 1
+  slopes = [c * (degree - k) for k, c in enumerate(values[:-1])]
   found = []
-  for root in numpy.roots(values):
+  for root in _rootsOf(values):
     if abs(root.imag) > 1e-6 * (1.0 + abs(root.real)):
       continue
-    time = float(root.real)
+    time = root.real
     for _ in range(3):
-      slope = float(numpy.polyval(slopes, time))
+      slope = _valueAt(slopes, time)
       if slope == 0.0:
         break
-      time -= float(numpy.polyval(values, time)) / slope
-    if 0.0 < time <= span and float(numpy.polyval(slopes, time)) <= 0.0:
+      time -= _valueAt(values, time) / slope
+    if 0.0 < time <= span and _valueAt(slopes, time) <= 0.0:
       found.append(time)
   return min(found) if found else None
+
+
+def _rootless(coefficients: list, span: float) -> bool:
+  """Tells whether the quartic of 'coefficients', highest first, is
+  surely above nought all the way from nought to 'span'; 'False' where
+  it cannot tell. Written as Bernstein has it over that stretch, a
+  polynomial is nowhere below the least of its five coefficients, and
+  halved, each half written so again, it is held closer: up to five
+  times. Above nought is by '_hairOf', so none is called rootless whose
+  roots '_firstQuarticRoot' would take for real ones."""
+  if not span < 1e6:
+    return False
+  a, b, c, d, e = coefficients
+  square = span * span
+  hair = _hairOf(a, b, c, d, e, span)
+  a, b, c, d = a * square * square, b * square * span, c * square, d * span
+  todo = [(e, e + 0.25 * d, e + 0.5 * d + c / 6.0,
+           e + 0.75 * d + 0.5 * c + 0.25 * b, e + d + c + b + a, 0)]
+  while todo:
+    p0, p1, p2, p3, p4, halved = todo.pop()
+    if (p0 > hair and p1 > hair and p2 > hair and p3 > hair
+        and p4 > hair):
+      continue
+    if p0 <= hair or p4 <= hair or halved >= _HALVED:
+      return False
+    q0, q1 = 0.5 * (p0 + p1), 0.5 * (p1 + p2)
+    q2, q3 = 0.5 * (p2 + p3), 0.5 * (p3 + p4)
+    r0, r1, r2 = 0.5 * (q0 + q1), 0.5 * (q1 + q2), 0.5 * (q2 + q3)
+    s0, s1 = 0.5 * (r0 + r1), 0.5 * (r1 + r2)
+    middle = 0.5 * (s0 + s1)
+    todo.append((p0, q0, r0, s0, middle, halved + 1))
+    todo.append((middle, s1, r2, q3, p4, halved + 1))
+  return True
+
+
+def _hairOf(a: float, b: float, c: float, d: float, e: float,
+            span: float) -> float:
+  """Returns how far above nought the quartic of 'a' to 'e', highest
+  first, must stay from nought to 'span' for it to be called rootless:
+  more than rounding makes of its sums, and more than it is above
+  nought between two roots so near the real line that they are taken
+  for real, the square of how far off it they may be, 1e-6 (1 + 'span'),
+  times half its bend, here four times over. The shares are choices."""
+  square = span * span
+  sums = (abs(a) * square * square + abs(b) * square * span
+          + abs(c) * square + abs(d) * span + abs(e))
+  bend = 6.0 * abs(a) * square + 3.0 * abs(b) * span + abs(c)
+  off = 1.0 + span
+  return 1e-6 + 1e-9 * sums + 4e-12 * off * off * bend
+
+
+def _rootsOf(values: list) -> list:
+  """Returns the roots of the polynomial of 'values', highest first, the
+  first of them not nought, as 'numpy.roots' finds them: the
+  eigenvalues of its companion matrix, made here as it is there and
+  asked for without the rest of its wrappings. One whose last value is
+  nought it takes apart first, and is asked itself."""
+  if values[-1] == 0.0:
+    return numpy.roots(values).tolist()
+  degree = len(values) - 1
+  matrix = numpy.zeros((degree, degree))
+  for k in range(1, degree):
+    matrix[k, k - 1] = 1.0
+  matrix[0] = [-value / values[0] for value in values[1:]]
+  return numpy.linalg.eigvals(matrix).tolist()
+
+
+def _valueAt(values: list, time: float) -> float:
+  """Returns the polynomial of 'values', highest first, at 'time',
+  summed as 'numpy.polyval' sums it."""
+  out = 0.0
+  for value in values:
+    out = out * time + value
+  return out

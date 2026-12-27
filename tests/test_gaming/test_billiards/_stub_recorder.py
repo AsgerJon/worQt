@@ -77,7 +77,7 @@ class StubRecorder:
              and time.monotonic() < held):
         time.sleep(_LOOK)
       over = True if first + 1 == self.count else False
-      rows = [[ball.x, ball.y, *ball.turn, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+      rows = [[ball.x, ball.y, *ball.turn, *[0.0] * (STATE - 6)]
               for ball in balls]
       yield Stretch(first, numpy.array(rows).reshape(1, -1, STATE), (),
                     over)

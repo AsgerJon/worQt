@@ -1,7 +1,7 @@
 """
 KegleOpponent decides a keglebillard stroke, and where to put red
 down when it is in hand: structured candidates through the real engine,
-the best rated by their expected points over their neighbours.
+the best rated by the mean points of the hand's slips.
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 import time
+from itertools import zip_longest
 from typing import TYPE_CHECKING
 
 from ._candidate import Candidate
@@ -24,22 +25,33 @@ if TYPE_CHECKING:  # pragma: no cover, no mutate
   from ._kegle_referee import Streak
   from ._skill import Skill
 
-#  THE BUDGET (the builder's values; the user's to tune): the strokes
-#  played in the head a decision are the hand's own ('Skill.kegles');
-#  the seconds it may think are a hard stop.
+#  THE BUDGET (the builder's values; the user's to tune). The strokes
+#  played in the head a decision are the hand's own ('Skill.kegles'), and
+#  bound it: the same balls give the same stroke on any machine. The
+#  processor seconds are a backstop only, some twice what the dearest
+#  decision took here: past them nothing more is begun.
 DEADLINE = 25.0
 
-#  How many candidates go into each round of rating, and how many more
-#  neighbours each is then played at; the last round only if the budget
-#  is not used up.
-ROUNDS = (6, 3, 2)
-SIZES = (4, 8, 16)
+#  The share of the strokes kept for rating what the list finds.
+RATED = 0.3
+#  The rounds of the rating: how many strokes stay in, and the block of
+#  'Neighbourhood' whose slips each is then played on. A round the budget
+#  does not pay for whole is played as far as it goes, on as many slips
+#  for every stroke in it.
+ROUNDS = ((6, 0), (3, 1), (2, 2))
+
+#  How much an unnatural stroke loses against a natural one.
+NATURAL = 0.3
 
 #  How many places for red in hand are tried, and the air red is put
 #  down with to the lines and the balls.
 PLACES = 5
 PLACE_AIR = 20.0
-NATURAL = 0.3
+
+#  How many ways round red are tried where nothing legal was found, and
+#  how hard, in mm/s, such a stroke away is.
+WAYS = 12
+_AWAY_PACE = 1500.0
 
 
 class KegleOpponent:
@@ -48,15 +60,23 @@ class KegleOpponent:
   'decided(balls, streak, inHand, skill)': it lists the candidates of
   its 'grid', plays each in its 'engine' as meant with the series as it
   stands (so the rules that look back, 5.11 and 5.12, and the foul from
-  in hand, 9.4, are the referee's own), smooths the points over each
-  candidate's neighbours in the grid, and rates the best six on the
-  neighbours of its 'neighbourhood', the slips of a hand of 'skill':
-  four each, then the best three eight more, then, the budget
-  allowing, the best two sixteen more; the largest mean points wins.
-  With nothing scoring it plays the softest candidate that is no
-  foul. 'decidedInHand' first chooses where to put red: the places
-  from which a white can be sent, straightest, into the pins off a
-  cushion without breaking 9.4, and the layout's own place.
+  in hand, 9.4, are the referee's own). A stroke's promise is its own
+  points and those of its neighbours in the grid; the most promising are
+  rated on the slips of a hand of 'skill' ('Neighbourhood'), the same for
+  all of them, in 'ROUNDS', fewer strokes on more slips each time, and
+  the largest mean points wins. What it makes struck exactly is no part
+  of that mean: no hand strikes so. The points alone decide: 11 more for
+  a slip that scores, as the series then goes on, chose no better on 30
+  positions (tried 2026-12-27).
+
+  With nothing scoring, the list going on past its share for as long as
+  nothing does, it plays the softest candidate that is no foul, and
+  without one a soft stroke away. 'decidedInHand' first chooses where
+  to put red: the places from which a white can be sent, straightest,
+  into the pins off a cushion without breaking 9.4, and the layout's own
+  place, each place's candidates taking turns in one list. It never
+  plays more strokes in its head than the hand's own ('Skill.kegles').
+
   'deciding' and 'decidingInHand' are the same a step at a time: they
   yield how many strokes are played of how many may be, after each,
   and last the 'Decision'.
@@ -105,67 +125,15 @@ class KegleOpponent:
     """The 'deciding' method decides as 'decided' does, a step at a
     time: it yields (strokes played, strokes it may play) after each
     stroke played in the head, and last the 'Decision'."""
-    engine = self.engine
-    self.budget = skill.kegles
-    began, before = time.perf_counter(), engine.count
-    cpu = time.process_time()
-    reserve = min(ROUNDS[0] * SIZES[0] + ROUNDS[1] * SIZES[1],
-                  3 * self.budget // 10)
-    listed = self.grid.candidates(balls, inHand)
-    for candidate in listed:
-      candidate.place = None
-    tries = []
-    yield from self._played(listed, balls, streak, inHand,
-                            before + self.budget - reserve, began,
-                            before, tries)
-    decision = None
-    for step in self._chosen(tries, {None: balls}, streak, inHand, skill,
-                             before, began, len(listed),
-                             listed[0] if listed else None):
-      if isinstance(step, Decision):
-        decision = step
-      else:
-        yield step
-    decision.cpu = time.process_time() - cpu
-    yield decision
+    yield from self._told(self._thoughtOut({None: tuple(balls)}, streak,
+                                           inHand, skill))
 
   def decidingInHand(self, balls: tuple, streak: Streak,
                      skill: Skill) -> Iterator:
     """The 'decidingInHand' method decides as 'decidedInHand' does, a
     step at a time, as 'deciding' does."""
-    engine = self.engine
-    self.budget = skill.kegles
-    began, before = time.perf_counter(), engine.count
-    cpu = time.process_time()
-    reserve = min(ROUNDS[0] * SIZES[0] + ROUNDS[1] * SIZES[1],
-                  3 * self.budget // 10)
-    places = self.placesOf(balls)
-    lies, tries, listed, spare = {}, [], 0, None
-    for index, place in enumerate(places):
-      laid = _redAt(balls, place)
-      lies[place] = laid
-      some = self.grid.candidates(laid, True)
-      for candidate in some:
-        candidate.place = place
-        candidate.cell = ((place,) + candidate.cell[0], candidate.cell[1])
-      listed += len(some)
-      if spare is None and some:
-        spare = some[0]
-      share = (self.budget - reserve) * (index + 1) // len(places)
-      yield from self._played(some, laid, streak, True, before + share,
-                              began, before, tries)
-    decision = None
-    for step in self._chosen(tries, lies, streak, True, skill, before,
-                             began, listed, spare):
-      if isinstance(step, Decision):
-        decision = step
-      else:
-        yield step
-    decision.place = decision.chosen.place
-    if decision.place is None:
-      decision.place = places[0]
-    decision.cpu = time.process_time() - cpu
-    yield decision
+    lies = {place: _redAt(balls, place) for place in self.placesOf(balls)}
+    yield from self._told(self._thoughtOut(lies, streak, True, skill))
 
   def placesOf(self, balls: tuple) -> list:
     """The 'placesOf' method returns where red in hand might be put
@@ -248,84 +216,138 @@ class KegleOpponent:
   #  PRIVATE METHODS  # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 
-  def _played(self, listed: list, balls: tuple, streak: Streak,
-              inHand: bool, stop: int, began: float, before: int,
-              tries: list) -> Iterator:
-    """Plays each candidate of 'listed' as meant until the count of
-    strokes reaches 'stop' or the deadline passes, those played going
-    into 'tries'; yields the strokes played so far, of those it may
-    play, after each."""
-    engine = self.engine
-    for candidate in listed:
-      if engine.count >= stop:
-        break
-      if time.perf_counter() - began > self.deadline:
-        break
-      call = engine.kegler(balls, *candidate.stroke(), streak, inHand)[0]
-      candidate.asMeant = float(call.points)
-      candidate.fouls = 1 if call.foul else 0
-      tries.append(candidate)
-      yield engine.count - before, self.budget
+  def _told(self, thinking: Iterator) -> Iterator:
+    """Yields (strokes played, strokes it may play) for each stroke
+    'thinking' has played, and last its 'Decision'."""
+    before = self.engine.count
+    for decision in thinking:
+      if decision is None:
+        yield self.engine.count - before, self.budget
+      else:
+        yield decision
 
-  def _chosen(self, tries: list, lies: dict, streak: Streak, inHand: bool,
-              skill: Skill, before: int, began: float, listed: int,
-              spare: Candidate) -> Iterator:
-    """Chooses among the candidates played, 'tries': rated in rounds,
-    or the fallback; with none played at all (no budget, no time) the
-    first one listed, 'spare', unplayed. Yields the strokes played so
-    far, of those it may play, after each, and last the 'Decision'."""
-    engine = self.engine
-    scoring = [candidate for candidate in tries if candidate.asMeant > 0.0]
-    if not tries:
-      chosen = spare
-      if chosen is None:
-        chosen = Candidate(0.0, 1300.0, 0.42, 0.0, '', 0.0, '',
-                           'no candidate: a soft stroke across the table')
-      yield Decision(chosen, False, engine.count - before,
-                     time.perf_counter() - began, 0, listed, 'unplayed',
-                     [])
-      return
-    if not scoring:
-      clean = [candidate for candidate in tries if not candidate.fouls]
-      chosen = min(clean or tries, key=_softFirst)
-      yield Decision(chosen, False, engine.count - before,
-                     time.perf_counter() - began, 0, listed, 'fallback',
-                     [])
-      return
-    cells = {candidate.cell: candidate for candidate in tries}
-    for candidate in tries:
-      key, index = candidate.cell
-      beside = [cells[(key, index + step)].asMeant
-                if (key, index + step) in cells else 0.0
-                for step in (-1, 1)]
-      candidate.prior = 0.5 * candidate.asMeant + 0.25 * sum(beside)
-    alive = sorted(scoring, key=_priorFirst)
-    offsets = self.neighbourhood.offsetsOf(skill)
+  def _thoughtOut(self, lies: dict, streak: Streak, inHand: bool,
+                  skill: Skill) -> Iterator:
+    """Decides among the strokes from each of 'lies', the balls by the
+    place red is put down at, 'None' where it is played as it lies;
+    yields 'None' after each stroke played, and last the 'Decision'."""
+    wall, cpu = time.perf_counter(), time.process_time()
+    how, until = (lies, streak, inHand), cpu + self.deadline
+    self.budget = skill.kegles
+    before = self.engine.count
     stop = before + self.budget
-    for index, keep in enumerate(ROUNDS):
-      if engine.count + keep * SIZES[index] > stop:
-        break
+    listed, tries = self._listed(lies, inHand), []
+    yield from self._played(listed, how, tries, until)
+    seeds = _promisedFirst(tries)
+    clean = [one for one in tries if not one.fouls]
+    if seeds:
+      yield from self._rated(seeds, how, skill, stop, until)
+      chosen, stage = seeds[0], 'rated' if seeds[0].tried else 'unrated'
+    elif clean:
+      chosen, stage = min(clean, key=_softFirst), 'fallback'
+    else:
+      chosen, stage = (yield from self._away(how, stop)), 'fallback'
+    decision = Decision(chosen, True if seeds else False,
+                        self.engine.count - before,
+                        time.perf_counter() - wall, len(seeds),
+                        len(listed), stage, seeds[1:4])
+    decision.place = chosen.place
+    decision.cpu = time.process_time() - cpu
+    yield decision
+
+  def _listed(self, lies: dict, inHand: bool) -> list:
+    """Returns the candidates of every one of 'lies', each knowing its
+    'place', the lies taking turns: the first of each, the second of
+    each, and so on."""
+    lists = []
+    for place, balls in lies.items():
+      some = self.grid.candidates(balls, inHand)
+      for one in some:
+        one.place = place
+        one.cell = ((place, *one.cell[0]), one.cell[1])
+      lists.append(some)
+    return [one for turn in zip_longest(*lists) for one in turn
+            if one is not None]
+
+  def _pointsOf(self, one: Candidate, stroke: tuple, how: tuple) -> tuple:
+    """Plays 'stroke' from where 'one' has red lie, and returns its points
+    and how many fouls it is, one or none."""
+    lies, streak, inHand = how
+    call = self.engine.kegler(lies[one.place], *stroke, streak, inHand)[0]
+    return float(call.points), 1 if call.foul else 0
+
+  def _played(self, listed: list, how: tuple, tries: list,
+              until: float) -> Iterator[None]:
+    """Plays the candidates of 'listed' as meant, those played going into
+    'tries': as many as the rating leaves of the budget, and past them,
+    while none scores, all but the few a way out may take; none begun
+    past 'until' on 'time.process_time'."""
+    share = self.budget - int(RATED * self.budget)
+    most, scored = max(self.budget - WAYS, 1), False
+    for one in listed:
+      if len(tries) >= (share if scored or len(tries) < share else most):
+        return
+      if time.process_time() > until:
+        return
+      one.asMeant, one.fouls = self._pointsOf(one, one.stroke(), how)
+      scored = True if scored or one.asMeant else False
+      tries.append(one)
+      yield
+
+  def _rated(self, seeds: list, how: tuple, skill: Skill, stop: int,
+             until: float) -> Iterator[None]:
+    """Rates 'seeds', the most promising first, on the slips of a hand of
+    'skill', round by round, the count of strokes never passing 'stop',
+    and leaves them the best first; no round is begun past 'until'."""
+    offsets, alive = self.neighbourhood.offsetsOf(skill), seeds
+    for keep, block in ROUNDS:
       alive = alive[:keep]
-      begin, end = self.neighbourhood.block(index)
-      for candidate in alive:
-        balls = lies[candidate.place]
-        for k in range(begin, end):
-          if engine.count >= stop:
-            break
-          if time.perf_counter() - began > 2.0 * self.deadline:
-            break
-          call = engine.kegler(balls, *candidate.moved(*offsets[k]),
-                               streak, inHand)[0]
-          candidate.tried += 1
-          candidate.total += float(call.points)
-          candidate.fouls += 1 if call.foul else 0
-          yield engine.count - before, self.budget
-        candidate.rating = ((candidate.total + candidate.asMeant)
-                            / (candidate.tried + 1))
+      begin, end = self.neighbourhood.block(block)
+      many = min(end - begin, (stop - self.engine.count) // len(alive))
+      if not many or time.process_time() > until:
+        return
+      for one in alive:
+        for slip in offsets[begin:begin + many]:
+          points, foul = self._pointsOf(one, one.moved(*slip), how)
+          one.tried += 1
+          one.total += points
+          one.fouls += foul
+          yield
+        one.rating = one.total / one.tried
       alive.sort(key=_ratedFirst)
-    yield Decision(alive[0], True, engine.count - before,
-                   time.perf_counter() - began, len(scoring), listed,
-                   'rated' if alive[0].tried else 'unrated', alive[1:4])
+      seeds[:len(alive)] = alive
+
+  def _away(self, how: tuple, stop: int) -> Iterator[None]:
+    """Plays soft strokes 'WAYS' ways round red, from the first of the
+    lies, and returns the first that is no foul; the first way if all
+    are, or none may be played (nothing better is known)."""
+    place, ways = next(iter(how[0])), []
+    for k in range(WAYS):
+      ways.append(Candidate(2.0 * math.pi * k / WAYS, _AWAY_PACE, 0.42, 0.0,
+                            '', 0.0, '',
+                            'a soft stroke away, nothing else is legal'))
+      ways[k].place = place
+    for way in ways:
+      if self.engine.count >= stop:
+        break
+      way.asMeant, way.fouls = self._pointsOf(way, way.stroke(), how)
+      yield
+      if not way.fouls:
+        return way
+    return ways[0]
+
+
+def _promisedFirst(tries: list) -> list:
+  """Returns those of 'tries' that score as meant, the most promising
+  first, a soft one winning a tie, the 'prior' of each told: half of its
+  own points and a quarter of those of either neighbour in the grid."""
+  cells = {one.cell: one.asMeant for one in tries}
+  seeds = [one for one in tries if one.asMeant > 0.0]
+  for one in seeds:
+    key, index = one.cell
+    beside = sum(cells.get((key, index + step), 0.0) for step in (-1, 1))
+    one.prior = 0.5 * one.asMeant + 0.25 * beside
+  return sorted(seeds, key=_priorFirst)
 
 
 def _redAt(balls: tuple, place: tuple) -> tuple:

@@ -19,8 +19,9 @@ if TYPE_CHECKING:  # pragma: no cover, no mutate
   from typing import Iterator
 
 #  How many numbers a ball's state takes in a sample: 'x', 'y', the four
-#  of its 'turn', 'vx', 'vy', 'wx', 'wy', 'wz', and one if 'settling'.
-STATE = 12
+#  of its 'turn', 'vx', 'vy', 'wx', 'wy', 'wz', one if 'settling', and its
+#  height and its speed up, 'z' and 'vz'.
+STATE = 14
 
 #  How many numbers a pin's state takes in a sample: its 'number', where
 #  its centre of mass is, 'x', 'y', 'z', the four of its turn 'q', scalar
@@ -84,9 +85,9 @@ class Recording(NamedTuple):
 
   'ballsAt' gives the balls at any moment there is a sample for,
   between two samples in a straight line, their turns blended; past the
-  last sample, as they are at it. 'placesOf' gives the balls' middles
-  over a run of samples at once. 'pinsAt' gives the pins at any moment,
-  as 'ballsAt' gives the balls.
+  last sample, as they are at it. 'statesOf' gives a run of samples at
+  once and 'placesOf' the balls' middles in it. 'pinsAt' gives the pins
+  at any moment, as 'ballsAt' gives the balls.
   """
 
   names: tuple = ()
@@ -153,16 +154,21 @@ class Recording(NamedTuple):
     """The 'placesOf' method returns where the balls' middles are in
     the samples from 'start' up to 'stop', not counting it: samples by
     balls by 'x' and 'y'."""
+    return self.statesOf(start, stop)[:, :, :2]
+
+  def statesOf(self, start: int, stop: int) -> numpy.ndarray:
+    """The 'statesOf' method returns the samples from 'start' up to
+    'stop', not counting it: samples by balls by 'STATE'."""
     stop = min(stop, self.count())
     if stop <= start:
-      return numpy.zeros((0, len(self.names), 2))
+      return numpy.zeros((0, len(self.names), STATE))
     first = max(bisect.bisect_right(self.starts, start) - 1, 0)
     pieces = []
     for begins, part in zip(self.starts[first:], self.parts[first:]):
       if begins >= stop:
         break
       low, high = max(start - begins, 0), min(stop - begins, len(part))
-      pieces.append(part[low:high, :, :2])
+      pieces.append(part[low:high])
     return numpy.concatenate(pieces)
 
   def ballsAt(self, seconds: float) -> tuple[Ball, ...]:
@@ -217,8 +223,8 @@ class Recording(NamedTuple):
   def struck(self, ) -> tuple[Ball, ...]:
     """The 'struck' method returns the balls struck, as they were then:
     those moving or spinning at the first sample."""
-    return tuple(ball for ball in self.ballsAt(0.0)
-                 if any((ball.vx, ball.vy, ball.wx, ball.wy, ball.wz)))
+    return tuple(ball for ball in self.ballsAt(0.0) if any((
+      ball.vx, ball.vy, ball.wx, ball.wy, ball.wz, ball.vz)))
 
   def touchesOf(self, ) -> tuple:
     """The 'touchesOf' method returns the contacts, each a 'Touch', in
@@ -368,34 +374,34 @@ def _same(one: object, other: object) -> bool:
 def _rowsOf(balls: tuple[Ball, ...]) -> list:
   """Returns the state of each of 'balls', 'STATE' numbers each."""
   return [[ball.x, ball.y, *ball.turn, ball.vx, ball.vy, ball.wx,
-           ball.wy, ball.wz, 1.0 if ball.settling else 0.0]
-          for ball in balls]
+           ball.wy, ball.wz, 1.0 if ball.settling else 0.0, ball.z,
+           ball.vz] for ball in balls]
 
 
 def _ballOf(name: str, row: numpy.ndarray) -> Ball:
   """Returns the ball 'name' in the state 'row'."""
   values = [float(value) for value in row]
   return Ball(name, values[0], values[1], tuple(values[2:6]),
-              *values[6:11], values[11] > 0.5)
+              *values[6:11], values[11] > 0.5, *values[12:14])
 
 
 def _blended(name: str, one: numpy.ndarray, other: numpy.ndarray,
              share: float) -> Ball:
   """Returns the ball 'name' 'share' of the way from the state 'one' to
   'other': in a straight line, its turn blended the short way round and
-  kept of length one; as at 'one' while it goes into a pocket, so it
-  does not fly to where it is kept."""
+  kept of length one; as at 'one' while it goes into a pocket or off the
+  table, so it does not fly to where it is kept."""
   first = [float(value) for value in one]
   second = [float(value) for value in other]
   if isParked(first[0], first[1]) or isParked(second[0], second[1]):
     return _ballOf(name, one)
   if sum(a * b for a, b in zip(first[2:6], second[2:6])) < 0.0:
     second[2:6] = [-value for value in second[2:6]]
-  values = [a + (b - a) * share for a, b in zip(first[:11], second[:11])]
+  values = [a + (b - a) * share for a, b in zip(first, second)]
   size = math.sqrt(sum(value * value for value in values[2:6]))
   turn = tuple(value / size for value in values[2:6])
   return Ball(name, values[0], values[1], turn, *values[6:11],
-              first[11] > 0.5)
+              first[11] > 0.5, *values[12:14])
 
 
 def _pinsBlended(one: numpy.ndarray, other: numpy.ndarray,

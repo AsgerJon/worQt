@@ -6,6 +6,10 @@ at, struck by a short click. It needs no Qt; 'SoundPlayer' plays them.
 - clack: ball on ball, the resin balls' short bright click.
 - thud: a ball into a cushion, the rubber's dull knock.
 - tock: the cue's leather tip on the ball.
+- landing: a ball coming down on the cloth after a hop, a dull thump
+  of the slate under it.
+- floor: a ball come off the table striking the room's stone floor, or
+  the woodwork on its way: a hard knock.
 - fanfare: a point made, a rising brass call and its chord.
 - windUp, whirr, windDown: a shot played fast: winding up, the whirr
   looped while it lasts, winding down.
@@ -97,6 +101,29 @@ def tock(seed: int) -> numpy.ndarray:
                 1050.0 + rng.uniform(-80.0, 80.0), rng)
   body = _rung(0.09, ((1.0, 1.0, 0.025),), 230.0, rng)
   return _shaped(_clicked(knock + 0.5 * body, 0.0015, 0.5, rng), 0.6)
+
+
+def landing(seed: int) -> numpy.ndarray:
+  """The 'landing' function returns a ball coming down on the cloth: a
+  low thump of the heavy slate, its knock dulled by the cloth."""
+  rng = numpy.random.default_rng(seed)
+  body = _rung(0.2, ((1.0, 1.0, 0.045), (2.7, 0.3, 0.015)),
+               85.0 + rng.uniform(-10.0, 10.0), rng)
+  knock = _rung(0.2, ((1.0, 1.0, 0.007),), 420.0 + rng.uniform(-40.0,
+                                                              40.0), rng)
+  return _shaped(_clicked(body + 0.5 * knock, 0.003, 0.15, rng), 0.7)
+
+
+def floor(seed: int) -> numpy.ndarray:
+  """The 'floor' function returns a ball striking a stone floor: a hard
+  bright knock and a short low body under it."""
+  rng = numpy.random.default_rng(seed)
+  knock = _rung(0.18, ((1.0, 1.0, 0.014), (1.63, 0.6, 0.009),
+                       (2.9, 0.3, 0.005)),
+                1250.0 + rng.uniform(-100.0, 100.0), rng)
+  body = _rung(0.18, ((1.0, 1.0, 0.035),), 160.0 + rng.uniform(-15.0,
+                                                              15.0), rng)
+  return _shaped(_clicked(knock + 0.2 * body, 0.0015, 0.8, rng), 0.75)
 
 
 def _brass(pitch: float, seconds: float) -> numpy.ndarray:
@@ -336,6 +363,8 @@ def takes() -> dict:
   return {'clack': [clack(pitch, k) for k, pitch in enumerate(pitches)],
           'thud': [thud(k) for k in range(3)],
           'tock': [tock(k) for k in range(2)],
+          'landing': [landing(k) for k in range(2)],
+          'floor': [floor(k) for k in range(3)],
           'fanfare': [fanfare()],
           'carom': [carom(0)],
           'evaporate': [evaporate(k) for k in range(2)],

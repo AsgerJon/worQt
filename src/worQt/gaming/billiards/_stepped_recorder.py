@@ -41,6 +41,11 @@ class SteppedRecorder:
   ('resting'). A roll ends as the research has it: the game's own roll
   back of a mm and a half is not in it, and no ball is ever 'settling'.
 
+  A ball off the bed is sampled with its height and its speed up. One that
+  goes off the table is on its way there up to the last sample before it
+  is gone, a 'Touch' of kind 'off' tells when, and every sample after has
+  it laid aside ('isParked'); a shot does not wait for it.
+
   Two recorders are equal when they are of the same table, 'rate',
   'size' and 'longest'.
   """

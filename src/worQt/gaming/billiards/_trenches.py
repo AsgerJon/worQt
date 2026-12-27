@@ -37,8 +37,9 @@ class Trench(NamedTuple):
   """
   Trench is the way ball 'name' goes, 'points', where its middle passes,
   (x, y) on the table, from where it sets off to where it 'end's: at a
-  'cushion', touching it; at a 'ball', 'met', touching it; or at a
-  'stop', at rest before it meets anything.
+  'cushion', touching it; at a 'ball', 'met', touching it; at a 'stop',
+  at rest before it meets anything; or, on the stepped table alone,
+  'off', gone over a cushion.
   """
 
   name: str

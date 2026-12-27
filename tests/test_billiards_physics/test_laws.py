@@ -11,24 +11,47 @@ table played is the same played in pieces, its balls' places, speeds
 and spins carried on; two balls meeting are together a quarter of a
 thousandth of a second, pressed a sixth of a millimetre; a full stun
 hit stops ball 1; right side on ball 1 sends ball 2 to the left and
-turns it the other way; a ball coming along a cushion with running
-side leaves it faster along it; a ball with draw or with side loses
-energy at a cushion, and its frictions work against its slips; the
-table is small; and a table played forward keeps its balls on the
-cloth, losing energy.
+turns it the other way; a cut throws ball 2 as far as Alciatore's formula
+has it, the less the harder, and as far on a table played as in a meeting
+alone; the harder two balls meet the shorter they
+are together, and ball 1 full on two that touch leaves the middle one
+nearly still; both contacts begin softly and their springs give back what
+they took; a ball square into a cushion at 10 m/s is stopped before the
+wall behind it, however soft and lively the cushion has learned to be; a
+ball coming along a cushion with running side leaves it faster along it; a
+ball with draw or with side loses energy at a cushion, and its frictions
+work against its slips; the cloth's grip stays near the books' whatever
+is learned; a net at its walls is told, and a table taught by laws of
+another shape is not read; the table is small; and a table played forward
+keeps its balls on the cloth, losing energy.
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen
 from __future__ import annotations
 
 import math
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import torch
 
-from worQt.billiards_physics import GRAVITY, LENGTH, RADIUS, REACH, WIDTH
-from worQt.billiards_physics import Physics
+from worQt.billiards_physics import CollisionLaw, CushionLaw, DEEPEST
+from worQt.billiards_physics import FINEST, GRAVITY, HAIR, LENGTH, Physics
+from worQt.billiards_physics import RADIUS, REACH, WIDTH, wallShares
+from worQt.billiards_physics._runs import _tableFrom
 
-from . import PhysicsTest
+from . import PhysicsTest, nonsense
+
+
+def thrown(speed: float, cut: float) -> float:
+  """The 'thrown' function returns how far off the line of the balls'
+  middles ball 2 goes, in degrees, cut 'cut' degrees by a ball 1 at 'speed'
+  without spin: Alciatore's formula (TP A.14, from memory)."""
+  across = speed * math.sin(math.radians(cut))
+  along = speed * math.cos(math.radians(cut))
+  grip = 0.009951 + 0.108 * math.exp(-1.088 * across)
+  return math.degrees(math.atan(
+    min(grip * along / across, 1.0 / 7.0) * across / along))
 
 
 class TestLaws(PhysicsTest):
@@ -227,6 +250,218 @@ class TestLaws(PhysicsTest):
       first, second = physics.parted(apart, still)
       self.assertTrue(torch.equal(first, apart))
       self.assertTrue(torch.equal(second, still))
+
+  def test_thrown_by_a_cut(self) -> None:
+    """A cut without spin throws ball 2 as far as the formula has it,
+    within half a degree, 15 to 75 degrees, half a metre a second
+    to four; at 30 degrees more than three times as far slow as hard."""
+    physics = Physics()
+    hits = [(speed, cut) for cut in (15.0, 30.0, 45.0, 60.0, 75.0)
+            for speed in (0.5, 1.0, 2.0, 4.0)]
+    ones = torch.tensor([(0.0, 0.0, 0.0, speed, 0.0, 0.0, 0.0)
+                         for speed, _ in hits])
+    others = torch.zeros_like(ones)
+    way = torch.deg2rad(torch.tensor([cut for _, cut in hits]))
+    others[:, 0], others[:, 1] = (2.0 * RADIUS * torch.sin(way),
+                                  2.0 * RADIUS * torch.cos(way))
+    with torch.no_grad():
+      second = physics.collided(ones, others)[1]
+    told = torch.rad2deg(way - torch.atan2(second[:, 2], second[:, 3]))
+    for (speed, cut), found in zip(hits, told.tolist()):
+      self.assertLess(abs(found - thrown(speed, cut)), 0.5, (speed, cut))
+    self.assertGreater(float(told[4]), 3.0 * float(told[7]))
+
+  def test_thrown_on_the_table(self) -> None:
+    """What a meeting alone makes of a cut, 'collided', is what a table
+    played makes of it, hard and thin too: the line of the middles turns as
+    the two go past each other, by a degree and more at the worst here, and
+    they push along it as it is. Seen along the line it has turned to they
+    part, whichever is called the first."""
+    physics = Physics()
+    hits = [(speed, cut) for speed in (0.5, 4.0, 6.0)
+            for cut in (30.0, 60.0, 75.0)]
+    fast = torch.tensor([speed for speed, _ in hits])
+    way = torch.deg2rad(torch.tensor([cut for _, cut in hits]))
+    line = torch.stack((torch.sin(way), torch.cos(way)), -1)
+    balls = torch.zeros(9, 2, 7)
+    balls[:, 1, 0:2] = 0.3
+    balls[:, 0, 0:2] = 0.3 - (2.0 * RADIUS - HAIR) * line
+    balls[:, 0, 3] = fast
+    one = torch.zeros(9, 5)
+    one[:, 0], one[:, 1] = -fast * torch.sin(way), fast * torch.cos(way)
+    other = torch.zeros(9, 5)
+    with torch.no_grad():
+      left = physics.played(balls, 0.0007)
+      first, second = physics.collided(balls[:, 0], balls[:, 1])
+      for told, met in ((left[:, 1], second), (left[:, 0], first)):
+        ways = [torch.atan2(ball[:, 2], ball[:, 3]) for ball in (told, met)]
+        self.assertLess(float(torch.rad2deg(ways[0] - ways[1]).abs().max()),
+                        0.05)
+      across, along = physics.metLineOf(one, other).unbind(-1)
+      apart = physics.parted(one, other)
+      parts = (apart[1] - apart[0])[:, 0] * across + (
+        apart[1] - apart[0])[:, 1] * along
+      about = one.new_tensor((-1.0, -1.0, -1.0, -1.0, 1.0))
+      turned = physics.metLineOf(other * about, one * about)
+    self.assertGreater(float(torch.rad2deg(torch.atan2(across, along))[8]),
+                       1.0)
+    self.assertGreater(float(parts.min()), 0.0)
+    self.assertLess(float((turned - torch.stack((across, along), -1)
+                           ).abs().max()), 1e-5)
+
+  def test_harder_and_shorter(self) -> None:
+    """Two balls that meet at 0.1, 2 and 8 m/s are together 0.46, 0.25
+    and 0.19 of a thousandth of a second, pressed the deeper the harder,
+    and part at 0.98, 0.95 and 0.94 of the speed they met at."""
+    physics = Physics()
+    speeds = torch.tensor((0.1, 2.0, 8.0))
+    balls = torch.zeros(3, 2, 7)
+    balls[:, :, 0], balls[:, 1, 1], balls[:, 0, 3] = 0.3, 0.5, speeds
+    balls[:, 0, 1] = 0.5 - 2.0 * RADIUS + HAIR
+    lasts, deepest = torch.zeros(3), torch.zeros(3)
+    still = torch.zeros(3, 5)
+    came = torch.stack((still[:, 0], speeds, *still[:, 0:3].unbind(-1)), -1)
+    with torch.no_grad():
+      for _ in range(120):
+        balls = physics.played(balls, FINEST)
+        overlap = 2.0 * RADIUS - HAIR - (balls[:, 1, 1] - balls[:, 0, 1])
+        lasts = lasts + FINEST * (overlap > 0.0)
+        deepest = torch.maximum(deepest, overlap)
+      first, second = physics.parted(came, still)
+    for found, told in zip(lasts.tolist(), (4.6e-4, 2.5e-4, 1.9e-4)):
+      self.assertLess(abs(found - told), 1.5e-5)
+    self.assertLess(abs(float(deepest[1]) - 1.66e-4), 5e-6)
+    self.assertLess(float(deepest[2]), 6e-4)
+    parts = (second - first)[:, 1] / speeds
+    for found, told in zip(parts.tolist(), (0.98, 0.95, 0.94)):
+      self.assertAlmostEqual(found, told, 2)
+
+  def test_a_row(self) -> None:
+    """Ball 1 without spin full on two that touch sends the far one off
+    with most of its speed and leaves the middle one under an eighth."""
+    speeds = (0.5, 1.5, 5.0)
+    balls = torch.zeros(3, 3, 7)
+    balls[:, :, 0], balls[:, 1, 1] = 0.7, 1.0
+    balls[:, 2, 1] = 1.0 + 2.0 * RADIUS
+    for k, speed in enumerate(speeds):
+      balls[k, 0, 1] = 1.0 - 2.0 * RADIUS - 0.0004 * speed
+      balls[k, 0, 3] = speed
+    with torch.no_grad():
+      left = Physics().played(balls, 0.0025)[..., 3]
+    for told, speed in zip(left.tolist(), speeds):
+      self.assertGreater(told[2], 0.93 * speed)
+      self.assertLess(told[1], 0.12 * speed)
+      self.assertGreater(told[1], 0.0)
+
+  def test_springs_and_dampers(self) -> None:
+    """A contact begins softly: a thousandth of a millimetre in, a
+    cushion pushes a ball coming at 2 m/s with a hundredth of what it does
+    three millimetres in, two balls each other with a fiftieth of what
+    they do a tenth of one in. What a spring holds is what it took to press
+    it, past the packed rubber too; and it never pushes harder than its law
+    allows."""
+    physics = nonsense(6, 0.3)
+    cushion, collision = physics.cushion, physics.collision
+    came = torch.tensor(((0.0, -2.0, 0.0, 0.0, 0.0),) * 2)
+    one, still = came.abs(), torch.zeros(2, 5)
+    with torch.no_grad():
+      light, deep = cushion.forces(came, torch.tensor((1e-6, 3e-3)))[:, 0]
+      self.assertGreater(float(light), 0.0)
+      self.assertLess(float(light), 0.01 * float(deep))
+      light, deep = collision.forces(one, still,
+                                     torch.tensor((1e-6, 1e-4)))[:, 1]
+      self.assertGreater(float(light), 0.0)
+      self.assertLess(float(light), 0.02 * float(deep))
+      #  Not moving, so that the spring alone pushes.
+      for law, most in ((cushion, 0.0195), (collision, 5e-4)):
+        depths = torch.linspace(0.0, most, 400)
+        rest = torch.zeros(400, 5)
+        pushed = (law.forces(rest, depths)[:, 0] if law is cushion
+                  else law.forces(rest, rest, depths)[:, 1])
+        took = torch.cumsum(0.5 * (pushed[1:] + pushed[:-1]), 0) * (
+          most / 399.0)
+        held = law.storedIn(depths)
+        self.assertLess(float((held[1:] - took).abs().max()),
+                        2e-3 * float(took[-1]))
+        self.assertGreater(float((held[1:] - held[:-1]).min()), 0.0)
+        if law is cushion:
+          self.assertGreaterEqual(
+            float((law.mostOf(depths) - pushed).min()), 0.0)
+
+  def test_stopped_before_the_wall(self) -> None:
+    """A ball square into a cushion at 10 m/s sinks past the depth at
+    which the rubber is packed and not to the wall, in a cushion as soft
+    and as little damped as one may learn to be too; it comes off as
+    'struck' has it, with less than it came with. Played a little at a
+    time it is handed on with its height: the slate gives under the
+    press."""
+    soft = Physics()
+    for net in (soft.cushion.springNet, soft.cushion.damperNet):
+      torch.nn.init.constant_(net[-1].bias, -20.0)
+    came = torch.tensor(((0.0, -10.0, 0.0, 0.0, 0.0),))
+    for physics in (Physics(), soft):
+      ball, deepest = torch.zeros(1, 1, 9), 0.0
+      ball[0, 0, 0:4] = torch.tensor((0.7, REACH - HAIR, 0.0, -10.0))
+      with torch.no_grad():
+        for _ in range(80):
+          ball = physics.played(ball, 0.0001)
+          deepest = max(deepest, REACH - HAIR - float(ball[0, 0, 1]))
+        told = float(physics.struck(came)[0, 1])
+      self.assertGreater(deepest, CushionLaw.PACKED + 0.002)
+      self.assertLess(deepest, DEEPEST - 0.0005)
+      self.assertLess(abs(float(ball[0, 0, 3]) - told), 0.05)
+      self.assertLess(told, 9.5)
+      self.assertGreater(told, 8.0)
+
+  def test_the_grip_stays(self) -> None:
+    """Whatever is learned, the cloth grips a sliding ball with two
+    fifteenths of its weight to three tenths, and by the slip alone; and
+    two balls with three tenths of their push at the most."""
+    slips = torch.linspace(0.0, 8.0, 200)
+    for seed in range(4):
+      physics = nonsense(seed, 4.0)
+      with torch.no_grad():
+        grip = physics.cloth.gripOf(slips)
+        between = physics.collision.gripOf(slips)
+      self.assertGreaterEqual(float(grip.min()), 0.2 / 1.5 - 1e-6)
+      self.assertLessEqual(float(grip.max()), 0.2 * 1.5 + 1e-6)
+      self.assertGreater(float(between.min()), 0.0)
+      self.assertLessEqual(float(between.max()),
+                           CollisionLaw.TIGHTEST + 1e-6)
+
+  def test_the_walls_are_watched(self) -> None:
+    """No net of an untaught table is near a wall; one pushed as far as it
+    goes is told to lie on it wherever it is asked, and the others not."""
+    physics = Physics()
+    told = wallShares(physics)
+    self.assertEqual(len(told), 8)
+    self.assertEqual(set(told.values()), {0.0})
+    torch.nn.init.constant_(physics.cushion.springNet[-1].bias, -20.0)
+    torch.nn.init.constant_(physics.collision.gripNet[-1].bias, 20.0)
+    told = wallShares(physics)
+    self.assertEqual({name for name, share in told.items() if share == 1.0},
+                     {'cushion, spring', 'balls, grip'})
+    self.assertEqual(sorted(told.values())[:6], [0.0] * 6)
+
+  def test_an_old_table_is_not_read(self) -> None:
+    """The numbers of a table whose cloth was told the ball's speed as
+    well do not go into this one; and where the research reads a table it
+    kept, one of those is told by its name and by what to do."""
+    kept = Physics().state_dict()
+    for net in ('gripNet', 'twistNet'):
+      name = 'cloth.%s.0.weight' % net
+      kept[name] = kept[name].repeat(1, 2)
+    with self.assertRaises(RuntimeError):
+      Physics().load_state_dict(kept)
+    with TemporaryDirectory() as folder:
+      old, new = Path(folder) / 'round-1.pt', Path(folder) / 'round-2.pt'
+      torch.save(kept, old)
+      torch.save(Physics().state_dict(), new)
+      with self.assertRaises(ValueError) as told:
+        _tableFrom(old)
+      self.assertIn('round-1.pt', str(told.exception))
+      self.assertIn('move it away', str(told.exception))
+      Physics().load_state_dict(_tableFrom(new))
 
   def test_played(self) -> None:
     """Three balls played for a second and a half stay on the cloth,

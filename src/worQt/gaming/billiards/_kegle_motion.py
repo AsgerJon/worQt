@@ -14,6 +14,7 @@ from typing import NamedTuple, TYPE_CHECKING
 import numpy
 
 from ._carom_table import Ball
+from ._kegle_lane import KegleLane
 from ._kegle_pin import KeglePin
 from ._kegle_pins import PinContacts, PinField
 from ._kegle_table import HOLE_NAMES, KegleTable
@@ -149,7 +150,10 @@ class KegleMotion(NamedTuple):
     """The 'glided' method returns the 'Glide' of 'balls', none busy
     ('busy'), over the cloth as 'Motion.glided' has it, the pockets'
     slots open and their jaws met ('engine'), ending also as a ball comes
-    into a pin's zone or over a hole ('captured' then takes it)."""
+    into a pin's zone or over a hole ('captured' then takes it).
+    '_kegle_glide_kernels' has it a second time, compiled, for the
+    strokes the computer opponent plays in its head: a change here is a
+    change there, and 'test_kegle_lane' fails until it is."""
     motion = self.engine()
     cloth, radius = motion.cloth, motion.table.radius
     pockets = self.table.pockets()
@@ -202,7 +206,7 @@ class KegleHits:
   """
   KegleHits steps keglebillard's balls and pins together, for its
   'motion', through their hits on the cushions, on each other and on
-  the pins, and while any pin moves ('_kegle_kernels.kegleRun'): made of
+  the pins, and while any pin moves, in a 'KegleLane' of its own: made of
   the balls and the 'field' of pins as they begin
   ('KegleMotion.hitsOf'), 'run' steps them on for so long, as often as
   asked, until all are clear, 'over', or, if it 'settles' (a shot
@@ -216,63 +220,21 @@ class KegleHits:
   ball is stepped on the motion's own cloth, the one it glides on.
   """
 
-  __slots__ = ('motion', 'field', 'names', 'arrays', 'rules', 'red',
-               'used', 'over', 'settled', 'settles')
+  __slots__ = ('field', 'lane', 'used', 'over', 'settled', 'settles')
+
+  # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+  #  CONSTRUCTORS   # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+  # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 
   def __init__(self, motion: KegleMotion, balls: tuple[Ball, ...],
                field: PinField, settles: bool = False) -> None:
-    import warp as wp
-
-    #  The kernels' module is loaded before Warp is started, though
-    #  nothing of it is used here: loading it tells Warp to start
-    #  without the lines it writes otherwise (a process whose first
-    #  shot went through the pins wrote them into the game's output).
-    from . import _kegle_kernels
-    from ._kegle_pins import _rulesOf as pinRulesOf
-    from ._motion import _rulesOf as hitRulesOf
-    wp.init()
-    self.motion, self.field = motion, field
-    self.names = [ball.name for ball in balls]
-    self.red = self.names.index('red') if 'red' in self.names else -1
-    self.rules = (hitRulesOf(motion.motion),
-                  pinRulesOf(field, motion.motion.cloth),
-                  _pocketRulesOf(motion.table))
+    """The '__init__' method lays 'balls' and 'field' out in a
+    'KegleLane' of their own, their dots turned as they go."""
+    self.field = field
+    self.lane = KegleLane(motion, field, len(balls), True)
+    self.lane.laid(balls, field, _goingOf(motion.engine(), balls))
     self.used, self.over, self.settled = 0.0, False, False
     self.settles = True if settles else False
-    pins, names = field.pins, self.names
-    values = {
-      'spheres': (wp.vec2d, [(z, size) for _, _, z, size in field.spheres]),
-      'place': (wp.vec2d, [(each.x, each.y) for each in balls]),
-      'turn': (wp.vec4d, [tuple(each.turn) for each in balls]),
-      'speed': (wp.vec2d, [(each.vx, each.vy) for each in balls]),
-      'spin': (wp.vec3d, [(each.wx, each.wy, each.wz) for each in balls]),
-      'settling': (wp.int32, [1 if each.settling else 0 for each in balls]),
-      'going': (wp.int32, _goingOf(motion.engine(), balls)),
-      'pinGoing': (wp.int32, [0] * len(balls)),
-      'pinNow': (wp.int32, [0] * len(balls)),
-      'lifts': (wp.float64, [0.0] * len(balls)),
-      'pinP': (wp.vec3d, [tuple(pin.p) for pin in pins]),
-      'pinV': (wp.vec3d, [tuple(pin.v) for pin in pins]),
-      'pinQ': (wp.quatd, [(pin.q[1], pin.q[2], pin.q[3], pin.q[0])
-                          for pin in pins]),
-      'pinW': (wp.vec3d, [tuple(pin.w) for pin in pins]),
-      'awake': (wp.int32, [2 if pin.off else 1 if pin.awake else 0
-                           for pin in pins]),
-      'credit': (wp.int32, [names.index(pin.credit) if pin.credit in names
-                            else -1 for pin in pins]),
-      'mover': (wp.int32, [names.index(pin.mover) if pin.mover in names
-                           else -1 for pin in pins]),
-      'quiet': (wp.float64, [pin.quiet for pin in pins]),
-      'held': (wp.int32, [0] * len(pins)),
-      'propped': (wp.int32, [1 if pin.propped else 0 for pin in pins]),
-      'holes': (wp.vec2d, list(motion.table.pockets().holes)),
-      'jaws': (wp.vec3d, [(x, y, float(side))
-                          for x, y, side in motion.engine().jawsOf()])}
-    self.arrays = {name: wp.array(data, dtype, None, None, None, None,
-                                  'cpu')
-                   for name, (dtype, data) in values.items()}
-    self.arrays['events'] = wp.zeros(1024, wp.vec4i, 'cpu')
-    self.arrays['out'] = wp.zeros(4, wp.float64, 'cpu')
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   #  PUBLIC METHODS   # # # # # # # # # # # # # # # # # # # # # # # # # # # #
@@ -280,17 +242,7 @@ class KegleHits:
 
   def balls(self, ) -> tuple[Ball, ...]:
     """The 'balls' method returns the balls now."""
-    got = {name: self.arrays[name].numpy() for name in (
-      'place', 'turn', 'speed', 'spin', 'settling')}
-    out = []
-    for k, name in enumerate(self.names):
-      x, y = (float(value) for value in got['place'][k])
-      vx, vy = (float(value) for value in got['speed'][k])
-      wx, wy, wz = (float(value) for value in got['spin'][k])
-      turn = tuple(float(value) for value in got['turn'][k])
-      out.append(Ball(name, x, y, turn, vx, vy, wx, wy, wz,
-                      bool(got['settling'][k])))
-    return tuple(out)
+    return self.lane.balls()
 
   def run(self, seconds: float,
           whole: bool) -> tuple[tuple[Ball, ...], float, tuple]:
@@ -300,78 +252,16 @@ class KegleHits:
     end up to a step past it. Returns the balls, how long it took, and
     the contacts that began meanwhile, in order; the field's pins are
     left as they are now."""
-    import warp as wp
-
-    from . import _kegle_kernels as kernels
-    a, (hits, rules, pockets) = self.arrays, self.rules
     begun, log = self.used, []
     while not self.over and self.used - begun < seconds:
-      wp.launch(kernels.kegleRun, 1,
-                [hits, rules, pockets, a['holes'], a['jaws'],
-                 a['spheres'], a['place'], a['turn'],
-                 a['speed'], a['spin'], a['settling'], a['going'],
-                 a['pinGoing'], a['pinNow'], a['lifts'], a['pinP'],
-                 a['pinV'], a['pinQ'], a['pinW'], a['awake'], a['credit'],
-                 a['mover'], a['quiet'], a['held'], a['propped'],
-                 self.red, float(begun),
-                 float(self.used), float(seconds), 1 if whole else 0,
-                 100000000, 1 if self.settles else 0, a['events'],
-                 a['out']], [], [], [], 'cpu')
-      used, _, clear, logged = (float(value)
-                                for value in a['out'].numpy()[:4])
-      log.extend(self._touchesOf(a['events'].numpy()[:int(logged)]))
-      self.used = used
-      if clear:
+      self.used, ended, _, began = self.lane.stepped(
+        begun, self.used, seconds, whole, self.settles, False, 0)
+      log.extend(began)
+      if ended:
         self.over = True
-        self.settled = clear > 1.5
-    self._pinsBack()
+        self.settled = ended == 2
+    self.lane.raised(self.field)
     return self.balls(), self.used - begun, tuple(log)
-
-  # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
-  #  PRIVATE METHODS  # # # # # # # # # # # # # # # # # # # # # # # # # # # #
-  # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
-
-  def _touchesOf(self, events: numpy.ndarray) -> list:
-    """Returns the contacts the kernel logged as 'events', (step, kind,
-    first, second), each a 'Touch', in order: by step, sorted within
-    one."""
-    names, pins = self.names, self.field.pins
-    groups = {}
-    for step, kind, first, second in events:
-      one = names[first]
-      if kind == 0:
-        touch = Touch('cushion', one, CUSHIONS[second])
-      elif kind == 1:
-        touch = Touch('ball', one, names[second])
-      elif kind == 2:
-        touch = Touch('pin', one, str(pins[second].number))
-      else:
-        touch = Touch('pocket', one, HOLE_NAMES[second])
-      groups.setdefault(int(step), []).append(touch)
-    out = []
-    for step in sorted(groups):
-      out.extend(sorted(groups[step]))
-    return out
-
-  def _pinsBack(self, ) -> None:
-    """Sets the field's pins as the kernel has them now."""
-    got = {name: self.arrays[name].numpy() for name in (
-      'pinP', 'pinV', 'pinQ', 'pinW', 'awake', 'credit', 'mover',
-      'quiet', 'propped')}
-    names = self.names
-    for k, pin in enumerate(self.field.pins):
-      pin.p = [float(value) for value in got['pinP'][k]]
-      pin.v = [float(value) for value in got['pinV'][k]]
-      x, y, z, w = (float(value) for value in got['pinQ'][k])
-      pin.q = [w, x, y, z]
-      pin.w = [float(value) for value in got['pinW'][k]]
-      pin.awake = int(got['awake'][k]) == 1
-      pin.off = int(got['awake'][k]) == 2
-      credit, mover = int(got['credit'][k]), int(got['mover'][k])
-      pin.credit = names[credit] if credit >= 0 else ''
-      pin.mover = names[mover] if mover >= 0 else ''
-      pin.quiet = float(got['quiet'][k])
-      pin.propped = int(got['propped'][k]) == 1
 
 
 class KegleRecorder(NamedTuple):
@@ -538,19 +428,6 @@ def _engineOf(motion: Motion, table: KegleTable) -> Motion:
   """Returns 'motion' with the pockets of 'table'."""
   return Motion(motion.table, motion.cloth, motion.cushion, motion.carom,
                 table.pockets())
-
-
-@functools.lru_cache(maxsize=16)
-def _pocketRulesOf(table: KegleTable) -> object:
-  """Returns the kernel's 'PocketRules' for the pockets of 'table'."""
-  from . import _kegle_kernels as kernels
-  from ._kegle_table import PARKED, PARKED_APART
-  pockets = table.pockets()
-  rules = kernels.PocketRules()
-  rules.corner, rules.half = float(pockets.corner), float(pockets.half)
-  rules.radius, rules.parked = float(pockets.radius), PARKED
-  rules.apart = PARKED_APART
-  return rules
 
 
 def _goingOf(motion: Motion, balls: tuple[Ball, ...]) -> list:

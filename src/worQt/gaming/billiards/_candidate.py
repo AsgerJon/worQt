@@ -18,18 +18,21 @@ class Candidate:
   cue ball passing on the object ball's left; the cushion it goes off
   first, 'via', empty for a direct hit; and an 'idea' in words.
 
-  'rating' is filled in by the opponent: the share of its neighbours in
-  aim, pace and point struck that score (three-cushion) or their mean
-  points (keglebillard); 'asMeant' what it makes struck exactly;
-  'tried' how many neighbours were played, 'total' what they made in
-  all and 'fouls' how many were fouls; 'cell' is its place in the list
-  it came from, by which its neighbours there are found, 'prior' what
-  those promise, and 'place' where red in hand is put down for it.
+  'rating' is filled in by the opponent: how often it scores with the
+  slips of the hand on it, as far as it knows (three-cushion), or their
+  mean points (keglebillard), and 'count' how many slips that rests on,
+  its own and those of the strokes beside it; 'asMeant' is what it makes
+  struck exactly, 'None' while it has not been struck so; 'tried' how
+  many slips of its own were played, 'total' what they made in all,
+  'fouls' how many were fouls and 'kisses' how many kissed
+  ('Itinerary'); 'cell' is its place in the list it came from, by which
+  its neighbours there are found, 'prior' what those promise, and
+  'place' where red in hand is put down for it.
   """
 
   __slots__ = ('angle', 'speed', 'top', 'side', 'ball', 'thick', 'via',
                'idea', 'rating', 'asMeant', 'tried', 'total', 'fouls',
-               'cell', 'prior', 'place')
+               'kisses', 'cell', 'prior', 'place', 'count')
 
   def __init__(self, angle: float, speed: float, top: float, side: float,
                ball: str, thick: float, via: str, idea: str) -> None:
@@ -46,9 +49,11 @@ class Candidate:
     self.tried = 0
     self.total = 0.0
     self.fouls = 0
+    self.kisses = 0
     self.cell = None
     self.prior = 0.0
     self.place = None
+    self.count = 0.0
 
   def stroke(self, ) -> tuple:
     """The 'stroke' method returns angle, speed, top and side."""
@@ -58,9 +63,24 @@ class Candidate:
             side: float) -> tuple:
     """The 'moved' method returns the stroke with its aim off by 'aim'
     degrees, its speed by the share 'pace' and its point struck by 'top'
-    and 'side' radii: a neighbour."""
-    return (self.angle + math.radians(aim), self.speed * (1.0 + pace),
+    and 'side' radii: a neighbour, never slower than a tenth of what was
+    meant, as 'Skill.executed' has it."""
+    return (self.angle + math.radians(aim),
+            self.speed * max(1.0 + pace, 0.1),
             self.top + top, self.side + side)
+
+  def redrawn(self, angle: float, speed: float, top: float,
+              side: float) -> Candidate:
+    """The 'redrawn' method returns the candidate with another stroke
+    beside its own in its place: thought of alike, rated as it was till
+    it is rated anew, and not yet struck as meant."""
+    out = Candidate(angle, speed, top, side, self.ball, self.thick,
+                    self.via, self.idea)
+    for name in ('rating', 'tried', 'total', 'fouls', 'kisses', 'cell',
+                 'prior', 'place', 'count'):
+      setattr(out, name, getattr(self, name))
+    out.asMeant = None
+    return out
 
   def unnatural(self, ) -> float:
     """The 'unnatural' method returns how far the stroke is from the
@@ -79,4 +99,4 @@ class Candidate:
             'thick': round(self.thick, 4), 'via': self.via,
             'idea': self.idea, 'rating': round(self.rating, 3),
             'asMeant': self.asMeant, 'tried': self.tried,
-            'fouls': self.fouls}
+            'fouls': self.fouls, 'kisses': self.kisses}

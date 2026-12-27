@@ -12,13 +12,15 @@ from typing import NamedTuple
 Turn = tuple[float, float, float, float]
 STILL: Turn = (1.0, 0.0, 0.0, 0.0)
 #  mm: a ball this far below the table's foot is off it, gone into a
-#  pocket and kept there ('KegleTable.parkedAt'), out of play.
+#  pocket ('KegleTable.parkedAt') or over a cushion ('SteppedTables') and
+#  kept there, out of play.
 PARKED_BELOW = -10000.0
 
 
 def isParked(x: float, y: float) -> bool:
   """The 'isParked' function tells whether a ball with its middle at 'x',
-  'y' is off the table, gone into a pocket and kept far off it."""
+  'y' is off the table, gone into a pocket or over a cushion, and kept far
+  off it."""
   return y < PARKED_BELOW
 
 
@@ -39,9 +41,14 @@ class Ball(NamedTuple):
   in mm as the table has them; how it is turned, 'turn', a unit
   quaternion, its scalar first; how fast it moves, 'vx' and 'vy' in
   mm/s; how fast it spins, 'wx', 'wy' and 'wz' in rad/s about the
-  table's axes, 'wz' about the vertical, the side spin; and whether it
+  table's axes, 'wz' about the vertical, the side spin; whether it
   is 'settling', its roll over, rolling back the little the felt pushes
-  it as it comes to rest, which it does once until struck or hit again.
+  it as it comes to rest, which it does once until struck or hit again;
+  how high it is over the cloth, 'z' in mm, from where it lies at rest on
+  it, so that its middle is its radius and 'z' up; and how fast it rises,
+  'vz' in mm/s, below nought falling. On the stepped table a ball hops and
+  flies, and is a hair under nought as it lands ('SteppedMotion'); on the
+  game's own the two are nought always.
 
   A sphere rolls the same however it is turned, so the physics need not
   know; but the balls carry dots, and the dots show it.
@@ -57,6 +64,8 @@ class Ball(NamedTuple):
   wy: float = 0.0
   wz: float = 0.0
   settling: bool = False
+  z: float = 0.0
+  vz: float = 0.0
 
 
 class CaromTable(NamedTuple):
@@ -155,7 +164,10 @@ class CaromTable(NamedTuple):
     is put down, the cue ball first, then red, then the other, so a spot
     is taken only by a ball that stays or one already put back, and the
     order of 'concerned' changes nothing; a name in it that is no ball of
-    the table raises."""
+    the table raises. Red struck, which only a sandbox lets a player and
+    the code has no spot for, keeps its own, and white has the cue
+    ball's."""
+    cue = 'yellow' if cue == 'yellow' else 'white'
     other = 'yellow' if cue == 'white' else 'white'
     spots = {cue: 3, 'red': 1, other: 2}
     lying = {ball.name: ball for ball in balls}

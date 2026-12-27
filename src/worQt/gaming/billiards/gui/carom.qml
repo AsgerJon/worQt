@@ -68,24 +68,25 @@ Item {
   //  'BallDesign', pushed by 'TableView.setBallDesign'): 'dotCount'
   //  marks a ball, each 'dotLong' by 'dotWide' mm from its middle
   //  along the surface, its corners rounded 'dotRound' mm, each long
-  //  side turned 'dotTwist' radians from the one before, of
-  //  'dotShade'; the balls' own colours, and what each is drawn with
-  //  where it is flat, a trail, a halo. ('mark' is the ghost ball's.)
+  //  side turned 'dotTwist' radians from the one before. The colours of
+  //  the balls in the game played are its livery's ('Livery', pushed by
+  //  'TableView.setLivery'): each ball's own, its marks', and what it is
+  //  drawn with where it is flat, a trail, a halo, keglebillard's marked
+  //  white there told from the white. ('mark' is the ghost ball's.)
   property int dotCount: 6
   property real dotLong: 13
   property real dotWide: 2.5
   property real dotRound: 2.5
   property real dotTwist: 1.0471975511965976
-  property color dotShade: "#0e0e0e"
   property color whiteBody: "#f2ecd9"
   property color yellowBody: "#f5b21b"
   property color redBody: "#c4141b"
+  property color whiteDots: "#0e0e0e"
+  property color yellowDots: "#0e0e0e"
+  property color redDots: "#0e0e0e"
   property color whiteTint: "#f2ecd9"
   property color yellowTint: "#f5b21b"
   property color redTint: "#e0262d"
-  //  Keglebillard's marked white: white, its marks its mark (the
-  //  user); its trail and halo a pale grey to tell it from the white.
-  readonly property color markedTint: kegler ? "#cfcfcf" : root.yellowTint
   property real noseHeight: 37
   property real cushionDepth: 50
   property real cushionTop: 45
@@ -105,7 +106,24 @@ Item {
   property var diamondPlaces: []
   property var shapes: ({})
   property url roomLight
-  property color clothBounce: kegler ? "#3fd2dc" : "#3fb4ea"
+  //  What the tables are clothed in, each its own bed and cushions, and
+  //  the light the cloth of the one played at throws up on the balls:
+  //  their liveries', as 'TableView.setLivery' hands them over; and what
+  //  keglebillard's pins are, the wood and the rings round the waist.
+  property color caromCloth: "#1593d2"
+  property color caromCushion: "#1593d2"
+  property color keglerCloth: "#12b3bf"
+  property color keglerCushion: "#12b3bf"
+  property color caromBounce: "#3fb4ea"
+  property color keglerBounce: "#3fd2dc"
+  property color pinWood: "#dcbf92"
+  property color pinRing: "#5a3a20"
+  //  While 'pinGlow', the rings glow in 'pinRing' (the user: "optionally
+  //  glowing with some colour. Visual only"): they shine by themselves,
+  //  the wood by them catches it, and a soft light stands round them, no
+  //  blur over the picture.
+  property bool pinGlow: false
+  property color clothBounce: kegler ? keglerBounce : caromBounce
   //  Keglebillard, the second game: the cloth more cyan, the six holes
   //  milled in, 'holeRadius' each, at 'holePlaces', the pins, pale wood,
   //  three dark grooves round each one's waist, 'pinGrooves' ('y' up, 'r'
@@ -239,7 +257,7 @@ Item {
   readonly property var trenchTints: ({
     "white": Qt.colorEqual(root.whiteBody, "#f2ecd9")
              ? "#ffffff" : Qt.lighter(root.whiteTint, 1.25),
-    "yellow": root.markedTint,
+    "yellow": root.yellowTint,
     "red": Qt.colorEqual(root.redBody, "#c4141b")
            ? "#ff5c5c" : Qt.lighter(root.redTint, 1.3)
   })
@@ -263,7 +281,7 @@ Item {
   property real handLength: 700
   property real handWidth: 240
   property var ballTints: ({
-    "white": root.whiteTint, "yellow": root.markedTint,
+    "white": root.whiteTint, "yellow": root.yellowTint,
     "red": root.redTint
   })
   readonly property vector3d cameraForward: camera.forward
@@ -471,6 +489,10 @@ Item {
   //  'flinging', a tap on a pin of the table played asks for it to be
   //  sent flying, by its number.
   property bool flinging: false
+  //  While 'aimLocked', the computer's turn (the user: "It should be
+  //  locked when the computer is thinking"), the camera does not turn
+  //  under the mouse and no ball is chosen by a tap.
+  property bool aimLocked: false
   //  The words the scene says itself, as 'TableView.setWords' sends them,
   //  and the keys the walker walks by, the language's: forward, left,
   //  back, right (W A S D, or Z Q S D on AZERTY keyboards).
@@ -535,6 +557,13 @@ Item {
                        channel(colour.b))
   }
 
+  //  The colour 'share' of the way from 'first' to 'second'.
+  function mixed(first, second, share) {
+    return Qt.rgba(first.r + (second.r - first.r) * share,
+                   first.g + (second.g - first.g) * share,
+                   first.b + (second.b - first.b) * share, 1)
+  }
+
   //  Where on the cloth, in the scene, the point 'x', 'y' of 'item' is,
   //  'item' showing the view from above, straight down: its middle right
   //  under the camera, so far out per pixel as the camera's reach says.
@@ -563,16 +592,17 @@ Item {
     eulerRotation: Qt.vector3d(0, turn, 0)
   }
 
-  //  A keglebillard pin, pale wood, three dark grooves round its waist,
-  //  its foot at the node's middle; 'tappable' by its 'number' (a debug,
-  //  'flinging'); evaporating 'fizzle' of the way (nought whole, one
-  //  gone): darkened, glowing white-blue, then faded.
+  //  A keglebillard pin of 'pinWood', three rings of 'pinRing' round
+  //  its waist, its foot at the node's middle; 'tappable' by its
+  //  'number' (a debug, 'flinging'); evaporating 'fizzle' of the way
+  //  (nought whole, one gone): charred, glowing white-blue, then faded.
   component PinLook: Node {
     id: look
     property real fizzle: 0
     property bool tappable: false
     property int number: -1
     readonly property real dark: Math.min(fizzle / 0.3, 1)
+    readonly property color charred: Qt.rgba(0.053, 0.069, 0.093, 1)
     readonly property real glow: fizzle < 0.2 ? fizzle / 0.2
                                               : (1 - fizzle) / 0.8
     readonly property real solid: 1 - Math.max(fizzle - 0.3, 0) / 0.7
@@ -581,9 +611,7 @@ Item {
       pickable: look.tappable
       geometry: root.pinShape
       materials: PrincipledMaterial {
-        baseColor: Qt.rgba(0.863 - 0.81 * look.dark,
-                           0.749 - 0.68 * look.dark,
-                           0.573 - 0.48 * look.dark, 1)
+        baseColor: root.mixed(root.pinWood, look.charred, look.dark)
         metalness: 0
         roughness: 0.55
         emissiveFactor: Qt.vector3d(0.6, 0.85, 1.0).times(1.8 * look.glow)
@@ -599,13 +627,39 @@ Item {
         y: modelData.y
         scale: Qt.vector3d(modelData.r / 50, 0.008, modelData.r / 50)
         materials: PrincipledMaterial {
-          baseColor: "#5a3a20"
+          baseColor: root.pinRing
           metalness: 0
           roughness: 0.7
           emissiveFactor: Qt.vector3d(0.6, 0.85, 1.0).times(1.8 * look.glow)
+            .plus(root.linear(root.pinRing).times(
+              root.pinGlow ? 3.0 * look.solid : 0))
           opacity: look.solid
           alphaMode: look.fizzle > 0 ? PrincipledMaterial.Blend
                                      : PrincipledMaterial.Opaque
+        }
+      }
+    }
+    //  The glow round the rings: a near one on the wood by them, a far,
+    //  faint one in the air.
+    Repeater3D {
+      model: root.pinGlow && root.pinGrooves.length > 0 ? [
+        { wide: 24, high: 22, strong: 0.55 },
+        { wide: 62, high: 58, strong: 0.16 }] : []
+      delegate: Model {
+        source: "#Sphere"
+        castsShadows: false
+        receivesShadows: false
+        y: root.pinGrooves[1].y
+        scale: Qt.vector3d(modelData.wide / 100, modelData.high / 100,
+                           modelData.wide / 100)
+        materials: CustomMaterial {
+          property vector3d haloColor: root.linear(root.pinRing)
+          property real haloStrength: modelData.strong * look.solid
+          shadingMode: CustomMaterial.Unshaded
+          sourceBlend: CustomMaterial.One
+          destinationBlend: CustomMaterial.One
+          vertexShader: "halo.vert"
+          fragmentShader: "halo.frag"
         }
       }
     }
@@ -760,6 +814,7 @@ Item {
   component Ball: Model {
     id: ball
     property color body
+    property color dots
     //  Whether the ball carries the marks: keglebillard's plain white
     //  carries none.
     property bool marked: true
@@ -771,7 +826,7 @@ Item {
       vertexShader: "ball.vert"
       fragmentShader: "ball.frag"
       property vector3d bodyColor: root.linear(ball.body)
-      property vector3d dotColor: root.linear(root.dotShade)
+      property vector3d dotColor: root.linear(ball.dots)
       property int markCount: ball.marked ? root.dotCount : 0
       property real markLong: root.dotLong / root.ballRadius
       property real markWide: root.dotWide / root.ballRadius
@@ -798,7 +853,14 @@ Item {
     property var gone: []
     PrincipledMaterial {
       id: bodyCloth
-      baseColor: body.kegle ? "#12b3bf" : "#1593d2"
+      baseColor: body.kegle ? root.keglerCloth : root.caromCloth
+      metalness: 0
+      roughness: 0.95
+      specularAmount: 0.1
+    }
+    PrincipledMaterial {
+      id: bodyCushion
+      baseColor: body.kegle ? root.keglerCushion : root.caromCushion
       metalness: 0
       roughness: 0.95
       specularAmount: 0.1
@@ -895,27 +957,27 @@ Item {
       CushionPair {
         kegle: body.kegle
         alongLength: true
-        cloth: bodyCloth
+        cloth: bodyCushion
         position: Qt.vector3d(root.halfWidth, 0, 0)
       }
       CushionPair {
         kegle: body.kegle
         alongLength: true
-        cloth: bodyCloth
+        cloth: bodyCushion
         position: Qt.vector3d(-root.halfWidth, 0, 0)
         turn: 180
       }
       CushionPair {
         kegle: body.kegle
         alongLength: false
-        cloth: bodyCloth
+        cloth: bodyCushion
         position: Qt.vector3d(0, 0, -root.halfLength)
         turn: 90
       }
       CushionPair {
         kegle: body.kegle
         alongLength: false
-        cloth: bodyCloth
+        cloth: bodyCushion
         position: Qt.vector3d(0, 0, root.halfLength)
         turn: -90
       }
@@ -1521,17 +1583,20 @@ Item {
       position: root.whitePlace
       rotation: root.whiteTurn
       body: root.whiteBody
+      dots: root.whiteDots
       marked: !root.kegler
     }
     Ball {
       position: root.yellowPlace
       rotation: root.yellowTurn
-      body: root.kegler ? root.whiteBody : root.yellowBody
+      body: root.yellowBody
+      dots: root.yellowDots
     }
     Ball {
       position: root.redPlace
       rotation: root.redTurn
       body: root.redBody
+      dots: root.redDots
     }
 
     //  The mark: a ghost of the cue ball, clear, where it must be.
@@ -1582,7 +1647,7 @@ Item {
     origin: origin
     camera: camera
     automaticClipping: false
-    enabled: !root.walking
+    enabled: !root.walking && !root.aimLocked
     mouseEnabled: !root.moving
     panEnabled: false
   }
@@ -1673,6 +1738,7 @@ Item {
       }
     }
     PointHandler {
+      enabled: !root.aimLocked
       acceptedButtons: Qt.LeftButton
       onActiveChanged: {
         if (active && !root.inCorner(strokeArea, point.pressPosition))
@@ -1686,7 +1752,7 @@ Item {
   //  behind the corner, a ball or a pin, is not what was tapped.
   Item {
     anchors.fill: view
-    enabled: !root.moving && !root.walking
+    enabled: !root.moving && !root.walking && !root.aimLocked
     TapHandler {
       onTapped: function(point, button) {
         const at = point.position
@@ -1757,7 +1823,7 @@ Item {
       //  looks from (no view cone: the user).
       Node {
         Halo { position: root.whitePlace; tint: root.whiteTint }
-        Halo { position: root.yellowPlace; tint: root.markedTint }
+        Halo { position: root.yellowPlace; tint: root.yellowTint }
         Halo { position: root.redPlace; tint: root.redTint }
         Repeater3D {
           model: root.diamondPlaces

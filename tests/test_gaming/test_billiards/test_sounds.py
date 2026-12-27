@@ -2,7 +2,8 @@
 TestSounds covers the billiards' sounds, made rather than recorded: every
 sound 'SoundPlayer' is asked for is there, each take a short run of
 samples within full scale, beginning and ending in silence; a clack is
-short and bright, a thud low, the fanfare long; a pin rings as a
+short and bright, a thud low, the fanfare long; a ball landing on the
+cloth thumps low, one striking the floor knocks high; a pin rings as a
 xylophone's bar at its own note, each a step up; a ball into a pocket
 knocks low, red's sad after; the whirr of a shot
 played fast loops without a seam; and they turn into WAV files.
@@ -48,6 +49,7 @@ class TestSounds(BilliardsTest):
     takes = _sounds.takes()
     self.assertEqual(set(takes), {'clack', 'thud', 'tock', 'fanfare',
                                   'windUp', 'whirr', 'windDown', 'carom',
+                                  'landing', 'floor',
                                   'pocket', 'sadPocket', 'evaporate',
                                   *('%s%d' % (name, k)
                                     for name in ('pin', 'sadPin', 'sadLand')
@@ -60,6 +62,19 @@ class TestSounds(BilliardsTest):
         self.assertEqual(float(take[0]), 0.0)
         if name != 'whirr':
           self.assertEqual(float(take[-1]), 0.0)
+
+  def test_landings(self) -> None:
+    """A ball landing on the cloth is a thump, lower than a cushion's
+    thud; one striking the room's floor a hard knock, well over both;
+    either is over in a moment."""
+    takes = _sounds.takes()
+    thud = max(loudestPitch(take) for take in takes['thud'])
+    for take in takes['landing']:
+      self.assertLess(loudestPitch(take), thud)
+      self.assertLess(len(take), 0.3 * _sounds.RATE)
+    for take in takes['floor']:
+      self.assertGreater(loudestPitch(take), 2.0 * thud)
+      self.assertLess(len(take), 0.3 * _sounds.RATE)
 
   def test_whirr_loops(self) -> None:
     """The whirr loops without a seam: from its last sample back to its

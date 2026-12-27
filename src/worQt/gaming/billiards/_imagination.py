@@ -11,23 +11,20 @@ from typing import TYPE_CHECKING
 
 from ._clearance import Clearance
 from ._kegle_game import KegleGame
-from ._kegle_motion import KegleMotion, KegleRecorder
-from ._kegle_referee import KegleReferee, KegleShot
-from ._recorder import Recording
+from ._kegle_motion import KegleMotion
+from ._kegle_referee import KegleReferee
+from ._kegle_rehearsal import KegleRehearsal
+from ._motion import Motion
 from ._referee import Referee, Rules, Shot
+from ._stance_library import StanceLibrary
+from ._stepped_motion import SteppedMotion
 
 if TYPE_CHECKING:  # pragma: no cover, no mutate
   from ._carom_table import Ball
   from ._cue import Cue
   from ._kegle_referee import Streak
   from ._kegle_table import KegleTable
-  from ._motion import Motion
-  from ._stepped_motion import SteppedMotion
 
-#  Samples a second a keglebillard stroke is played at in the head: the
-#  pins' count and the touches are the same at any rate, and fewer
-#  samples are played faster.
-_RATE = 50.0
 #  Seconds a stroke is played on at the most.
 _LONGEST = 60.0
 
@@ -42,11 +39,15 @@ class Imagination:
   balls lie and the rules; its hand is another matter ('Skill'). Its
   stick is a stick like the player's: it lies as level as the cushion
   behind the ball lets it, its butt lifted as far as it takes to pass
-  over ('Clearance.leastRise'), and the stroke is played so.
+  over ('Clearance.leastRise'), and the stroke is played so. What the
+  stick does is asked of a 'StanceLibrary', which reckons it compiled
+  and to the last digit as 'Cue' and 'Clearance' do.
 
-  'carom' plays a three-cushion stroke, 'kegler' a keglebillard stroke
-  on the table 'kegle', red struck, 'alone' one ball by itself (the
-  lag). 'count' is how many strokes have been played in it.
+  'carom' plays a three-cushion stroke and 'caroms' many of them, from
+  the same balls, in one go, each as 'carom' would and for less;
+  'kegler' plays a keglebillard stroke on the table 'kegle', red struck,
+  'alone' one ball by itself (the lag). 'count' is how many strokes have
+  been played in it, 'engineName' which engine it is.
   """
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
@@ -65,19 +66,33 @@ class Imagination:
     self.radius = motion.table.radius
     self.reach = motion.reach()
     self.clearance = Clearance(motion.table)
+    self.stances = StanceLibrary.shared(cue, self.clearance)
     self.referee = Referee(Rules(), motion)
     self.count = 0
-    self.kegleMotion = None
+    self.kegleRehearsal = None
     self.kegleReferee = None
     self.kegleGame = None
     if kegle is not None:
-      self.kegleMotion = KegleMotion(kegle, motion)
+      self.kegleRehearsal = KegleRehearsal(KegleMotion(kegle, motion))
       self.kegleReferee = KegleReferee(kegle)
       self.kegleGame = KegleGame(kegle)
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   #  PUBLIC METHODS   # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+
+  def engineName(self, ) -> str:
+    """The 'engineName' method returns which engine strokes are played
+    on, by the name the window's menu 'Physics' has for it: 'classic'
+    the game's own, 'stepped' the stepped table. What a stroke costs,
+    and which paces score, is the engine's ('RacePlan'). Another
+    motion raises."""
+    if isinstance(self.motion, SteppedMotion):
+      return 'stepped'
+    if isinstance(self.motion, Motion):
+      return 'classic'
+    raise TypeError('no engine is known by the name of %r'
+                    % (type(self.motion),))
 
   def struckOf(self, balls: tuple, cue: str, angle: float, speed: float,
                top: float, side: float) -> tuple:
@@ -96,46 +111,53 @@ class Imagination:
     where the chalk holds, so it leaves along 'angle': the least that
     passes over the cushion and rail behind it, nought where a level
     stick does."""
-    top, side = self.cue.hitOf(top, side)
-    return self.clearance.leastRise(ball, math.cos(angle),
-                                    math.sin(angle), top, side)
+    stance = (math.cos(angle), math.sin(angle),
+              *self.cue.hitOf(top, side))
+    return self.stances.risesOf(ball, (stance,))[0]
 
   def carom(self, balls: tuple, cue: str, angle: float, speed: float,
             top: float, side: float, opening: bool) -> tuple:
     """The 'carom' method plays the three-cushion stroke and returns
-    the referee's 'Call', the touches and the balls at rest; 'opening'
-    tells the referee the shot is a break."""
-    self.count += 1
-    struck = self.struckOf(balls, cue, angle, speed, top, side)
-    after, touches = self.motion.played(struck, _LONGEST)
-    shot = Shot(cue, cue, tuple(balls), tuple(touches), tuple(after),
-                opening, math.cos(angle), math.sin(angle), False, False)
-    return self.referee.call(shot), tuple(touches), tuple(after)
+    the referee's 'Call', the touches and the balls at rest, their dots
+    not to be gone by ('Motion.playedAll'); 'opening' tells the referee
+    the shot is a break."""
+    return self.caroms(balls, cue, ((angle, speed, top, side),),
+                       opening)[0]
+
+  def caroms(self, balls: tuple, cue: str, strokes: tuple,
+             opening: bool) -> list[tuple]:
+    """The 'caroms' method plays each of 'strokes', (angle, speed, top,
+    side), from 'balls' as they lie, all in one go, counts every one, and
+    returns for each what 'carom' returns of it, the very same."""
+    balls = tuple(balls)
+    index = [ball.name for ball in balls].index(cue)
+    tables = [(*balls[:index], ball, *balls[index + 1:])
+              for ball in self.stances.sent(balls[index], strokes)]
+    self.count += len(tables)
+    out = []
+    for (angle, _, _, _), (after, touches) in zip(
+        strokes, self.motion.playedAll(tables, _LONGEST)):
+      shot = Shot(cue, cue, balls, touches, after, opening,
+                  math.cos(angle), math.sin(angle), False, False)
+      out.append((self.referee.call(shot), touches, after))
+    return out
 
   def kegler(self, balls: tuple, angle: float, speed: float, top: float,
              side: float, streak: Streak, inHand: bool) -> tuple:
     """The 'kegler' method plays the keglebillard stroke, red struck,
     and returns the referee's 'KegleCall', the touches and the balls at
-    rest; 'streak' is how the series stands, 'inHand' whether red was
-    put down by hand. An imagination given no keglebillard table
-    raises."""
-    if self.kegle is None:
+    rest, their dots not to be gone by ('KegleRehearsal'); 'streak' is
+    how the series stands, 'inHand' whether red was put down by hand. A
+    stroke that is surely a foul of red's is played no further: the
+    touches and the balls are then those till there. An imagination
+    given no keglebillard table raises."""
+    if self.kegleRehearsal is None:
       raise ValueError('this imagination was given no keglebillard '
                        'table to play on')
     self.count += 1
     struck = self.struckOf(balls, 'red', angle, speed, top, side)
-    recorder = KegleRecorder(self.kegleMotion, _RATE, 50, _LONGEST,
-                             self.kegle.pinsPlaced(struck))
-    recording = Recording(tuple(ball.name for ball in struck), _RATE)
-    for stretch in recorder.stretches(struck):
-      recording = recording.joined(stretch)
-    if inHand:
-      shot = self.kegleGame.shotOf(recording, recorder, True)
-    else:
-      shot = KegleShot(recording.touchesOf(),
-                       recorder.fallenOf(recording))
-    call = self.kegleReferee.call(shot, streak)
-    return call, shot.touches, recording.last()
+    shot, after = self.kegleRehearsal.played(struck, inHand)
+    return self.kegleReferee.call(shot, streak), shot.touches, after
 
   def alone(self, ball: Ball, angle: float, speed: float, top: float,
             side: float) -> tuple:
@@ -156,6 +178,4 @@ class Imagination:
     """Returns 'ball' struck as 'Cue.sent' strikes it, to leave along
     'angle' at 'speed' mm/s, at 'top' and 'side', the stick's butt
     lifted as far as the cushion behind the ball makes it."""
-    return self.cue.sent(ball, math.cos(angle), math.sin(angle), speed,
-                         top, side, self.radius,
-                         self.riseOf(ball, angle, top, side))
+    return self.stances.sent(ball, ((angle, speed, top, side),))[0]

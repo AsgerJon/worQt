@@ -1,6 +1,6 @@
 """
 Skill is how good a hand is: how far its strokes come out from what
-was meant, and how long it looks for one.
+was meant.
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen
@@ -24,17 +24,23 @@ class Skill:
   deviation each: 'aim' in degrees, 'pace' as a share of the speed, and
   'tip', the point struck, in radii, up and across alike. 'caroms' and
   'kegles' are how many strokes it may play in its head for one
-  decision in three-cushion and in keglebillard: a weaker hand looks
-  less far.
+  decision in three-cushion and in keglebillard: as many for every hand,
+  so its slips are what sets a hand apart. In three-cushion they are
+  enough for the whole list and the whole race on either engine
+  ('RacePlan'); in keglebillard, where a stroke costs some twenty times
+  as much, the master's own: with 160 he chose worse, and with as many
+  as he a beginner chose better than with 80.
 
   'Skill.named(level)' is the hand of a level in 'LEVELS'. THE
-  BUILDER'S VALUES, the user's to tune, guessed from a bench of twenty
-  positions on which hands of 0.05, 0.15 and 0.45 degrees made the
-  stroke they chose 18, 13 and 7 times in 20: 'master' (0.15 degrees,
-  3 %, 0.03 R) should score about two times in three, near two points
-  an inning, a world class average; 'club' (0.35, 6 %, 0.05) about two
-  in five, some 0.7 an inning; 'beginner' (0.8, 12 %, 0.08) one in
-  five. Not measured as played in the game.
+  BUILDER'S VALUES, the user's to tune: 'beginner' (0.8 degrees, 12 %,
+  0.08 R), 'club' (0.35, 6 %, 0.05) and 'master' (0.15, 3 %, 0.03).
+  Meant to score one time in five, two in five and two in three; by
+  what they choose since 2026-12-27, a kiss feared ('Tournament'), they
+  score 27, 53 and 78 times in 100 at three-cushion (two sets of drawn
+  positions, 49 in all, 160 slips each) and 29, 58 and 85 on the stepped
+  table as made anew that day (24 of them); at keglebillard, where they
+  are after points, 44, 62 and 77 (30 positions), for 2.4, 3.8 and 5.1
+  points a stroke. Not measured as played in the game.
   """
 
   __slots__ = ('name', 'aim', 'pace', 'tip', 'caroms', 'kegles')
@@ -81,9 +87,10 @@ class Skill:
 
 
 #  aim (degrees), pace (share), tip (radii), strokes thought with in
-#  three-cushion and in keglebillard.
+#  three-cushion, more than the longest list and the whole race take on
+#  either engine, and in keglebillard.
 _HANDS = {
-  'beginner': (0.8, 0.12, 0.08, 300, 80),
-  'club': (0.35, 0.06, 0.05, 600, 140),
-  'master': (0.15, 0.03, 0.03, 1000, 220),
+  'beginner': (0.8, 0.12, 0.08, 1800, 220),
+  'club': (0.35, 0.06, 0.05, 1800, 220),
+  'master': (0.15, 0.03, 0.03, 1800, 220),
 }

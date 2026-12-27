@@ -12,8 +12,8 @@ class Decision:
   'Candidate'), whether a scoring stroke was 'found', how many strokes
   it played in its head, 'evaluations', in how many 'seconds', how many
   of the candidates scored as meant, 'seeds', how many were listed,
-  'listed', the 'stage' the choice came from ('rated', 'unrated',
-  'fallback' or 'unplayed') and the runners up, 'others'. 'seconds' is
+  'listed', the 'stage' the choice came from ('rated', 'unrated' or
+  'fallback') and the runners up, 'others'. 'seconds' is
   the wall clock, 'cpu' the processor's seconds of the one process
   (the honest cost on a shared machine); 'place' is where red in hand
   is put down.

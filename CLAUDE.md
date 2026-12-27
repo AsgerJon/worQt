@@ -223,7 +223,9 @@ a summary. Add new notes to the package's own file, not here.
   from the game: a small learned table (rigid spheres whose cloth,
   cushion and ball-on-ball laws are small nets of forces), played a
   step of time after a step, the steps finer at a cushion and finer
-  still while two balls are together; a list of hard rules it obeys
+  still while two balls are together, balls hopping, flying and going
+  off the table; compiled, the game's second engine; a list of hard
+  rules it obeys
   by how it is built, a list of softer predictions that give it a
   loss, and rounds that add to both and teach it again; shots laid
   out in diamonds to ask a player about; torch, Qt-free. `python -m

@@ -18,7 +18,11 @@
 //  ('BilliardsWindow._gameBoard'). Of it the bar reads 'names',
 //  'balls', 'points', 'stats', 'labels', 'shares', 'at', 'won', 'run',
 //  'runLabel', 'title', 'roundLabel', 'round', 'due', 'dueLabel',
-//  'lamp' and 'lampOn'. Four facts are new, each left out without harm:
+//  'lamp' and 'lampOn'. The balls may have any colours (the user): of
+//  each player's, 'inks' is what his points are written in on it, 'rims'
+//  the rim of its disc and his way to the distance, paler than a ball
+//  too dark to show on the bar, else the ball's own, and 'dot' the mark
+//  on the marked white. Four facts are new, each left out without harm:
 //  'phase', the match's own, and 'lagLabel', the word for the lag, said
 //  in the middle while 'phase' is 'lag' or 'choose'; 'cushionDue' and
 //  'cushionLabel', keglebillard's rule 5.11. A board with no names, a
@@ -45,6 +49,8 @@ Item {
 
   readonly property var names: info.names || ["", ""]
   readonly property var balls: info.balls || ["#f2ecd9", "#f5b21b"]
+  readonly property var rims: info.rims || balls
+  readonly property var inks: info.inks || [ink, ink]
   readonly property var points: info.points || [0, 0]
   readonly property var stats: info.stats || [["", "", ""], ["", "", ""]]
   readonly property var labels: info.labels || ["", "", ""]
@@ -115,6 +121,7 @@ Item {
     readonly property bool dim:
       (bar.at >= 0 || bar.won === 0 || bar.won === 1) && !lit
     readonly property color ball: bar.balls[index] || "#f2ecd9"
+    readonly property color rim: bar.rims[index] || "#f2ecd9"
     readonly property real share:
       Math.max(0, Math.min(1, bar.shares[index] || 0))
     readonly property real figuresWidth: figures.implicitWidth
@@ -151,6 +158,8 @@ Item {
       height: 22
       radius: 11
       color: half.ball
+      border.width: Qt.colorEqual(half.rim, half.ball) ? 0 : 1.5
+      border.color: half.rim
       opacity: half.dim ? 0.6 : 1
       Rectangle {
         visible: bar.kegler && half.mirrored
@@ -158,7 +167,7 @@ Item {
         width: 6
         height: 6
         radius: 3
-        color: "#101010"
+        color: bar.info.dot || "#101010"
       }
     }
 
@@ -247,7 +256,8 @@ Item {
       Text {
         anchors.centerIn: parent
         text: String(Math.round(half.shown))
-        color: half.lit ? bar.ink : half.dim ? "#b4ab9b" : bar.cream
+        color: half.lit ? bar.inks[half.index]
+                        : half.dim ? "#b4ab9b" : bar.cream
         font.pixelSize: 44
         font.bold: true
       }
@@ -266,7 +276,7 @@ Item {
       y: parent.height - 6
       width: Math.round(half.trackWidth * half.share)
       height: 3
-      color: half.ball
+      color: half.rim
       opacity: half.dim ? 0.55 : 1
     }
 

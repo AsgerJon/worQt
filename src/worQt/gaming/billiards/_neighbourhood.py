@@ -12,8 +12,9 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:  # pragma: no cover, no mutate
   from ._skill import Skill
 
-#  How many neighbours each round of rating adds; a candidate that
-#  survives all rounds has been played at their sum.
+#  How many neighbours each block holds: a round of rating is played on
+#  one of them, the few first, so a candidate that stays in has been
+#  played at their sum.
 BLOCKS = (4, 8, 16, 32)
 _SEED = 20261225
 

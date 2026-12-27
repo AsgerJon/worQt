@@ -507,20 +507,17 @@ class ShotPanel(PaintedWidget):
     self.update()
 
   def colourOf(self, name: str) -> Color:
-    """The 'colourOf' method returns the colour of the ball 'name': in
-    keglebillard the marked white, 'yellow', is white (the user)."""
-    if self.__panel_kegler__ and name == 'yellow':
-      return self.__ball_colors__['white']
+    """The 'colourOf' method returns the colour the ball 'name' is shown
+    in, as told ('setBallColors')."""
     return self.__ball_colors__[name]
 
   def setBallColors(self, colours: dict) -> None:
     """The 'setBallColors' method has the panel show the balls in
-    'colours', each by its name a 'Color' (the user: the balls' own
-    colours to choose): the face of the point struck is the cue
-    ball's."""
+    'colours', each by its name a 'Color', those of the game played
+    (the user: the balls' own colours to choose): the face of the point
+    struck is the cue ball's."""
     self.__ball_colors__ = {**self.__ball_colors__, **colours}
     self.picker.ballColor = self.colourOf(self.__cue_name__)
-    self.update()
 
   def setKegler(self, kegler: bool) -> None:
     """The 'setKegler' method has the panel speak of keglebillard's
@@ -534,7 +531,6 @@ class ShotPanel(PaintedWidget):
     take, give = self._chooseKeys()
     self.breakButton.text = book.said(take)
     self.passButton.text = book.said(give)
-    self.picker.ballColor = self.colourOf(self.__cue_name__)
     self._place()
     self.update()
 

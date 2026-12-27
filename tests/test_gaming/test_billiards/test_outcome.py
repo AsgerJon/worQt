@@ -36,7 +36,7 @@ import numpy
 from worQt.gaming.billiards import LOOKS, STILL, Ball, CaromTable, Cloth
 from worQt.gaming.billiards import KegleMotion, KegleRecorder, KegleTable
 from worQt.gaming.billiards import Motion, Outcome, PinField, Recorder
-from worQt.gaming.billiards import Recording, Touch
+from worQt.gaming.billiards import STATE, Recording, Touch
 
 from . import BilliardsTest, firstBreak, throughThePins
 
@@ -74,7 +74,7 @@ def framesOf(balls: tuple, seconds: float, rate: float) -> list:
 def rowOf(ball: Ball) -> list:
   """The state of 'ball' as a sample holds it."""
   return [ball.x, ball.y, *ball.turn, ball.vx, ball.vy, ball.wx, ball.wy,
-          ball.wz, 1.0 if ball.settling else 0.0]
+          ball.wz, 1.0 if ball.settling else 0.0, ball.z, ball.vz]
 
 
 def recordingOf(frames: list, rate: float, touches: tuple = (),
@@ -522,7 +522,7 @@ class TestOutcome(BilliardsTest):
     under a hundredth of a second, the window's frame not held up."""
     samples, size = 20000, 50
     spread = numpy.random.default_rng(7)
-    states = numpy.zeros((samples, 3, 12))
+    states = numpy.zeros((samples, 3, STATE))
     states[:, :, 0] = spread.uniform(100.0, WIDTH - 100.0, (samples, 3))
     states[:, :, 1] = spread.uniform(100.0, LENGTH - 100.0, (samples, 3))
     states[:, :, 2] = 1.0
