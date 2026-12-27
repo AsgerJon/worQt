@@ -17,6 +17,8 @@ from ._kegle_rehearsal import KegleRehearsal
 from ._motion import Motion
 from ._referee import Referee, Rules, Shot
 from ._stance_library import StanceLibrary
+from ._stepped_kegle_motion import SteppedKegleMotion
+from ._stepped_kegle_rehearsal import SteppedKegleRehearsal
 from ._stepped_motion import SteppedMotion
 
 if TYPE_CHECKING:  # pragma: no cover, no mutate
@@ -73,7 +75,7 @@ class Imagination:
     self.kegleReferee = None
     self.kegleGame = None
     if kegle is not None:
-      self.kegleRehearsal = KegleRehearsal(KegleMotion(kegle, motion))
+      self.kegleRehearsal = self._rehearsalOf(kegle)
       self.kegleReferee = KegleReferee(kegle)
       self.kegleGame = KegleGame(kegle)
 
@@ -146,7 +148,8 @@ class Imagination:
              side: float, streak: Streak, inHand: bool) -> tuple:
     """The 'kegler' method plays the keglebillard stroke, red struck,
     and returns the referee's 'KegleCall', the touches and the balls at
-    rest, their dots not to be gone by ('KegleRehearsal'); 'streak' is
+    rest, their dots not to be gone by ('KegleRehearsal', or, on the
+    stepped table, 'SteppedKegleRehearsal'); 'streak' is
     how the series stands, 'inHand' whether red was put down by hand. A
     stroke that is surely a foul of red's is played no further: the
     touches and the balls are then those till there. An imagination
@@ -172,6 +175,14 @@ class Imagination:
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   #  PRIVATE METHODS  # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+
+  def _rehearsalOf(self, kegle: KegleTable) -> (
+      KegleRehearsal | SteppedKegleRehearsal):
+    """Returns what plays keglebillard's strokes through on 'kegle', by
+    the engine of the 'motion'."""
+    if isinstance(self.motion, SteppedMotion):
+      return SteppedKegleRehearsal(SteppedKegleMotion(kegle, self.motion))
+    return KegleRehearsal(KegleMotion(kegle, self.motion))
 
   def _sent(self, ball: Ball, angle: float, speed: float, top: float,
             side: float) -> Ball:

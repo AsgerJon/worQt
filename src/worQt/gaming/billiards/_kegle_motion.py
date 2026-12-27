@@ -425,7 +425,12 @@ def flingOf(table: KegleTable, gravity: float, number: int, rise: float,
 
 @functools.lru_cache(maxsize=16)
 def _engineOf(motion: Motion, table: KegleTable) -> Motion:
-  """Returns 'motion' with the pockets of 'table'."""
+  """Returns 'motion' with the pockets of 'table'; one that is no
+  'Motion', the stepped table's among them, raises: keglebillard on that
+  is 'SteppedKegleMotion's."""
+  if not isinstance(motion, Motion):
+    raise TypeError("'KegleMotion' moves the balls by a 'Motion', not by "
+                    '%r' % (motion,))
   return Motion(motion.table, motion.cloth, motion.cushion, motion.carom,
                 table.pockets())
 

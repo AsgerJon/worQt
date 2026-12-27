@@ -121,7 +121,7 @@ WORDS = {
     '새 시뮬레이션을 준비하는 중입니다. 처음에는 시간이 조금 걸립니다.'),
   'status.lacking': (
     '새 시뮬레이션을 사용할 수 없습니다. 데이터 파일이 없거나 잘못되었습니다. '
-    '3쿠션은 이전 방식으로 진행됩니다.'),
+    '경기는 이전 방식으로 진행됩니다.'),
   'choose.break': '초구 치기',
   'choose.pass': '상대에게 초구',
   'choose.layout': '배치하기',
@@ -196,9 +196,6 @@ WORDS = {
   'menu.physics': '물리',
   'physics.classic': '이전 방식',
   'physics.stepped': '새 시뮬레이션',
-  'physics.kegler': (
-    '케글러는 항상 이전 방식으로 진행됩니다: 새 시뮬레이션에는 아직 핀과 '
-    '포켓이 없습니다'),
   'menu.opening': '초구 배치',
   'opening.told': '한국 프로 투어 지정 배치: {0}',
   'opening.drawn': '경기마다 아홉 스폿 중 추첨',

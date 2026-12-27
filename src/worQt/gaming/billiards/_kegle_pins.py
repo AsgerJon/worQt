@@ -171,11 +171,13 @@ class PinField:
   pins between, red when red and a white do so at once (8.1). 'stands'
   and 'fallen' say how they stand, as the rules count it
   ('KegleTable.pinStands'); 'rows' and 'setRows' hold them as a sample
-  does.
+  does. 'idle' is how long, in seconds, a ball has rested up on the pins
+  with nothing moving, for the stepped table, where one may
+  ('SteppedKegleMotion'); nothing here changes it.
   """
 
   __slots__ = ('table', 'shape', 'contacts', 'pins', 'spheres', 'foot',
-               'centre', 'inertia', 'reach', 'widest')
+               'centre', 'inertia', 'reach', 'widest', 'idle')
 
   def __init__(self, table: KegleTable, numbers: tuple = None,
                shape: KeglePin = None,
@@ -198,6 +200,7 @@ class PinField:
     if numbers is None:
       numbers = tuple(range(len(spots)))
     self.pins = [Pin(k, *spots[k], self.centre) for k in numbers]
+    self.idle = 0.0
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   #  PUBLIC METHODS   # # # # # # # # # # # # # # # # # # # # # # # # # # # #
@@ -772,17 +775,20 @@ def _spring(mass: float, time: float, lively: float) -> tuple:
   return mass * swing * swing, 2.0 * ratio * swing * mass
 
 
-def _rulesOf(field: PinField, cloth: Cloth) -> object:
+def _rulesOf(field: PinField, cloth: Cloth,
+             ballMass: float = _BALL_MASS) -> object:
   """Returns the kernel's 'PinRules' for 'field', the balls moved on
   'cloth', the motion's own ('KegleHits'); the pins fall under
   'GRAVITY' whatever the cloth's, as in the plain Python
-  ('PinField')."""
+  ('PinField'). A ball weighs 'ballMass' grams, and the spring it meets a
+  pin by is such that the two meet for as long, and as lively, whatever
+  that is ('PinContacts')."""
   from . import _kegle_kernels as kernels
   rules = kernels.PinRules()
   contacts, shape = field.contacts, field.shape
   carom = field.table.table
   along, across = field.inertia
-  both = 1.0 / (1.0 / shape.mass + 1.0 / _BALL_MASS)
+  both = 1.0 / (1.0 / shape.mass + 1.0 / ballMass)
   ballStiff, ballDamp = _spring(both, contacts.ballTime,
                                 contacts.ballLively)
   pinStiff, pinDamp = _spring(0.5 * shape.mass, contacts.pinTime,
@@ -808,7 +814,7 @@ def _rulesOf(field: PinField, cloth: Cloth) -> object:
     'coarse': contacts.coarse, 'closeBy': contacts.closeBy,
     'still': contacts.still, 'settle': contacts.settle,
     'slack': contacts.slack,
-    'radius': carom.radius, 'ballMass': _BALL_MASS,
+    'radius': carom.radius, 'ballMass': ballMass,
     'sliding': cloth.sliding, 'ballGravity': cloth.gravity,
     'rollingDecay': cloth.rollingDecay(),
     'spinDecay': cloth.spinDecay(carom.radius), 'spinTail': cloth.spinTail,

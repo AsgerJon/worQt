@@ -70,8 +70,9 @@ WHOLE = 60.0
 def kernelsReady() -> float:
   """The 'kernelsReady' function loads (compiling the first time) the
   billiards' Warp kernels on the processor, the game's own engine's,
-  keglebillard's, the stepped table's and those the computer opponent
-  thinks with, and returns how long it took, s: the frozen app must
+  keglebillard's, the stepped table's for both games and those the
+  computer opponent thinks with, and returns how long it took, s: the
+  frozen app must
   carry their sources and Warp's own, and the stepped table's data
   file, read here too."""
   import warp as wp
@@ -80,11 +81,11 @@ def kernelsReady() -> float:
   from worQt.gaming.billiards import _hits_kernels, _kegle_glide_kernels
   from worQt.gaming.billiards import _kegle_kernels
   from worQt.gaming.billiards import _stance_kernels, _stroke_kernels
-  from worQt.gaming.billiards._stepped import _play
+  from worQt.gaming.billiards._stepped import _kegle_play, _play
   began = time.perf_counter()
   wp.init()
   for module in (_hits_kernels, _kegle_kernels, _kegle_glide_kernels,
-                 _stance_kernels, _stroke_kernels, _play):
+                 _stance_kernels, _stroke_kernels, _play, _kegle_play):
     wp.load_module(module, device='cpu')
   SteppedMotion()
   return time.perf_counter() - began

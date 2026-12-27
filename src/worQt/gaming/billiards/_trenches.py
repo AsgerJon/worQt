@@ -39,7 +39,7 @@ class Trench(NamedTuple):
   (x, y) on the table, from where it sets off to where it 'end's: at a
   'cushion', touching it; at a 'ball', 'met', touching it; at a 'stop',
   at rest before it meets anything; or, on the stepped table alone,
-  'off', gone over a cushion.
+  'off', gone over a cushion, or a 'pocket', gone into it.
   """
 
   name: str

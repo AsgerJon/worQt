@@ -44,7 +44,7 @@ The 'worQt.gaming.billiards.gui' package shows a three-cushion table in
   told to carry, 'savedLiveries', the colours each game was last told
   to have, 'savedRules', the rule book it was last told to judge
   three-cushion by, and 'savedPhysics', the engine it was last told to
-  play three-cushion by, one of 'PHYSICS'.
+  play both games by, one of 'PHYSICS'.
 - BilliardsApp: the application, run with 'python -m
   worQt.gaming.billiards'.
 """

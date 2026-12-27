@@ -142,8 +142,9 @@ class BilliardsSounds(BaseObject):
     shot: a clack for balls meeting, louder the faster they met, a thud
     for a ball into a cushion, louder the faster it came, a ball struck
     into one as it was struck; in keglebillard a pin's note, a
-    xylophone's bar, for a ball knocking it, louder the faster, and
-    softer as it comes down onto the cloth, once a shot; sad when red
+    xylophone's bar, for a ball knocking it, or coming down on it,
+    louder the faster, and softer as it comes down onto the cloth, once
+    a shot; sad when red
     knocks it, a foul (the user), and as a pin credited to red comes
     down; happy as red meets its second white, 'rødt' (the user); and
     a ball dropping into a pocket, a white neutral, red sad (the user);
@@ -171,8 +172,8 @@ class BilliardsSounds(BaseObject):
         self._play('thud', self.volumeOf(math.hypot(first.vx, first.vy)))
       elif touch.kind == 'pin':
         name = 'sadPin' if touch.first == 'red' else 'pin'
-        self._play(name + touch.second,
-                   self.volumeOf(math.hypot(first.vx, first.vy)))
+        self._play(name + touch.second, self.volumeOf(
+          math.hypot(first.vx, first.vy, first.vz)))
       elif touch.kind == 'pocket':
         sad = touch.first == 'red'
         loud = max(self.volumeOf(math.hypot(first.vx, first.vy)), 0.5)
@@ -220,13 +221,17 @@ class BilliardsSounds(BaseObject):
     again there, the slate sending it back sooner than a sample takes;
     the louder the faster it came down; 'room' at most; returns how
     many. One that fell from no height to be seen, '__least_hop__', makes
-    none."""
+    none, and so does one that comes down into a pocket."""
     first, last = (int(math.floor(time * recording.rate + _DUE))
                    for time in (start, end))
     rows, every = recording.statesOf(first, last), 1.0 / recording.rate
     high, rise = rows[:, :, _HEIGHT], rows[:, :, _RISE]
     due = high + every * (rise - 0.5 * _FALL * every)
-    speeds = -rise[(high > 0.0) & (due <= 0.0)]
+    lands = (high > 0.0) & (due <= 0.0)
+    for time, touch in recording.touches:
+      if touch.kind == 'pocket' and start < time <= end + every:
+        lands[:, recording.names.index(touch.first)] = False
+    speeds = -rise[lands]
     least = math.sqrt(2.0 * _FALL * self.__least_hop__)
     heard = speeds[speeds >= least][:max(room, 0)].tolist()
     for speed in heard:

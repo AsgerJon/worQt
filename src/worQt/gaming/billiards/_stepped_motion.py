@@ -50,10 +50,9 @@ class SteppedMotion:
 
   'plain' is the game's own motion on the same table, asked only where
   things lie, never how they move. The stepped table was taught on a
-  match table with its balls and knows no pockets and no pins: a
-  'plain' of other measures, or with pockets, raises 'ValueError', and
-  so does a data file that will not do; keglebillard is the game's own
-  engine's.
+  match table with its balls: a 'plain' of other measures raises
+  'ValueError', and so does a data file that will not do; so does one with
+  pockets, for keglebillard's, and its pins, are 'SteppedKegleMotion's.
 
   Two are equal when they are of the same table and the same data file.
   """
@@ -70,8 +69,8 @@ class SteppedMotion:
     where the data file is, the file read and the table held to it."""
     data = steppedData(path)
     if plain.pockets is not None:
-      raise ValueError('the stepped table knows no pockets: a table with '
-                       "pockets is played by the game's own engine")
+      raise ValueError('a table with pockets is keglebillard\'s, played on '
+                       "the stepped table by 'SteppedKegleMotion'")
     table = plain.table
     for name, value in (('LENGTH', table.length), ('WIDTH', table.width),
                         ('RADIUS', table.radius), ('NOSE', table.nose)):

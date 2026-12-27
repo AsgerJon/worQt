@@ -14,6 +14,8 @@ import numpy
 
 from ._carom_table import Ball, isParked
 from ._recorder import Recording
+from ._stepped_kegle_motion import SteppedKegleMotion
+from ._stepped_kegle_recorder import SteppedKegleRecorder
 from ._stepped_recorder import SteppedRecorder
 from ._trenches import Trench
 
@@ -47,7 +49,8 @@ _AT = 1e-6
 class SteppedTrenches:
   """
   SteppedTrenches are the trenches of one shot on the stepped table of
-  'motion' ('SteppedMotion'): the ball 'cue' struck with the cue
+  'motion', three-cushion's ('SteppedMotion') or keglebillard's
+  ('SteppedKegleMotion'): the ball 'cue' struck with the cue
   'stick' along 'aimX', 'aimY' at 'speed' mm/s, at 'top' and 'side' as
   shares of the radius, the butt lifted 'rise' degrees, as 'Cue.sent'
   sends it, the other balls lying still where they are.
@@ -61,6 +64,11 @@ class SteppedTrenches:
   parting as frictionless balls, here the shot itself is played, as it
   will be when struck, and its ways are cut where the balls first touch:
   the throw and the spin handed on in the hit are in them.
+
+  In keglebillard the shot is played with the pins that stand clear of
+  the balls. A trench runs on through a pin, bent as the pin bends the
+  ball's way, and ends in a pocket the ball goes into. A ball waiting in
+  its pocket has none.
 
   'trenchesOf(balls)' plays the shot here and now. 'stretches(balls)'
   yields the same, once: the name and the shape a 'Recorder' has, so a
@@ -76,9 +84,10 @@ class SteppedTrenches:
   #  CONSTRUCTORS   # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 
-  def __init__(self, motion: SteppedMotion, stick: Cue, cue: str,
-               aimX: float, aimY: float, speed: float, top: float,
-               side: float, rise: float = 0.0) -> None:
+  def __init__(self, motion: SteppedMotion | SteppedKegleMotion,
+               stick: Cue, cue: str, aimX: float, aimY: float,
+               speed: float, top: float, side: float,
+               rise: float = 0.0) -> None:
     """The '__init__' method keeps the table and the shot; an aim of no
     length raises, there being no way to send the ball."""
     if not math.hypot(aimX, aimY) > 0.0:
@@ -119,7 +128,8 @@ class SteppedTrenches:
     if self.cue not in [ball.name for ball in balls]:
       raise ValueError('%r is not among the balls %r'
                        % (self.cue, tuple(ball.name for ball in balls)))
-    radius = self.motion.table.radius
+    table = self.motion.table
+    radius = table.table.radius if self._isKegler() else table.radius
     lain = tuple(Ball(ball.name, ball.x, ball.y, ball.turn)
                  for ball in balls)
     return tuple(self.stick.sent(ball, self.aimX, self.aimY, self.speed,
@@ -134,9 +144,13 @@ class SteppedTrenches:
   def trenchesOf(self, balls: tuple[Ball, ...]) -> tuple[Trench, ...]:
     """The 'trenchesOf' method returns the trenches of the shot from
     'balls' as they lie: ball 1's, then, if it meets a ball, that
-    ball's, then ball 1's on from there, if it goes on."""
+    ball's, then ball 1's on from there, if it goes on; none if ball 1 is
+    off the table."""
     struck = self.struckOf(balls)
-    recorder = SteppedRecorder(self.motion, _RATE, _SIZE, _LONGEST)
+    if any(isParked(ball.x, ball.y) for ball in struck
+           if ball.name == self.cue):
+      return ()
+    recorder = self._recorderOf(balls)
     recording = Recording(tuple(ball.name for ball in struck), _RATE)
     for stretch in recorder.stretches(struck):
       recording = recording.joined(stretch)
@@ -164,6 +178,19 @@ class SteppedTrenches:
     """Returns what the trenches are of, in order."""
     return (self.motion, self.stick, self.cue, self.aimX, self.aimY,
             self.speed, self.top, self.side, self.rise)
+
+  def _isKegler(self, ) -> bool:
+    """Tells whether the shot is keglebillard's."""
+    return isinstance(self.motion, SteppedKegleMotion)
+
+  def _recorderOf(self, balls: tuple[Ball, ...]) -> (
+      SteppedRecorder | SteppedKegleRecorder):
+    """Returns what plays the shot of 'balls', keglebillard's with the
+    pins set up for it."""
+    if self._isKegler():
+      return SteppedKegleRecorder(self.motion, _RATE, _SIZE, _LONGEST,
+                                  self.motion.table.pinsPlaced(balls))
+    return SteppedRecorder(self.motion, _RATE, _SIZE, _LONGEST)
 
   def _isKnown(self, touches: tuple) -> bool:
     """Tells whether every trench has ended by 'touches', the contacts
@@ -197,7 +224,7 @@ class SteppedTrenches:
                     'stop')
     until, touch = touches[index]
     high = int(math.floor(until * _RATE + _AT))
-    if touch.kind == 'off' and isParked(*rows[high, :2]):
+    if touch.kind in ('off', 'pocket') and isParked(*rows[high, :2]):
       high -= 1
     points = [start, *rows[low:high + 1, :2].tolist()]
     if high >= low:
@@ -215,10 +242,10 @@ class SteppedTrenches:
 
 def _touchAfter(touches: tuple, name: str, index: int) -> int | None:
   """Returns the number of the first of 'touches' past 'index' that the
-  ball 'name' is in; 'None' if there is none."""
+  ball 'name' is in, a pin's not counted; 'None' if there is none."""
   for k in range(index + 1, len(touches)):
     touch = touches[k][1]
-    if name in (touch.first, touch.second):
+    if touch.kind != 'pin' and name in (touch.first, touch.second):
       return k
   return None
 

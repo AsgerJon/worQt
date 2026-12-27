@@ -338,6 +338,13 @@ class TestBilliardsSounds(BilliardsTest):
     shown(sounds, Recording(NAMES, 1000.0, (gone,), (0,), (
       (0.0495, Touch('off', 'white', '')),), True), 0.1)
     self.assertEqual(asked, [])
+    #  Nor one that comes down into a pocket: that has a sound of its own.
+    down = ballRows(100, 500.0)
+    down[:50, 0, 12], down[:50, 0, 13] = 20.0, -600.0
+    sounds, asked = soundsOf()
+    shown(sounds, Recording(NAMES, 1000.0, (down,), (0,), (
+      (0.0495, Touch('pocket', 'white', '0')),), True), 0.1)
+    self.assertEqual(namesOf(asked), ['pocket'])
 
   def test_dropped(self) -> None:
     """A ball off the table striking the floor knocks, louder the

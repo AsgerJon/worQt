@@ -35,10 +35,12 @@ from .. import LEVELS, Deliberation, Skill
 from .._kegle_motion import flingOf
 from .._phrasebook import ENGLISH, Phrasebook
 from .. import Room, Streak, Trails, Trenches, Unfolded
+from .. import SteppedKegleMotion, SteppedKegleRecorder
 from .. import SteppedMotion, SteppedRecorder, SteppedTrenches
 from .._carom_table import isParked
 from . import BilliardsSounds, BilliardsToolBar, ColourWindow
 from . import ShotPanel, TableView
+from ._opponent_presence import OpponentPresence
 from ._mark_panel import MARK_WORDS, SHAPE_WORDS, SIZE_WORDS
 from . import FOLLOW_SECONDS, STROKE_MOST, UnfoldedMap, cueBackAt
 from ....utils import Color
@@ -60,6 +62,11 @@ _STILL_WITHIN = 0.01
 #  the cushions and of each other ('BilliardsWindow._laidStill'): each
 #  time halves what a ball held against a cushion is still pressed by.
 _FREEING = 64
+#  s of his own before the opponent's tip meets the ball that the worker
+#  is asked for the shot ('BilliardsWindow._foretell'); and before a ball
+#  is off the table that the player steps back to see it fall. CHOICES.
+_FORETOLD = 1.0
+_FALL_SEEN = 0.7
 #  Where the language chosen is kept between runs ('savedLanguage').
 _SETTINGS = ('worQt', 'billiards')
 #  The property under which each of worQt's menus and actions carries
@@ -235,23 +242,23 @@ class BilliardsWindow(MainWindow):
   meets the ball ('cueBackAt', drawn back the further the harder,
   'backswingOf'); once all rest the view is as it was, unless the
   player chose one meanwhile.
-  TWO ENGINES play three-cushion (the user: "a selector between physics
-  engine"), chosen in the menu 'Physics' ('setPhysics', one of
-  'PHYSICS'): the one there was before, 'Motion', and the new
+  TWO ENGINES play both games (the user: "a selector between physics
+  engine"; "let's expand the simulation to cover the kegler game as
+  well!"), chosen for both at once in the menu 'Physics' ('setPhysics',
+  one of 'PHYSICS'): the one there was before, 'Motion', and the new
   simulation, the research's table stepped through time
-  ('SteppedMotion'). 'engine' returns the one chosen, and all that
+  ('SteppedMotion'), with keglebillard's pins and pockets
+  ('SteppedKegleMotion'). 'engine' returns the one chosen, and all that
   plays or foretells a stroke is asked of it: the stroke, the trenches,
   the maps' ways, the strokes the computer imagines. How things lie,
   what touches what, is the same for both. A stroke under way plays out
   by the engine it was struck in. The new one is compiled and played in
   the workers' processes, here only should one be gone: one of the maps'
-  makes it ready, the status saying so till it is ('_readyPhysics'), so
-  no stroke of the other waits for it; its trenches come from the
-  'worker', a frame after the aim ('_steppedTrenches'). Should it not be
-  there to be had, its data file gone, the engine as before plays on and
-  the status says so. Keglebillard is always played by the engine as
-  before, the new one knowing no pins and no pockets: the menu is greyed
-  there, and says why.
+  makes it ready, for each game by itself, the status saying so till it
+  is ('_readyPhysics'), so no stroke of the other waits for it; its
+  trenches come from the 'worker', a frame after the aim
+  ('_steppedTrenches'). Should it not be there to be had, its data file
+  gone, the engine as before plays on and the status says so.
 
   THE COMPUTER, chosen in the menu 'Opponent', plays the second player's
   ball ('setOpponent'). Its process is started and made ready while it
@@ -423,21 +430,20 @@ class BilliardsWindow(MainWindow):
   __rules_code__: str = 'ffb'
   __rules_menu__: QMenu | None = None
   __rules_actions__: dict | None = None
-  #  The engine three-cushion is played by (the user: "a selector
-  #  between physics engine"), one of 'PHYSICS', and the menu 'Physics'
-  #  with the line it says keglebillard's in; the new engine once it is
-  #  asked for; whether it is ready, compiled, whether a worker is asked
-  #  to make it so, and whether it was asked for and is not to be had;
+  #  The engine both games are played by (the user: "a selector
+  #  between physics engine"), one of 'PHYSICS', and the menu 'Physics';
+  #  the new engine once it is asked for; the games it is ready for,
+  #  compiled, the one a worker is asked to make it ready for, empty for
+  #  none, and whether it was asked for and is not to be had;
   #  whether the status is said to say so of it ('_physicsWords'); the
   #  trenches asked of the worker and not come yet, the shot and the
   #  balls, and those that came last, with what they were asked for.
   __physics_code__: str = 'classic'
   __physics_menu__: QMenu | None = None
   __physics_actions__: dict | None = None
-  __physics_note__: object = None
   __stepped_motion__: SteppedMotion | None = None
-  __physics_ready__: bool = False
-  __physics_asked__: bool = False
+  __physics_ready__: frozenset = frozenset()
+  __physics_asked__: str = ''
   __physics_lacking__: bool = False
   __physics_said__: bool = False
   __trench_asked__: tuple | None = None
@@ -466,7 +472,17 @@ class BilliardsWindow(MainWindow):
   __computer_ready__: tuple | None = None
   __computer_striking__: bool = False
   __aim_locked__: bool = False
-  __computer_beat__ = 0.8  # seconds its aim is shown before it strikes
+  #  Whether the shot shown is the computer's own stroke; the balls as it
+  #  strikes them and what has come of the shot, played by the worker
+  #  beforehand ('_foretell'); the
+  #  opponent seen at the table ('OpponentPresence'); how many times as
+  #  fast as a person he goes while 'Fast' is held (MINE); and always
+  #  (tests: quick, or not at all).
+  __computer_shot__: bool = False
+  __foretold__: tuple | None = None
+  __opponent_presence__: OpponentPresence | None = None
+  __hurry_rate__ = 3.0
+  __turn_rate__: float = 1.0
   __debug_menu__: QMenu | None = None
 
   #  Public Variables
@@ -737,11 +753,10 @@ class BilliardsWindow(MainWindow):
 
   def _buildPhysicsMenu(self, ) -> None:
     """Builds the menu 'Physics' (the user: "Give the billards game a
-    selector between physics engine"): the engine three-cushion is
+    selector between physics engine"): the engine both games are
     played by, the one there was before or the new simulation, the one
     in use ticked; choosing one takes it and keeps it
-    ('choosePhysics'). The line under them shows only in keglebillard,
-    and says why nothing is to be chosen there."""
+    ('choosePhysics')."""
     menu = self.__physics_menu__ = self.mainMenuBar.addMenu('Physics')
     group = QActionGroup(menu)
     group.setExclusive(True)
@@ -753,8 +768,6 @@ class BilliardsWindow(MainWindow):
       action.triggered.connect(
         lambda *_, code=code: self.choosePhysics(code))
       self.__physics_actions__[code] = action
-    self.__physics_note__ = menu.addAction('kegler')
-    self.__physics_note__.setEnabled(False)
 
   def _buildBallsMenu(self, ) -> None:
     """Builds the menu 'Balls' (the user: "make the rotation
@@ -887,21 +900,14 @@ class BilliardsWindow(MainWindow):
 
   def _wordPhysics(self, ) -> None:
     """Words the menu 'Physics' in the language spoken and ticks the
-    engine the game played is played by: in three-cushion the one
-    chosen; in keglebillard the one there was before, both greyed, the
-    line under them saying why ('engine')."""
+    engine chosen ('engine')."""
     actions, book = self.__physics_actions__, self.__language_book__
     if not actions:
       return
-    kegler = self.isKegler()
     self.__physics_menu__.setTitle(book.said('menu.physics'))
     for code, action in actions.items():
       action.setText(book.said(_PHYSICS_WORDS[code]))
-      action.setChecked(code == ('classic' if kegler
-                                 else self.__physics_code__))
-      action.setEnabled(not kegler)
-    self.__physics_note__.setText(book.said('physics.kegler'))
-    self.__physics_note__.setVisible(kegler)
+      action.setChecked(code == self.__physics_code__)
 
   def _wordColours(self, ) -> None:
     """Words the menu 'Colours' in the language spoken: at a table the
@@ -1126,22 +1132,22 @@ class BilliardsWindow(MainWindow):
     self.setRules(code)
 
   def physicsCode(self, ) -> str:
-    """The 'physicsCode' method returns the engine chosen for
-    three-cushion, one of 'PHYSICS': 'classic', the one there was
-    before, or 'stepped', the new simulation."""
+    """The 'physicsCode' method returns the engine chosen for both
+    games, one of 'PHYSICS': 'classic', the one there was before, or
+    'stepped', the new simulation."""
     return self.__physics_code__
 
   def engine(self, ) -> Motion | SteppedMotion:
     """The 'engine' method returns what moves the balls of a stroke
-    struck now, and of every stroke foretold: in three-cushion the
-    engine chosen ('setPhysics'), in keglebillard always the 'motion',
-    the new one knowing no pins and no pockets."""
-    if self.isKegler() or self.__physics_code__ == 'classic':
+    struck now, and of every stroke foretold: the engine chosen
+    ('setPhysics'), its three-cushion table; keglebillard's pockets and
+    pins are laid out on it where a stroke is played ('recorderFor')."""
+    if self.__physics_code__ == 'classic':
       return self.motion
     return self.__stepped_motion__
 
   def setPhysics(self, code: str) -> None:
-    """The 'setPhysics' method has three-cushion played by the engine
+    """The 'setPhysics' method has both games played by the engine
     'code', one of 'PHYSICS' (the user: "a selector between physics
     engine. We have new simulation thing we have been working on and
     the thing we had before"); another raises. The balls stay as they
@@ -1153,7 +1159,7 @@ class BilliardsWindow(MainWindow):
     raises, the engine as it was, the menu and the status saying so. It
     does not keep the choice ('choosePhysics' does)."""
     if code not in PHYSICS:
-      raise ValueError('three-cushion is played by one of %r, not %r'
+      raise ValueError('billiards are played by one of %r, not %r'
                        % (PHYSICS, code))
     if code == 'stepped' and self.__stepped_motion__ is None:
       try:
@@ -1185,7 +1191,7 @@ class BilliardsWindow(MainWindow):
     """The 'resumePhysics' method takes the engine 'code' kept from the
     run before ('savedPhysics'), as the room is opened. Where the new
     simulation is not to be had any longer the room opens all the same,
-    three-cushion played by the engine as before: with no room there
+    the games played by the engine as before: with no room there
     would be no menu to change the engine in. What was raised is
     printed, and the status says it at the table until a stroke is
     struck ('_physicsWords'). The choice stays kept: with its data file
@@ -1483,22 +1489,27 @@ class BilliardsWindow(MainWindow):
     marked against, empty when there is no mark."""
     return self.__mark_ball__ if self.__mark_place__ else ''
 
-  def recorderFor(self, balls: tuple[Ball, ...],
-                  rate: float = 1000.0) -> (
-      Recorder | SteppedRecorder | KegleRecorder):
+  def recorderFor(self, balls: tuple[Ball, ...], rate: float = 1000.0,
+                  game: str = '') -> (Recorder | SteppedRecorder
+                                      | KegleRecorder
+                                      | SteppedKegleRecorder):
     """The 'recorderFor' method returns the recorder a shot of 'balls',
     as they lie as it is struck, is played by, on the table of the
-    motion, 'rate' samples a second: in three-cushion by the engine
-    chosen ('engine'); in keglebillard with the pins, those set up clear
-    of the balls ('KegleTable.pinsPlaced')."""
-    if not self.isKegler():
-      engine = self.engine()
-      if isinstance(engine, SteppedMotion):
-        return SteppedRecorder(engine, rate)
-      return Recorder(engine, rate)
+    motion, 'rate' samples a second, by the engine chosen ('engine'), in
+    'game', 'carom' or 'kegler', the one played if not given: in
+    keglebillard with the pins, those set up clear of the balls
+    ('KegleTable.pinsPlaced')."""
+    engine = self.engine()
+    stepped = isinstance(engine, SteppedMotion)
+    if (game or self.gameKind()) != 'kegler':
+      return SteppedRecorder(engine, rate) if stepped else Recorder(
+        engine, rate)
     kegle = KegleTable(self.view.table)
-    return KegleRecorder(KegleMotion(kegle, self.motion), rate, 50, 60.0,
-                         kegle.pinsPlaced(balls))
+    pins = kegle.pinsPlaced(balls)
+    if stepped:
+      return SteppedKegleRecorder(SteppedKegleMotion(kegle, engine), rate,
+                                  50, 60.0, pins)
+    return KegleRecorder(KegleMotion(kegle, engine), rate, 50, 60.0, pins)
 
   def recording(self, ) -> Recording | None:
     """The 'recording' method returns the last shot as it has come so
@@ -1545,14 +1556,14 @@ class BilliardsWindow(MainWindow):
   def resting(self, ) -> bool:
     """The 'resting' method tells whether no shot is being shown and
     every ball is still and touches nothing it is moving into; in
-    keglebillard as its own engine has the table, the cushions cut away
+    keglebillard as its own table has it, the cushions cut away
     over the pockets, so that a ball come to rest in a pocket's mouth
-    rests and is not taken for one pressed into a cushion."""
+    rests and is not taken for one pressed into a cushion. Asked the
+    same way whichever engine is chosen, how balls lie being the same for
+    both."""
     if self.playing:
       return False
-    motion, radius = self.motion, self.view.table.radius
-    if self.isKegler():
-      motion = KegleMotion(KegleTable(self.view.table), motion).engine()
+    motion, radius = self._lyingMotion(), self.view.table.radius
     balls = self.view.balls
     if motion.inContact(balls):
       return False
@@ -1856,11 +1867,11 @@ class BilliardsWindow(MainWindow):
     if number not in kegle.pinsPlaced(balls):
       return
     plain = self.recorderFor(balls)
-    recorder = KegleRecorder(plain.motion, plain.rate, plain.size,
-                             plain.longest, plain.numbers,
-                             (flingOf(kegle, self.motion.cloth.gravity,
-                                      number, self.__fling_rise__,
-                                      self.__fling_tumble__),))
+    recorder = type(plain)(plain.motion, plain.rate, plain.size,
+                           plain.longest, plain.numbers,
+                           (flingOf(kegle, self.motion.cloth.gravity,
+                                    number, self.__fling_rise__,
+                                    self.__fling_tumble__),))
     self._stopPlacing()
     self._clearMark()
     self._clearTrails()
@@ -1877,7 +1888,7 @@ class BilliardsWindow(MainWindow):
     second game, in the sandbox: the cyan cloth, the six pockets and the
     five pins standing, the whites on their spots and red, the cue ball,
     in hand at the head end. The balls knock the pins over and go into
-    the pockets ('KegleRecorder'), the pins set up again and a ball gone
+    the pockets ('recorderFor'), the pins set up again and a ball gone
     in put back once the balls rest."""
     self.setMode('sandbox')
     self.setKind('kegler')
@@ -1897,8 +1908,8 @@ class BilliardsWindow(MainWindow):
     self.panel.setKegler(self.isKegler())
     for shown in (self.unfoldedMap, self.fullMap):
       shown.setKegler(self.isKegler())
+    self._forgetTrenches()
     self._dropPreview()
-    self._wordPhysics()
     if not self.isKegler() and self.panel.cueName == 'red':
       self.panel.chooseCue('white')
     self.newGame()
@@ -2116,9 +2127,10 @@ class BilliardsWindow(MainWindow):
     self._computerTurn(now)
     self._readyOpponent()
     self._lockAim()
+    self._showOpponent(min(max(passed, 0.0), self.__longest_frame__))
     self._showTrenches()
     self._readyPhysics()
-    if self.unfolded or self.fullShown:
+    if (self.unfolded or self.fullShown) and not self.walking:
       self._showUnfolded()
 
   def playRate(self, ) -> float:
@@ -2679,7 +2691,8 @@ class BilliardsWindow(MainWindow):
     the hand behind each."""
     struck = recording.struck()
     hands = tuple((ball.x, ball.y, ball.vx, ball.vy) for ball in struck
-                  if math.hypot(ball.vx, ball.vy) > 0.0)
+                  if math.hypot(ball.vx, ball.vy) > 0.0
+                  and not self._hisHand(ball.name))
     trails = self.__shot_trails__ or Trails().followed(recording, seconds)
     paths = dict(zip(recording.names, trails.paths(recording, seconds)))
     return paths, tuple(ball.name for ball in struck), hands
@@ -2794,8 +2807,10 @@ class BilliardsWindow(MainWindow):
     language spoken, for as long as it is, and that it is lifted over
     the cushion where the cushion holds it up ('ShotPanel.riseWords';
     the panel's own words of it show only with the point struck);
-    nothing while the cue is level."""
-    words = self.panel.riseWords()
+    nothing while the cue is level, and on the computer's turn, whose
+    cue is seen."""
+    his = self.aimLocked() or self._hisShotShown()
+    words = '' if his else self.panel.riseWords()
     self.view.setRiseWords(words[:1].upper() + words[1:])
 
   def _spinner(self, top: float, side: float) -> Callable[[], None]:
@@ -2867,6 +2882,8 @@ class BilliardsWindow(MainWindow):
     power from the player while the aim is locked, and take them again
     after; asked every frame, done as it changes."""
     locked = self.aimLocked()
+    if locked and not self.panel.fastButton.isEnabled():
+      self.panel.setFastAvailable(True)
     if locked == self.__aim_locked__:
       return
     self.__aim_locked__ = locked
@@ -2875,6 +2892,11 @@ class BilliardsWindow(MainWindow):
     self.view.setAimLocked(locked)
     self.panel.picker.setEnabled(not locked)
     self.panel.powerSlider.setEnabled(not locked)
+    if not self.playing:
+      self.panel.setFastAvailable(locked)
+    self._layoutViews()
+    self._aim()
+    self._showRise()
 
   def computerThinking(self, ) -> tuple[int, int] | None:
     """The 'computerThinking' method returns how far the computer is
@@ -2899,6 +2921,12 @@ class BilliardsWindow(MainWindow):
       self.opponentWorker.drop()
     self.__computer_asked__ = None
     self.__computer_answer__ = None
+    if self.__foretold__ is not None:
+      self.__foretold__ = None
+      self.worker.drop()
+    if self._presence().told:
+      #  On his way to a stroke he is not to play: he leaves the table.
+      self._presence().gone()
 
   def _nextLie(self, ) -> tuple[Ball, ...] | None:
     """Returns the balls the next shot is played from, as soon as it may
@@ -2921,9 +2949,14 @@ class BilliardsWindow(MainWindow):
     ('_nextLie'). The panel's status tells how far it is. With all at
     rest it chooses at once where the game asks the lag's winner or
     offers a new layout ('_computerChooses'); else, its stroke thought
-    out, the camera turns to its aim, the panel shows the point struck
-    and the power, red in hand is put down, and '__computer_beat__'
-    seconds on it strikes, as a stroke of the player's is struck. Not its
+    out, the panel shows the point struck and the power, and red in hand
+    is put down.
+
+    All of it is seen ('_showOpponent'): from the moment it thinks, the
+    opponent stands at the table, thinking; its stroke thought out, he
+    is told it as soon as the balls will lie by the time he is at the
+    ball ('_tellStroke'), walks to it, bends and strokes, and the game
+    strikes as his tip meets the ball ('_opponentStrikes'). Not its
     turn, or the balls not as they were asked about, what it was
     thinking out is dropped."""
     self._hearComputer()
@@ -2940,7 +2973,10 @@ class BilliardsWindow(MainWindow):
     resting = self.resting()
     if resting and self._computerChooses():
       return
+    begun = self._comesToTable(balls)
     asked, answer = self.__computer_asked__, self.__computer_answer__
+    if begun and answer is not None and not self._presence().told:
+      self._tellStroke(answer[1], balls)
     if asked is None and answer is None:
       if not self._readying():
         self._computerAsks(balls)
@@ -2954,8 +2990,8 @@ class BilliardsWindow(MainWindow):
         'opponent.thinking', min(100 * asked[1] // max(asked[2], 1), 99))
     elif resting and answer[2] is None:
       self._computerAnswered(answer[1], now)
-    elif resting and now >= answer[2]:
-      self._computerStrikes(answer[1])
+    elif resting and self._presence().strikesIn() < _FORETOLD:
+      self._foretell(answer[1])
 
   def _hearComputer(self, ) -> None:
     """Takes in how far the computer's worker is with the stroke it is
@@ -3005,7 +3041,7 @@ class BilliardsWindow(MainWindow):
     if self._readying():
       return
     kegler, worker = self.isKegler(), self.opponentWorker
-    wanted = (self.__game_kind__, '' if kegler else self.__physics_code__,
+    wanted = (self.__game_kind__, self.__physics_code__,
               self.__computer_level__)
     if wanted == self.__computer_ready__:
       worker.received()
@@ -3061,23 +3097,30 @@ class BilliardsWindow(MainWindow):
       'opponent.thinking', 0)
 
   def _computerAnswered(self, answer: dict, now: float) -> None:
-    """Shows the stroke the computer has decided on and sets it to be
-    struck a beat later: red in hand put down where it chose (a place
-    the rules refuse, the balls having moved since, leaves red where it
-    lies); the camera turned to its aim, round its ball; the panel's
+    """Shows the stroke the computer has decided on: red in hand put down
+    where it chose ('_redPutDown'); the table's camera, come back to
+    after the shot, turned to its aim, round its ball; the panel's
     point struck and power showing the stroke."""
-    place = answer.get('place')
-    if place is not None and self.isKegler():
-      laid = self.kegleGame().redPlaced(self.view.balls, *place)
-      if laid is not None:
-        self.view.balls = laid
-        self._raisePins(laid)
+    laid = self._redPutDown(answer, self.view.balls)
+    if laid != self.view.balls:
+      self.view.balls = laid
+      self._raisePins(laid)
     self._showAnswer(answer)
     self._headTo(*answer['aim'])
     self._laidRise(answer['aim'])
-    self.__computer_answer__ = (self.view.balls, answer,
-                                now + self.__computer_beat__)
+    self.__computer_answer__ = self.view.balls, answer, now
     self.refresh()
+
+  def _redPutDown(self, answer: dict,
+                  balls: tuple[Ball, ...]) -> tuple[Ball, ...]:
+    """Returns 'balls' with red in hand where the computer's 'answer' puts
+    it; as they are where it puts none, or on a place the rules refuse,
+    the balls having moved since."""
+    place = answer.get('place')
+    if place is None or not self.isKegler():
+      return balls
+    laid = self.kegleGame().redPlaced(balls, *place)
+    return balls if laid is None else laid
 
   def _showAnswer(self, answer: dict) -> None:
     """Has the panel show the point struck and the power of the stroke
@@ -3092,15 +3135,11 @@ class BilliardsWindow(MainWindow):
   def _computerStrikes(self, answer: dict) -> None:
     """Strikes the stroke the computer decided on, whatever the panel
     has come to show since, as a stroke of the player's is struck,
-    watched from where the camera stands, its stick as level as the
-    cushion behind its ball lets it lie, as it thought the stroke out
-    ('Imagination'); at a lag it strikes its ball with white's shot as
-    the player set it."""
+    its stick as level as the cushion behind its ball lets it lie, as it
+    thought the stroke out ('Imagination'); at a lag it strikes its ball
+    with white's shot as the player set it."""
     self.__computer_answer__ = None
-    self._showAnswer(answer)
-    panel = self.panel
-    setting = (*answer['aim'], panel.speed, panel.top, panel.side,
-               self._laidRise(answer['aim']))
+    setting = self._computerSetting(answer)
     self.__computer_striking__ = True
     self.__stay_down__ = True
     try:
@@ -3108,6 +3147,200 @@ class BilliardsWindow(MainWindow):
     finally:
       self.__computer_striking__ = False
       self.__stay_down__ = False
+
+  def _computerSetting(self, answer: dict) -> tuple:
+    """Returns the stroke 'answer' as '_strike' takes it, the panel
+    showing it."""
+    self._showAnswer(answer)
+    panel = self.panel
+    return (*answer['aim'], panel.speed, panel.top, panel.side,
+            self._laidRise(answer['aim']))
+
+  def _foretell(self, answer: dict) -> None:
+    """Has the worker play the stroke 'answer' already, the opponent's
+    tip about to meet the ball, so that the ball is off at that very
+    moment and not some hundredths later; asked again, takes in what has
+    come of it ('_playOut')."""
+    if self.__foretold__ is not None:
+      self.__foretold__[1].extend(self.worker.received())
+      return
+    balls = self._struckBalls(self._computerSetting(answer))
+    self.__foretold__ = balls, []
+    try:
+      self.worker.start(self.recorderFor(balls), balls)
+    except OSError:
+      self.worker.close()
+
+  def _presence(self, ) -> OpponentPresence:
+    """Returns the opponent as he is seen at the table, made when first
+    asked for."""
+    if self.__opponent_presence__ is None:
+      self.__opponent_presence__ = OpponentPresence(self.view)
+    return self.__opponent_presence__
+
+  def opponentPhase(self, ) -> str:
+    """The 'opponentPhase' method returns the word for what the opponent
+    is seen to do at the table ('TableTurn.phaseAt'): 'away' while he is
+    not there."""
+    adversary = self._presence().adversary
+    return 'away' if adversary is None else adversary.phase()
+
+  def _hisHand(self, name: str) -> bool:
+    """Tells whether the ball 'name' of the shot shown was struck by the
+    opponent, seen at the table with his own hand and stick: no drawn
+    hand is laid behind it. A replay, where he does not strike, and the
+    'History' show one."""
+    if not (self.playing and self.__computer_shot__):
+      return False
+    lag = (self.__shot_record__ or {}).get('kind') == 'lag'
+    return self.__play_kind__ == 'shot' and (not lag or name == 'yellow')
+
+  def _comesToTable(self, balls: tuple[Ball, ...]) -> bool:
+    """Has the opponent begin his turn from 'balls' as they will lie, once
+    he has got up from his last stroke, and tells whether he has. He
+    knows his stroke once he is told; till then he thinks."""
+    presence = self._presence()
+    if presence.told:
+      return True
+    match = self.match()
+    lag = match.phase == 'lag'
+    inHand = self.isKegler() and not lag and match.inHand
+    cue = 'yellow' if lag else match.cueBall()
+    return presence.begins(self.__game_kind__, cue, balls, inHand)
+
+  def _tellStroke(self, answer: dict, balls: tuple[Ball, ...]) -> None:
+    """Tells the opponent the stroke 'answer' from 'balls', as soon as he
+    may be on his way to it: the last ball lying before his hand is on
+    the cloth."""
+    presence = self._presence()
+    named = {ball.name: ball for ball in self._redPutDown(answer, balls)}
+    ball = named[presence.cueName]
+    aim = answer['aim']
+    length = math.hypot(*aim)
+    place = self.view.scenePlace(ball.x, ball.y, self.view.table.radius)
+    place = place.x(), place.y(), place.z()
+    way = aim[0] / length, 0.0, -aim[1] / length
+    if self._restsIn() > presence.leadFor(place, way):
+      return
+    slider = self.panel.powerSlider
+    speed = 1000.0 * min(max(0.001 * answer['speed'], slider.low),
+                         slider.high)
+    top, side = answer['top'], answer['side']
+    rise = self.clearance().leastRise(ball, *aim, top, side)
+    presence.decides(place, way, speed, top, side, rise)
+
+  def _restsIn(self, ) -> float:
+    """Returns in how many seconds the last ball lies still, as the shot
+    is shown now; infinite while that is not known."""
+    if not self.playing:
+      return 0.0
+    recording = self.__shot_recording__
+    if not recording.over:
+      return math.inf
+    left = recording.known() - self.__play_time__
+    return max(left, 0.0) / self.playRate()
+
+  def _showOpponent(self, seconds: float) -> None:
+    """Moves the opponent on by a frame of 'seconds' (the user: "it should
+    force the user away from the table a bit and then show an 3d model
+    of an opponent take a shot"): thinking, walking, stroking, watching
+    the balls and stepping back, as fast as the shot is shown, or
+    '__hurry_rate__' times while 'Fast' is held; strikes for him as his
+    tip meets the ball; and has the player's eye step back from the
+    table and to it again ('_watches'). While the second player is a
+    person, or no game is on at the table, he is not there."""
+    presence = self._presence()
+    if self.walking or presence.kind not in ('', self.__game_kind__):
+      presence.atOnce()
+    if self.walking:
+      return
+    if not self.__computer_level__ or self.__window_mode__ != 'game':
+      presence.gone()
+    rate = self.__turn_rate__
+    if self.playing:
+      rate *= self.playRate()
+    elif self.panel.fast:
+      rate *= self.__hurry_rate__
+    over = presence.advance(rate * seconds, self.resting())
+    if over is not None:
+      self._opponentStrikes(over)
+    self._fallSeen()
+    presence.seen(seconds, self._watches(), self.view.balls)
+
+  def _opponentStrikes(self, over: float) -> None:
+    """Strikes for the opponent, his tip having met the ball 'over'
+    seconds ago, and shows the shot on by as much. He waits, the tip at
+    the ball, where the game does not let him, and while nothing has
+    come yet of the shot the worker was asked for beforehand: its first
+    on a machine that has it to compile."""
+    presence, answer = self._presence(), self.__computer_answer__
+    foretold = self.__foretold__
+    if foretold is not None and self.worker.running:
+      foretold[1].extend(self.worker.received())
+      if not foretold[1]:
+        presence.held()
+        return
+    if answer is not None and answer[2] is not None and self.resting():
+      self._computerStrikes(answer[1])
+    if not (self.playing and self.__computer_shot__):
+      presence.held()
+      return
+    presence.struck(self._ballsAhead)
+    self.advance(over)
+
+  def _ballsAhead(self, seconds: float) -> tuple[Ball, ...]:
+    """Returns the balls as they are 'seconds' from now, as far as the
+    shot shown is known."""
+    recording = self.__shot_recording__
+    if not self.playing or recording is None or not recording.count():
+      return self.view.balls
+    return recording.ballsAt(min(max(self.__play_time__ + seconds, 0.0),
+                                 recording.known()))
+
+  def _watches(self, ) -> bool:
+    """Tells whether the player's eye is drawn back from the table: on
+    the computer's turn, from the moment its shot may be set up until
+    that is struck and the next is the player's to set up; and while a
+    ball goes off the table."""
+    if self.__shot_descents__ and self.playing \
+        and self.__play_kind__ == 'shot':
+      return True
+    if self.computerDue() and self._nextLie() is not None:
+      return True
+    return self._hisShotShown()
+
+  def _hisShotShown(self, ) -> bool:
+    """Tells whether the shot shown is the computer's own stroke, the next
+    not to be set up yet."""
+    return (self.playing and self.__computer_shot__
+            and self.__play_kind__ == 'shot' and not self.__early_setup__)
+
+  def _fallSeen(self, ) -> None:
+    """Has the player step back in time to see a ball that is about to go
+    off the table fall, and follow it ('OpponentPresence.falls')."""
+    if not self.playing or self.__play_kind__ == 'replay':
+      return
+    recording, now = self.__shot_recording__, self.__play_time__
+    descents, table = self.__shot_descents__ or {}, self.view.table
+    for time, touch in recording.touches:
+      if touch.kind != 'off' or now < time - _FALL_SEEN:
+        continue
+      name = touch.first
+      if name not in descents:
+        solids = Descent.solidsOf(table, self.room, self.__game_kind__)
+        descents[name] = Descent.of(recording, name, time, table.radius,
+                                    solids)
+        self.__shot_descents__ = descents
+      way = descents[name]
+      balls = {ball.name: ball for ball in self.view.balls}
+      ball = way.ballAt(now) if now >= time else balls[name]
+      ways = [way.ballAt(time + 0.25 * k) for k in range(1, 9)]
+      places = [self.view.scenePlace(each.x, each.y, table.radius + each.z)
+                for each in (ball, *ways)]
+      place = places[0]
+      self._presence().falls((place.x(), place.y(), place.z()), tuple(
+        (each.x(), each.z()) for each in places[1:]))
+      return
 
   def _strike(self, setting: tuple) -> None:
     """Strikes the cue ball as 'setting' has it, the aim across and
@@ -3179,7 +3412,8 @@ class BilliardsWindow(MainWindow):
     struck, where it sets off, along the way it leaves."""
     struck = tuple(ball for ball in balls
                    if math.hypot(ball.vx, ball.vy) > 0.0)
-    hands = tuple((ball.x, ball.y, ball.vx, ball.vy) for ball in struck)
+    hands = tuple((ball.x, ball.y, ball.vx, ball.vy) for ball in struck
+                  if not self._hisHand(ball.name))
     self.view.setTrails({}, tuple(ball.name for ball in struck), hands)
 
   def _beginStroke(self, start: float, speed: float) -> None:
@@ -3339,14 +3573,15 @@ class BilliardsWindow(MainWindow):
     """Has the worker play 'balls' as 'recorder' has the shot, the pins
     set up, shown as it comes; the balls as they lay before it are kept
     for a shot let go ('_stopPlaying'). Trenches still asked of the
-    worker are dropped for it ('_steppedTrenches')."""
+    worker are dropped for it ('_steppedTrenches'). The computer's own
+    stroke the worker is at already ('_foretell')."""
     self._raisePins(balls)
     self._forgetTrenches()
-    if not self.isKegler():
-      self.__physics_lacking__ = False
+    self.__physics_lacking__ = False
     self.__before_balls__ = self.view.balls
     self.view.balls = balls
     self.__struck_balls__ = balls
+    self.__computer_shot__ = self.__computer_striking__
     self.__play_recorder__ = recorder
     self.__shot_recording__ = Recording(tuple(ball.name for ball in balls),
                                         recorder.rate)
@@ -3359,6 +3594,11 @@ class BilliardsWindow(MainWindow):
     self.__play_kind__ = 'shot'
     self.callShown = False
     self.playing = True
+    foretold, self.__foretold__ = self.__foretold__, None
+    if foretold is not None and foretold[0] == balls:
+      for stretch in foretold[1]:
+        self.__shot_recording__ = self.__shot_recording__.joined(stretch)
+      return
     try:
       self.worker.start(recorder, balls)
     except OSError:
@@ -3582,7 +3822,7 @@ class BilliardsWindow(MainWindow):
     self.__play_kind__ = ''
     self._backFromAbove()
     self._backFromWhole()
-    self.panel.setFastAvailable(False)
+    self.panel.setFastAvailable(self.aimLocked())
     self._layoutViews()
     if kind == 'replay':
       self.view.balls = self.__replay_balls__
@@ -3615,27 +3855,26 @@ class BilliardsWindow(MainWindow):
     at its limit with some still moving, stopped where they lie: each
     without speed or spin, and those on the table caught pressed into a
     cushion or another ball moved the little that frees them, back to
-    the cushion's touch and apart to each other's, so that they rest
-    and may be struck. A ball off the table in a pocket stays there. In
-    three-cushion so are balls all lying still, one of them pressed: the
+    the cushion's touch ('_freedOf') and apart to each other's, so that
+    they rest and may be struck. A ball off the table in a pocket stays
+    there. So are balls all lying still, one of them pressed: the
     new simulation has the cloth hold a ball that crept up to a cushion
     up to 0.0007 mm into it, and the game takes no ball so for one at
-    rest ('resting'); it could never be struck."""
-    table, reach = self.view.table, self.motion.reach()
-    cloth, apart = self.motion.cloth, 2.0 * table.radius
+    rest ('resting'); it could never be struck. And one come to rest up on
+    fallen pins, as the new simulation has it, is laid straight down on
+    the cloth, the pins being taken up from under it."""
+    motion, table = self._lyingMotion(), self.view.table
+    cloth, apart = motion.cloth, 2.0 * table.radius
     if all(cloth.phaseOf(ball, table.radius) == 'still' for ball in balls):
-      if self.isKegler() or not self.motion.inContact(balls):
+      if not motion.inContact(balls):
         return balls
     lain = [Ball(ball.name, ball.x, ball.y, ball.turn) for ball in balls]
     on = [k for k, ball in enumerate(lain)
           if not isParked(ball.x, ball.y)]
     for _ in range(_FREEING):
       for k in on:
-        ball = lain[k]
-        x = min(max(ball.x, reach), table.width - reach)
-        y = min(max(ball.y, reach), table.length - reach)
-        lain[k] = Ball(ball.name, x, y, ball.turn)
-      if not self.motion.inContact(tuple(lain[k] for k in on)):
+        lain[k] = self._freedOf(lain[k], motion)
+      if not motion.inContact(tuple(lain[k] for k in on)):
         break
       for i, j in ((i, j) for i in on for j in on if i < j):
         one, other = lain[i], lain[j]
@@ -3650,6 +3889,31 @@ class BilliardsWindow(MainWindow):
         lain[j] = Ball(other.name, other.x + push * ux,
                        other.y + push * uy, other.turn)
     return tuple(lain)
+
+  def _lyingMotion(self, ) -> Motion:
+    """Returns the motion that tells how balls lie on the table of the
+    game played, what touches what and which are still: the 'motion',
+    keglebillard's with the cushions cut away over the pockets."""
+    if not self.isKegler():
+      return self.motion
+    return KegleMotion(KegleTable(self.view.table), self.motion).engine()
+
+  def _freedOf(self, ball: Ball, motion: Motion) -> Ball:
+    """Returns 'ball', lying still, no deeper in a cushion of 'motion'
+    than touching it: in three-cushion drawn back to the noses' reach; in
+    keglebillard pushed out from each nose and each end of a slot it is
+    pressed by, straight away from it ('Motion.contactSides'), so that
+    one lying in a pocket's mouth lies there still."""
+    reach, table = motion.reach(), motion.table
+    if not self.isKegler():
+      x = min(max(ball.x, reach), table.width - reach)
+      y = min(max(ball.y, reach), table.length - reach)
+      return Ball(ball.name, x, y, ball.turn)
+    x, y = ball.x, ball.y
+    for away, ix, iy, _ in motion.contactSides(x, y):
+      if away < reach:
+        x, y = x + (reach - away) * ix, y + (reach - away) * iy
+    return Ball(ball.name, x, y, ball.turn)
 
   def _setUpEarly(self, recording: Recording) -> None:
     """Lets the next shot be set up before all rest (the user): once the
@@ -3795,13 +4059,17 @@ class BilliardsWindow(MainWindow):
     self.refresh()
 
   def _putBack(self, balls: tuple[Ball, ...]) -> tuple[Ball, ...]:
-    """Returns 'balls' with those off three-cushion's table put back on
-    their spots, as the referee has a ball put back that a shot sent off
-    it (2.2.07-E): one a lag sent off, the lag's winner not having chosen
-    who breaks, would else be lost to the sandbox."""
+    """Returns 'balls' with those off the table put back on it: on
+    three-cushion's on their spots, as the referee has a ball put back
+    that a shot sent off it (2.2.07-E), on keglebillard's as one gone into
+    a pocket is ('KegleGame.unparked'): one a lag sent off, the lag's
+    winner not having chosen who breaks, would else be lost to the
+    sandbox."""
     off = tuple(ball.name for ball in balls if isParked(ball.x, ball.y))
-    if self.isKegler() or not off:
+    if not off:
       return balls
+    if self.isKegler():
+      return self.kegleGame().unparked(balls)
     return self.view.table.respotted(balls, self.panel.cueName, off)
 
   def _judgeKegle(self, call: KegleCall, after: tuple,
@@ -3858,7 +4126,8 @@ class BilliardsWindow(MainWindow):
     and no shot is shown: a shot is always shown on the table; and the
     panel's point struck and power there only while the full map shows,
     gone from the panel else (the user: the GUI too cluttered)."""
-    full = self.fullShown and not self.playing and not self.walking
+    full = self.fullShown and not (self.playing or self.walking
+                                   or self.computerDue())
     self.view.setVisible(not full)
     self.fullMap.setVisible(full)
     self.panel.setControlsLive(full)
@@ -3911,10 +4180,10 @@ class BilliardsWindow(MainWindow):
     ready ('_steppedTrenches'); till they come, and else, the shadow
     alone. While no shot is aimed, or none by the new simulation, its
     last trenches are forgotten: an aim taken later never shows them.
-    While balls roll on into the computer's turn nobody aims, and it has
-    the work of finding them for its thinking."""
+    On the computer's turn nobody aims, and it has the work of finding
+    them for its thinking."""
     panel, view = self.panel, self.view
-    aim, waits = None, self.computerDue() and not self.resting()
+    aim, waits = None, self.computerDue()
     if self.settingUp() and not (self.ghosting or self.walking or waits):
       if panel.lookName == panel.cueName:
         aim = view.cameraHeading()
@@ -3935,6 +4204,8 @@ class BilliardsWindow(MainWindow):
       return
     found = None
     if not self._readying():
+      if self.isKegler():
+        engine = SteppedKegleMotion(KegleTable(view.table), engine)
       found = self._steppedTrenches(SteppedTrenches(
         engine, self.cue, panel.cueName, aim[0], aim[1], speed,
         panel.top, panel.side, rise))
@@ -3983,53 +4254,69 @@ class BilliardsWindow(MainWindow):
 
   def _readying(self, ) -> bool:
     """Tells whether the game played is to be played by the new
-    simulation and no worker has shown it ready yet: the first time on a
-    machine it is compiled, some seconds, later loaded, some tenths of
-    one."""
-    if self.__physics_ready__:
+    simulation and no worker has shown it ready for it yet: the first time
+    on a machine it is compiled, some seconds, later loaded, some tenths
+    of one; each game has its own kernels."""
+    if self.gameKind() in self.__physics_ready__:
       return False
     return isinstance(self.engine(), SteppedMotion)
 
+  def _unready(self, ) -> str:
+    """Returns the game the new simulation is to be made ready for next,
+    empty for none: at a table the one played there; walking the room,
+    where either table may be sat down to, three-cushion, then
+    keglebillard."""
+    if not isinstance(self.engine(), SteppedMotion):
+      return ''
+    for game in GAMES if self.walking else (self.gameKind(), ):
+      if game not in self.__physics_ready__:
+        return game
+    return ''
+
   def _readyPhysics(self, ) -> None:
-    """Has the new simulation made ready while the game is to be
-    played by it and it is not ('_readying'): the last of the maps'
-    workers plays an opening's balls, lying still, by it, and so
-    compiles it for all, walking the room too, so that it is there by
-    the time a table is sat down to. That worker plays for the maps
-    alone, which wait for it anyway: never the 'worker', for one busy
-    compiling has every stroke wait, the other engine's and
-    keglebillard's too. Till it is ready nothing else is asked of it, no
+    """Has the new simulation made ready while a game is to be
+    played by it and it is not ready for it ('_unready'): the last of the
+    maps' workers plays an opening's balls of that game, lying still, by
+    it, and so compiles it for all, walking the room too, so that it is
+    there by the time a table is sat down to. That worker plays for the
+    maps alone, which wait for it anyway: never the 'worker', for one busy
+    compiling has every stroke wait, the other engine's too. Till it is
+    ready nothing else is asked of it, no
     trenches, no map's ways and no thought of the computer's, so that
     one process compiles it and not five; a stroke may be struck, and
     has the 'worker' compile it too: it is ready then as well once the
     first of that shot has come. The one asked gone, the others are left
     to find out for themselves. Then has the status say how it stands
     with it ('_physicsWords')."""
-    readier, shot = self.previewerHigh, self.__shot_recording__
-    if self._readying() and not self.__physics_asked__:
-      self.__physics_asked__ = True
-      balls = self.view.table.opening()
+    readier, table = self.previewerHigh, self.view.table
+    game, asked = self._unready(), self.__physics_asked__
+    if game and game != asked:
+      asked = self.__physics_asked__ = game
+      balls = (KegleTable(table) if game == 'kegler' else table).opening()
       try:
-        readier.start(self.recorderFor(balls), balls)
+        readier.start(self.recorderFor(balls, 1000.0, game), balls)
       except OSError:
         readier.close()
-    if self._readying():
-      came = shot is not None and shot.count() > 0 and isinstance(
-        self.__play_recorder__, SteppedRecorder)
-      if came or readier.received() or not readier.running:
-        self.__physics_ready__ = True
+    if asked and (readier.received() or not readier.running):
+      self.__physics_ready__ |= {asked}
+      self.__physics_asked__ = ''
+    shot, recorder = self.__shot_recording__, self.__play_recorder__
+    if shot is not None and shot.count() > 0:
+      if isinstance(recorder, SteppedRecorder):
+        self.__physics_ready__ |= {'carom'}
+      elif isinstance(recorder, SteppedKegleRecorder):
+        self.__physics_ready__ |= {'kegler'}
     self._sayPhysics()
 
   def _physicsWords(self, ) -> str:
     """Returns the phrase that says what is amiss with the new
     simulation: it is being made ready ('_readying'), or it was asked
-    for and is not to be had, said in three-cushion until a stroke is
+    for and is not to be had, said until a stroke is
     struck ('_playOut'), but while the computer thinks, which the status
     then tells; nothing when all is well."""
     if self._readying():
       return 'status.readying'
-    if (self.__physics_lacking__ and self.__computer_asked__ is None
-        and not self.isKegler()):
+    if self.__physics_lacking__ and self.__computer_asked__ is None:
       return 'status.lacking'
     return ''
 
@@ -4143,7 +4430,7 @@ class BilliardsWindow(MainWindow):
     """Starts the previewers on the shot 'key', aimed 'aim', the aim off
     'spread' degrees either side for the two last. One making the new
     simulation ready lets go of that for it ('_readyPhysics')."""
-    self.__physics_asked__ = False
+    self.__physics_asked__ = ''
     panel, view = self.panel, self.view
     cue = self.cueBall()
     recorder = self.recorderFor(view.balls, self.__preview_rate__)
@@ -4607,11 +4894,12 @@ class BilliardsWindow(MainWindow):
     """Turns the camera round the ball looked from and shows the aim, if
     the next shot may be set up, and, once all rest, starts the shot
     clock. No aim shows while the cue ball waits in a pocket: there is
-    nothing to strike."""
+    nothing to strike; nor on the computer's turn, who is seen to take
+    his own at the table ('_showOpponent')."""
     if self.walking or not self.settingUp():
       return
     self.view.aimAt(self.lookBall())
-    if self._waits(self.panel.cueName):
+    if self._waits(self.panel.cueName) or self.computerDue():
       self.view.stopAiming()
     if self.resting() and self.__rest_clock__ is None:
       self.__rest_clock__ = time.monotonic()
@@ -4763,7 +5051,7 @@ _OPPONENT_WORDS = {'': 'opponent.human', 'beginner': 'opponent.beginner',
 
 #  The phrase that names each rule book in the menu 'Rules'.
 _RULES_WORDS = {'ffb': 'rules.ffb', 'ddbu': 'rules.ddbu'}
-#  The engines three-cushion may be played by: 'classic', the one there
+#  The engines the games may be played by: 'classic', the one there
 #  was before ('Motion'), and 'stepped', the new simulation
 #  ('SteppedMotion'); and the phrase that names each in the menu
 #  'Physics'.
@@ -4827,10 +5115,10 @@ def savedRules() -> str:
 
 
 def savedPhysics() -> str:
-  """Returns the engine the billiards were last told to play
-  three-cushion by, kept by 'BilliardsWindow.choosePhysics': 'stepped',
-  the new simulation, or, as when never told, 'classic', the one there
-  was before."""
+  """Returns the engine the billiards were last told to play both
+  games by, kept by 'BilliardsWindow.choosePhysics': 'stepped', the new
+  simulation, or, as when never told, 'classic', the one there was
+  before."""
   saved = QSettings(*_SETTINGS).value('physics', '')
   return str(saved) if saved in PHYSICS else 'classic'
 

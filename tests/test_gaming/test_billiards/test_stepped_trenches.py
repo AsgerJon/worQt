@@ -26,6 +26,7 @@ import numpy
 
 from worQt.gaming.billiards import Ball, CaromTable, Cue, Recording
 from worQt.gaming.billiards import STILL, ShotWorker, SteppedMotion
+from worQt.gaming.billiards import SteppedKegleMotion, SteppedKegleRecorder
 from worQt.gaming.billiards import SteppedRecorder, SteppedTrenches, Trench
 
 from . import BilliardsTest
@@ -183,6 +184,40 @@ class TestSteppedTrenches(BilliardsTest):
                        ('white', 'off', ''))
       self.assertEqual(trench.startPlace(), (away, 700.0))
       self.assertLess(math.dist(trench.endPlace(), (-50.0, 700.0)), NEAR)
+
+  def test_keglebillard(self) -> None:
+    """In keglebillard the shot is played with the pins and the pockets: a
+    trench runs on through the pins it fells, the way the ball really
+    goes, and ends in a pocket, or at the next cushion or ball; a ball
+    waiting in its pocket has none."""
+    motion = SteppedKegleMotion()
+    kegle, middle = motion.table, motion.table.middle()
+    whites = (Ball('white', 200.0, 2300.0), Ball('yellow', 1200.0, 2300.0))
+
+    def shotOf(aimX: float, aimY: float, speed: float) -> SteppedTrenches:
+      """The trenches of red struck so."""
+      return SteppedTrenches(motion, Cue(), 'red', aimX, aimY, speed, 0.1,
+                             0.0, 0.0)
+
+    balls = (*whites, Ball('red', middle[0] + 6.0, 2100.0))
+    shot = shotOf(0.0, -1.0, 2500.0)
+    trench = shot.trenchesOf(balls)[0]
+    recording = SteppedKegleRecorder(motion).recorded(shot.struckOf(balls))
+    self.assertIn('pin', [touch.kind for touch in recording.touchesOf()])
+    self.assertEqual((trench.name, trench.end), ('red', 'cushion'))
+    self.assertLess(trench.endPlace()[1], middle[1] - 500.0)
+    until = next(when for when, touch in recording.touches
+                 if touch.kind == 'cushion')
+    for x, y in recording.placesOf(0, int(until * recording.rate))[
+        ::20, recording.names.index('red')].tolist():
+      self.assertLess(offWay(trench.points, x, y), TURNED)
+    x, y = kegle.holes()[0]
+    balls = (*whites, Ball('red', x + 400.0, y + 400.0))
+    trench = shotOf(-1.0, -1.0, 1200.0).trenchesOf(balls)[0]
+    self.assertEqual((trench.name, trench.end), ('red', 'pocket'))
+    self.assertLess(math.dist(trench.endPlace(), (x, y)), 60.0)
+    waiting = (*whites, Ball('red', *kegle.parkedAt(0)))
+    self.assertEqual(shotOf(0.0, -1.0, 1200.0).trenchesOf(waiting), ())
 
   def test_touching_at_the_start(self) -> None:
     """Lying against a cushion or a ball, ball 1 ends at once aimed into

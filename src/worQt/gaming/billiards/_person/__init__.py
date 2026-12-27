@@ -1,0 +1,24 @@
+"""
+The opponent as a person, needing no Qt: how he stands, walks and strokes
+at the table ('TableTurn', one turn as a function of the moment), the
+turns he plays one after the other ('Adversary'), what he is dressed in
+('Costume'); and from where in the room the player looks on ('Vantage',
+'Onlooker').
+"""
+#  Apache-2.0 license
+#  Copyright (c) 2026 Asger Jon Vistisen
+from __future__ import annotations
+
+from ._table_geometry import TableGeometry
+from ._body_plan import BodyPlan
+from ._shot_decision import ShotDecision
+from ._situation import Situation
+from ._table_turn import TableTurn
+from ._adversary import Adversary
+from ._vantage import EYE, Vantage
+from ._onlooker import HURRY, Onlooker
+from ._costume import Costume, openSide
+
+__all__ = ['TableGeometry', 'BodyPlan', 'ShotDecision', 'Situation',
+           'TableTurn', 'Adversary', 'EYE', 'Vantage', 'HURRY',
+           'Onlooker', 'Costume', 'openSide']

@@ -127,7 +127,7 @@ WORDS = {
     'Den nye simulering bliver gjort klar: første gang tager det lidt tid'),
   'status.lacking': (
     'Den nye simulering kan ikke bruges, dens datafil mangler eller er '
-    'forkert: der spilles 3-bande som før'),
+    'forkert: der spilles som før'),
   'choose.break': 'Læg selv ud',
   'choose.pass': 'Lad den anden lægge ud',
   'choose.layout': 'Læg ud',
@@ -203,9 +203,6 @@ WORDS = {
   'menu.physics': 'Fysik',
   'physics.classic': 'Som før',
   'physics.stepped': 'Den nye simulering',
-  'physics.kegler': (
-    'Keglebillard spilles altid som før: den nye simulering har endnu '
-    'hverken kegler eller huller'),
   'menu.opening': 'Udlæg',
   'opening.told': 'Som på den koreanske tour: {0}',
   'opening.drawn': 'Trukket blandt ni pletter for hver kamp',

@@ -29,9 +29,9 @@ carambole first: the table and its balls, needing no Qt;
   'Motion' plays a shot and 'Recorder' records one: the research's
   table ('worQt.billiards_physics'), stepped through time, compiled;
   hundreds of tables played in one go. Its balls hop, fly and go off the
-  table, 'isParked' telling one that is. It knows no pockets and no pins.
-- SteppedTrenches: what 'Trenches' finds, on that table: the ways ball 1
-  and ball 2 go, cut from the shot aimed as it plays it.
+  table, 'isParked' telling one that is.
+- SteppedTrenches: what 'Trenches' finds, on that table, in either game:
+  the ways ball 1 and ball 2 go, cut from the shot aimed as it plays it.
 - SteppedData, steppedData, STEPPED_FILE: the numbers that table has
   learned, read from the data file '_stepped_writer' writes.
 - Outcome, DECIDING, LOOKS: from when in a shot recorded its outcome is
@@ -90,6 +90,9 @@ carambole first: the table and its balls, needing no Qt;
   kernel, and a shot of them played at once and sampled; KegleLane: the
   arrays they are moved in; KegleRehearsal: a stroke played as the
   computer opponent plays it in its head, nothing kept of the way.
+- SteppedKegleMotion, SteppedKegleRecorder, SteppedKegleRehearsal: the
+  same three on the other engine, 'SteppedMotion's: its balls among the
+  same pins, over the same pockets, hopping over a pin and off the table.
 - KegleTable, KegleShot, Streak, KegleCall, KegleReferee, KegleMatch,
   DISTANCES, KEGLE_PHASES, PIN_POINTS, RED_POINTS: keglebillard, the
   second game, as Den Danske Billard Union's rules have it: the table
@@ -147,6 +150,9 @@ from ._kegle_pins import PinContacts, PinField
 from ._kegle_lane import KegleLane
 from ._kegle_motion import ZONE, KegleMotion, KegleHits, KegleRecorder
 from ._kegle_rehearsal import KegleRehearsal
+from ._stepped_kegle_motion import SteppedKegleMotion
+from ._stepped_kegle_recorder import SteppedKegleRecorder
+from ._stepped_kegle_rehearsal import SteppedKegleRehearsal
 from ._kegle_referee import PIN_POINTS, RED_POINTS, KegleShot, Streak
 from ._kegle_referee import KegleCall, KegleReferee
 from ._kegle_match import DISTANCES, KEGLE_PHASES, KegleMatch
@@ -239,6 +245,9 @@ __all__ = (
   'KegleLane',
   'KegleRehearsal',
   'KegleRecorder',
+  'SteppedKegleMotion',
+  'SteppedKegleRecorder',
+  'SteppedKegleRehearsal',
   'PIN_POINTS',
   'RED_POINTS',
   'KegleShot',

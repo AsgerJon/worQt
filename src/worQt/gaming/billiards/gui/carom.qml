@@ -292,7 +292,8 @@ Item {
   //  Whether the corner shows: only while the camera's view fills the
   //  window, never with the view from above; and where the camera is.
   readonly property bool cornerShown: corner.visible
-  readonly property vector3d cameraPlace: camera.scenePosition
+  readonly property vector3d cameraPlace: watching
+    ? watchCamera.scenePosition : camera.scenePosition
   //  How the camera is turned now; the ghost's place, for the cue ball to
   //  leave its ball the way the camera faces; what the camera turns round,
   //  and the aim starts from.
@@ -315,6 +316,44 @@ Item {
     onTriggered: root.cameraGliding = false
   }
   readonly property real cameraYaw: origin.eulerRotation.y * Math.PI / 180
+  //  The player's eye drawn back from the table to watch (the user: the
+  //  opponent's stroke; a ball gone over the rail): it is 'watchShare' of
+  //  the way from the table's camera to a place in the room,
+  //  'watchPlace', looking at 'watchTowards' and taking in 'watchView'
+  //  degrees; it goes round the table, not over it, the table in sight.
+  //  The table's camera is none the wiser, and is come back to.
+  property real watchShare: 0
+  property vector3d watchPlace: Qt.vector3d(0, 850, 2700)
+  property vector3d watchTowards: Qt.vector3d(0, 0, 0)
+  property real watchView: 50
+  readonly property bool watching: watchShare > 0 && !overhead && !walking
+  readonly property vector3d tableEye: camera.scenePosition
+  //  The aim is drawn while a shot is aimed, once the player is back.
+  readonly property bool aimSeen: aiming && !(watching && watchShare > 0.5)
+  readonly property vector3d watchEye: {
+    const from = camera.scenePosition
+    const to = watchPlace
+    const start = Math.atan2(from.x, from.z)
+    let turn = Math.atan2(to.x, to.z) - start
+    turn -= 2 * Math.PI * Math.round(turn / (2 * Math.PI))
+    const far = Math.hypot(from.x, from.z)
+    const out = far + (Math.hypot(to.x, to.z) - far) * watchShare
+    return Qt.vector3d(out * Math.sin(start + turn * watchShare),
+                       from.y + (to.y - from.y) * watchShare,
+                       out * Math.cos(start + turn * watchShare))
+  }
+  readonly property vector3d watchWay: origin.position
+    .times(1 - watchShare).plus(watchTowards.times(watchShare))
+    .minus(watchEye)
+  //  The opponent ('Opponent.qml'): his body, how solid he stands, his
+  //  stick, laid as 'stickPlace' and 'stickTurn' lay the player's, and
+  //  the chalk while he chalks.
+  property var opponentBody: null
+  property real opponentSolid: 0
+  property vector3d opponentTip: Qt.vector3d(0, 0, 0)
+  property quaternion opponentTurn: Qt.quaternion(1, 0, 0, 0)
+  property bool chalkShown: false
+  property vector3d chalkPlace: Qt.vector3d(0, 0, 0)
   readonly property vector3d ghostPlace: ghostFor(cameraYaw)
   readonly property vector3d aimFrom: ghostLook ? ghostPlace : cameraFocus
 
@@ -1123,7 +1162,8 @@ Item {
     id: view
     anchors.fill: parent
     camera: root.walking ? walkerCamera
-                         : root.overhead ? overheadCamera : camera
+                         : root.overhead ? overheadCamera
+                         : root.watching ? watchCamera : camera
 
     //  No glow or bloom: it blurred the diamonds into blobs and hazed
     //  the rest; the diamonds shine by themselves, sharp.
@@ -1167,7 +1207,7 @@ Item {
     }
     PrincipledMaterial {
       id: floorStone
-      baseColor: "#0c0b0a"
+      baseColor: "#3a342e"
       metalness: 0
       roughness: 0.9
       specularAmount: 0
@@ -1213,6 +1253,31 @@ Item {
       }
     }
 
+    //  The player's eye drawn back, on its way there or back.
+    PerspectiveCamera {
+      id: watchCamera
+      position: root.watchEye
+      eulerRotation: Qt.vector3d(
+        Math.atan2(root.watchWay.y, Math.hypot(root.watchWay.x,
+                                               root.watchWay.z))
+        * 180 / Math.PI,
+        Math.atan2(-root.watchWay.x, -root.watchWay.z) * 180 / Math.PI, 0)
+      fieldOfView: root.cameraView
+        + (root.watchView - root.cameraView) * root.watchShare
+      clipNear: 20
+      clipFar: 40000
+    }
+
+    Opponent {
+      garment: root.opponentBody
+      solid: root.opponentSolid
+      shapes: root.shapes
+      tip: root.opponentTip
+      turn: root.opponentTurn
+      chalked: root.chalkShown
+      chalkPlace: root.chalkPlace
+    }
+
     //  The view from above: high over the cloth's middle, straight down,
     //  the table's length across the picture, taking it all in.
     Node {
@@ -1232,7 +1297,7 @@ Item {
     Model {
       visible: !root.walking
       source: "#Sphere"
-      position: camera.scenePosition
+      position: root.cameraPlace
       scale: Qt.vector3d(0.6, 0.6, 0.6)
       materials: PrincipledMaterial {
         baseColor: "#e5c07b"
@@ -1387,7 +1452,7 @@ Item {
           //  little above the eyes, the butt down by the feet, leaning a
           //  touch forward at the top and in towards the middle.
           Node {
-            visible: root.held === "cue"
+            visible: root.walking && root.held === "cue"
             position: Qt.vector3d(260 + 0.6 * root.bobAside,
                                   170 + 0.8 * root.bobUp, -520)
             eulerRotation: Qt.vector3d(174, 0, 7)
@@ -1447,7 +1512,8 @@ Item {
         readonly property real outside: onLong
           ? Math.sign(modelData.x) * (root.cameraPlace.x - modelData.x)
           : Math.sign(modelData.z) * (root.cameraPlace.z - modelData.z)
-        visible: !root.overhead && !root.walking && outside < 0
+        visible: !root.overhead && !root.walking
+                 && !root.watching && outside < 0
         position: Qt.vector3d(modelData.x, modelData.y + 110, modelData.z)
         eulerRotation.y: Math.atan2(root.cameraPlace.x - modelData.x,
                                     root.cameraPlace.z - modelData.z)
@@ -1472,7 +1538,7 @@ Item {
         root.aimSpeed / 8000, 0), 1)
       readonly property real length: 150 + 0.33 * root.aimSpeed
       readonly property real reach: root.ballRadius + 0.5 * length
-      visible: root.aiming
+      visible: root.aimSeen
       source: "#Cube"
       position: Qt.vector3d(root.aimFrom.x + heading.x * reach, 1.5,
                             root.aimFrom.z + heading.z * reach)
@@ -1511,7 +1577,7 @@ Item {
         if (hz < -1e-9) t = Math.min(t, (-limZ - pz) / hz)
         return Math.max(t, 0)
       }
-      visible: root.aiming && root.shadowShown && !root.overhead
+      visible: root.aimSeen && root.shadowShown && !root.overhead
                && !root.trenchesShown
       source: "#Cube"
       position: Qt.vector3d(root.aimFrom.x + heading.x * 0.5 * length, 0.8,
@@ -1530,7 +1596,7 @@ Item {
     Repeater3D {
       model: 3
       delegate: Model {
-        visible: root.aiming && root.shadowShown && !root.overhead
+        visible: root.aimSeen && root.shadowShown && !root.overhead
                  && root.trenchesShown && index < root.trenchNames.length
         geometry: root.trenchShapes["trench" + index] || null
         materials: PrincipledMaterial {
@@ -1617,7 +1683,7 @@ Item {
     //  The impact: a clear copy of ball 1 where, as aimed, it meets
     //  ball 2.
     Model {
-      visible: root.aiming && root.trenchesShown && root.impactShown
+      visible: root.aimSeen && root.trenchesShown && root.impactShown
       source: "#Sphere"
       position: root.impactPlace
       scale: Qt.vector3d(root.ballScale, root.ballScale, root.ballScale)

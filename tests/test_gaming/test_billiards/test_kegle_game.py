@@ -250,6 +250,28 @@ class TestKegleGame(BilliardsTest):
     self.assertEqual(balls[2][1:3], TABLE.opening()[2][1:3])
     self.assertEqual(balls[:2], lying[:2])
 
+  def test_off_the_rail(self) -> None:
+    """A ball gone off the table over a cushion, as the new simulation has
+    them go, comes back as one gone into a pocket: a white on the spot
+    opposite the other, both whites as the layout has them, red in hand;
+    and a white gone so waits while its spot is taken."""
+    game, gone = laidOut(), (-19000.0, -20000.0)
+    white, yellow = Ball('white', 300.0, 900.0), Ball('yellow', 1000.0,
+                                                      1800.0)
+    red = Ball('red', 700.0, 1200.0)
+    self.assertEqual(TABLE.pocketOf(Ball('white', *gone)), -1)
+    balls = game.unparked((Ball('white', *gone), yellow, red))
+    self.assertEqual((balls[0][1:3], balls[1:]), (FOOT, (yellow, red)))
+    balls = game.unparked((Ball('white', *gone),
+                           Ball('yellow', -17000.0, -20000.0), red))
+    self.assertEqual((balls[0][1:3], balls[1][1:3]), (HEAD, FOOT))
+    balls = game.unparked((white, yellow, Ball('red', *gone)))
+    self.assertEqual(balls[2][1:3], TABLE.opening()[2][1:3])
+    self.assertEqual(balls[:2], (white, yellow))
+    taken = (Ball('white', *gone), yellow, Ball('red', FOOT[0] + 5.0,
+                                                FOOT[1]))
+    self.assertEqual(game.unparked(taken), taken)
+
   def test_judged(self) -> None:
     """After a scoring shot the series goes on, the balls as they lie;
     after a ball off the table the other plays from the layout; after

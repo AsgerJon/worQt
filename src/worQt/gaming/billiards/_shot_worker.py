@@ -17,7 +17,9 @@ if TYPE_CHECKING:  # pragma: no cover, no mutate
   from multiprocessing.connection import Connection
 
   from ._carom_table import Ball
+  from ._kegle_motion import KegleRecorder
   from ._recorder import Recorder, Stretch
+  from ._stepped_kegle_recorder import SteppedKegleRecorder
   from ._stepped_recorder import SteppedRecorder
 
 
@@ -144,7 +146,8 @@ class ShotWorker(BaseObject):
     self.__shot_process__ = process
     self.__shot_pipe__ = mine
 
-  def start(self, recorder: Recorder | SteppedRecorder,
+  def start(self, recorder: (Recorder | SteppedRecorder | KegleRecorder
+                             | SteppedKegleRecorder),
             balls: tuple[Ball, ...]) -> None:
     """The 'start' method asks for the shot 'recorder' plays of 'balls',
     dropping any under way, and never waits for the process: the shot is

@@ -22,6 +22,13 @@ game needs and the research does not have, balls come to rest, samples,
 touches told, a ball off the table laid aside, is '_play's, and is said
 there.
 
+Keglebillard is played by the same laws in a kernel of its own,
+'_kegle_play': '_slots' its cushions cut away over the holes, and the
+holes, '_slotted_physics' a step among them, '_pin_contacts' what a ball
+at any height and a pin do to each other, '_pin_steps' how balls and pins
+go through a step together. The research has none of it; the plain
+reckoning they are held to is the tests' own ('PlainKegle').
+
 Units are the research's: metres, seconds, kilograms, newtons, rad/s;
 float64 throughout ('_parts.real').
 

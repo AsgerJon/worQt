@@ -86,7 +86,7 @@ class SteppedTables:
       raise ValueError('tables played in one go have as many balls each')
     rows = numpy.array([_rowsOf(balls) for balls in tables], float)
     metres = rows[:, :, _TOLD] / _SCALES
-    _refused(data.measures, metres)
+    _refused(data.measures, metres, self._strayed(data.measures, metres))
     self.__given_tables__ = tables
     self.__given_rows__ = rows
     self.__given_metres__ = metres
@@ -177,6 +177,14 @@ class SteppedTables:
   #  PRIVATE METHODS  # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 
+  def _strayed(self, measures: dict, metres: numpy.ndarray) -> numpy.ndarray:
+    """Returns which balls of 'metres', tables by balls, lie off the cloth
+    further than any cushion gives at their height."""
+    x, y, z = (metres[:, :, k] for k in (0, 1, 7))
+    least = _leastOf(measures, z)
+    return (x < least) | (x > measures['WIDTH'] - least) | (
+      y < least) | (y > measures['LENGTH'] - least)
+
   def _array(self, name: str) -> numpy.ndarray:
     """Returns the kernel's array 'name' as it is now, not a copy."""
     return self.__play_arrays__[name].numpy()
@@ -253,19 +261,17 @@ def _placesOf(rows: numpy.ndarray) -> numpy.ndarray:
   return places
 
 
-def _refused(measures: dict, metres: numpy.ndarray) -> None:
+def _refused(measures: dict, metres: numpy.ndarray,
+             off: numpy.ndarray) -> None:
   """Raises if the balls of 'metres' cannot be played on from: a number
-  that is none, a ball off the cloth further than any cushion gives at its
-  height and not laid aside, one further under the cloth than that gives,
-  or two balls further into each other than any balls go."""
+  that is none, a ball 'off' the cloth further than any cushion gives at
+  its height and not laid aside, one further under the cloth than that
+  gives, or two balls further into each other than any balls go."""
   if not numpy.isfinite(metres).all():
     raise ValueError('a ball is told by numbers, not %r'
                      % (metres[~numpy.isfinite(metres)].tolist(),))
   x, y, z = (metres[:, :, k] for k in (0, 1, 7))
   aside = isParked(x * _MILLI, y * _MILLI)
-  least = _leastOf(measures, z)
-  off = (x < least) | (x > measures['WIDTH'] - least) | (
-    y < least) | (y > measures['LENGTH'] - least)
   if (off & ~aside).any():
     raise ValueError('a ball lies on the cloth between the cushions, '
                      'not at %r m' % (metres[off & ~aside][

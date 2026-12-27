@@ -8,10 +8,11 @@ done through the window's own slots: offscreen nothing is drawn or
 picked, so a press on the cloth goes by the slot it is wired to. Held
 after every action: nothing raised, by the action or in a slot Qt
 called; the three balls finite, on the cloth or, in keglebillard, kept
-in a pocket, and at rest none moving and no two overlapping; in
-keglebillard at rest the pins standing; the panel's cue ball the
-match's; three-cushion's shot struck in the engine chosen in the menu
-'Physics', keglebillard's in the one as before, and that one ticked;
+in a pocket, or off the table while a shot of the new simulation's
+shows it and after a lag, and at rest none moving, none in the air and
+no two overlapping; in keglebillard at rest the pins standing; the
+panel's cue ball the match's; every shot struck in the engine chosen in
+the menu 'Physics', at either table, and that one ticked;
 'Replay' lit only when the last shot can be shown again, and
 showing it when pressed; the club board showing the match; no dead end,
 a table at rest always leaving a stroke or a choice; no ball held once
@@ -49,8 +50,8 @@ from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QApplication
 
 from worQt.gaming.billiards import KegleRecorder, KegleTable, Phrasebook
-from worQt.gaming.billiards import Recorder, SteppedMotion
-from worQt.gaming.billiards import SteppedRecorder
+from worQt.gaming.billiards import Recorder, SteppedKegleRecorder
+from worQt.gaming.billiards import SteppedMotion, SteppedRecorder
 from worQt.gaming.billiards._carom_table import isParked
 from worQt.gaming.billiards.gui import PHYSICS, BilliardsWindow
 
@@ -63,7 +64,7 @@ if TYPE_CHECKING:  # pragma: no cover, no mutate
 SETTINGS = ('worQt', 'billiards')
 #  The walks' seeds, one a test, and how many actions each takes: taken
 #  from the first few (2026-12-26) for each having shots of both engines
-#  three-cushion is played by and of keglebillard's.
+#  and of both games.
 SEEDS = (3, 5, 7)
 STEPS = 200
 #  How many draws a walk may take to find its actions: a draw of an
@@ -79,8 +80,8 @@ SHOTS = 5
 WORKER = 120000
 #  How far, in mm, a ball's middle may be shown past where it can lie:
 #  while a shot is shown, a ball pressed into a cushion or on its way
-#  over one; at rest, a rounding.
-PAST_SHOWN = 32.0
+#  over one, laid aside 50 behind the noses; at rest, a rounding.
+PAST_SHOWN = 51.0
 PAST_RESTING = 1e-6
 #  How many frames of two seconds may be needed to play a shot out: the
 #  engine cuts one at sixty seconds.
@@ -336,8 +337,7 @@ class RunBilliardsWalk(BilliardsWidgetTest):
       'history': (lambda: self.tableFree() and not window.overhead,
                   self.historyShown),
       'key': (lambda: window.turnLeftKey.isEnabled(), self.keyStruck),
-      'physics': (lambda: self.free() and not window.isKegler(),
-                  self.physicsSet),
+      'physics': (self.free, self.physicsSet),
     }
 
   @staticmethod
@@ -906,7 +906,9 @@ class RunBilliardsWalk(BilliardsWidgetTest):
           *ball.turn)):
         found.append('a ball is not finite: %r' % (ball,))
       elif isParked(ball.x, ball.y):
-        if not kegler or KegleTable(table).pocketOf(ball) not in range(6):
+        gone = self.offTheTable()
+        if not (gone or kegler
+                and KegleTable(table).pocketOf(ball) in range(6)):
           found.append('a ball is kept in no pocket: %r' % (ball,))
       elif (low <= ball.x <= table.width - low
             and low <= ball.y <= table.length - low):
@@ -921,12 +923,22 @@ class RunBilliardsWalk(BilliardsWidgetTest):
         found.append('%s and %s overlap by %.9f mm at rest' % (
           one.name, other.name, 2.0 * table.radius - gap))
     moving = [ball.name for ball in balls if (
-      ball.vx, ball.vy, ball.wx, ball.wy, ball.wz) != (0.0,) * 5]
+      ball.vx, ball.vy, ball.wx, ball.wy, ball.wz, ball.z, ball.vz
+    ) != (0.0,) * 7]
     if moving:
       found.append('at rest %r still move' % (moving,))
     if kegler:
       found.extend(self.pinsWrong())
     return found
+
+  def offTheTable(self) -> bool:
+    """Whether a ball may be off the table, over a cushion: a shot of the
+    new simulation is shown, or the lag it was is over and its winner
+    chooses."""
+    window = self.__walk_window__
+    lagged = window.mode() == 'game' and window.match().phase == 'choose'
+    return (window.playing or lagged) and isinstance(
+      window.__play_recorder__, (SteppedRecorder, SteppedKegleRecorder))
 
   def holdWrong(self) -> list:
     """What is wrong with a drag: a ball still held, a drag moving it,
@@ -1022,13 +1034,15 @@ class RunBilliardsWalk(BilliardsWidgetTest):
 
   def engineWrong(self) -> list:
     """What is wrong with the engine the shot just struck is played by:
-    not the one chosen, or in keglebillard not the one as before. The
-    action that struck it chose no other after."""
+    not the one chosen, or the other game's. The action that struck it
+    chose no other after."""
     window = self.__walk_window__
     recorder = window.__play_recorder__
-    due = SteppedRecorder if isinstance(
-      window.engine(), SteppedMotion) else (
-        KegleRecorder if window.isKegler() else Recorder)
+    due = {('carom', 'classic'): Recorder,
+           ('carom', 'stepped'): SteppedRecorder,
+           ('kegler', 'classic'): KegleRecorder,
+           ('kegler', 'stepped'): SteppedKegleRecorder}[
+             window.gameKind(), window.physicsCode()]
     if type(recorder) is due:
       return []
     return ['the shot is played by a %s, not a %s' % (
@@ -1036,10 +1050,9 @@ class RunBilliardsWalk(BilliardsWidgetTest):
 
   def physicsWrong(self) -> list:
     """What is wrong with the menu 'Physics': another engine ticked than
-    plays the strokes, or the new simulation playing keglebillard."""
+    plays the strokes."""
     window = self.__walk_window__
-    due = 'classic' if window.isKegler() else window.physicsCode()
-    found = []
+    due, found = window.physicsCode(), []
     ticked = [code for code, action in window.__physics_actions__.items()
               if action.isChecked()]
     if ticked != [due]:

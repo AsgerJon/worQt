@@ -113,8 +113,8 @@ class KegleTable(NamedTuple):
 
   def pocketOf(self, ball: Ball) -> int:
     """The 'pocketOf' method returns the hole 'ball' went into, by its
-    place in 'holes', parked ('parkedAt'); -1 for a ball on the
-    table."""
+    place in 'holes', parked ('parkedAt'); -1 for a ball on the table
+    and for one gone off it over a cushion ('isParked')."""
     if ball.y >= PARKED_BELOW:
       return -1
     return int(round((PARKED - ball.x) / PARKED_APART))

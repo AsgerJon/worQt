@@ -134,7 +134,7 @@ WORDS = {
     'petit moment'),
   'status.lacking': (
     'La nouvelle simulation est indisponible, son fichier de données '
-    'manque ou est erroné : le trois bandes se joue comme avant'),
+    'manque ou est erroné : on joue comme avant'),
   'choose.break': 'Commencer',
   'choose.pass': "Laisser l'autre commencer",
   'choose.layout': 'Mise en place',
@@ -212,9 +212,6 @@ WORDS = {
   'menu.physics': 'Physique',
   'physics.classic': 'Comme avant',
   'physics.stepped': 'La nouvelle simulation',
-  'physics.kegler': (
-    'Le billard à quilles se joue toujours comme avant : la nouvelle '
-    "simulation n'a encore ni quilles ni blouses"),
   'menu.opening': 'Position de départ',
   'opening.told': 'Comme sur le circuit coréen : {0}',
   'opening.drawn': 'Tirée au sort parmi neuf mouches à chaque match',
