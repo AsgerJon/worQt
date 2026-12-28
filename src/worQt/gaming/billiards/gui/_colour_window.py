@@ -81,8 +81,9 @@ class ColourWindow(AbstractWidget):
   selectors, 'first' and 'second', of the thing chosen: cloth and
   cushions, a ball and its marks, the pins and their rings; the kind,
   number, size and shape of the marks, 'marks', the same on all the
-  balls and so there whatever is chosen (the user: "The mark
-  types/amounts must be in the colour menu as well"); and at the bottom
+  balls of a game and so there whatever is chosen (the user: "The mark
+  types/amounts must be in the colour menu as well"), each game's its
+  own ("They have to be independently editable"); and at the bottom
   the way back, 'Undo' and 'Redo', and the default colours, of the
   thing chosen or of all. A thing is chosen by a click on it in the
   picture or on its name. Nothing moves as another is chosen; a thing

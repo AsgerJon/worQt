@@ -55,8 +55,8 @@ def standIn(log: list) -> ModuleType:
   window.resumePhysics = lambda code: log.append('resumePhysics %s'
                                                  % code)
   window.setOpening = lambda kind: log.append('setOpening %s' % kind)
-  window.setBallDesign = lambda design: log.append('setBallDesign %s'
-                                                   % design)
+  window.setBallDesign = lambda design, game: log.append(
+    'setBallDesign %s %s' % (design, game))
   window.setLivery = lambda livery: log.append('setLivery %s' % livery)
   window.enterRoom = lambda: log.append('enterRoom')
 
@@ -76,7 +76,7 @@ def standIn(log: list) -> ModuleType:
   module.savedRules = lambda: 'rr'
   module.savedPhysics = lambda: 'pp'
   module.savedOpening = lambda: 'zz'
-  module.savedBallDesign = lambda: 'ww'
+  module.savedBallDesign = lambda game: 'ww'
   module.savedLiveries = lambda: ('t1', 't2')
   return module
 
@@ -127,7 +127,8 @@ class TestBoot(BilliardsTest):
     Nothing fills the screen unasked. 'mainBilliards' opens it so."""
     self.assertEqual(_runs.billiardsShow(), LOOPED)
     opening = ['show', 'setLanguage xx', 'setOpponent yy', 'setRules rr',
-               'resumePhysics pp', 'setOpening zz', 'setBallDesign ww',
+               'resumePhysics pp', 'setOpening zz', 'setBallDesign ww carom',
+                           'setBallDesign ww kegler',
                'setLivery t1', 'setLivery t2', 'enterRoom', 'loop']
     self.assertEqual(self.__boot_log__, opening)
     self.assertEqual(_runs.mainBilliards(), LOOPED)
@@ -148,7 +149,8 @@ class TestBoot(BilliardsTest):
     self.assertEqual(log, ['show', 'showMaximized', 'setLanguage xx',
                            'setOpponent yy', 'setRules rr',
                            'resumePhysics pp', 'setOpening zz',
-                           'setBallDesign ww', 'setLivery t1',
+                           'setBallDesign ww carom',
+                           'setBallDesign ww kegler', 'setLivery t1',
                            'setLivery t2', 'enterRoom', 'opened',
                            'loop'])
     self.assertEqual(len(handed), 1)
@@ -157,7 +159,8 @@ class TestBoot(BilliardsTest):
     self.assertEqual(_runs.billiardsShow(False, opened), LOOPED)
     self.assertEqual(log, ['show', 'setLanguage xx', 'setOpponent yy',
                            'setRules rr', 'resumePhysics pp',
-                           'setOpening zz', 'setBallDesign ww',
+                           'setOpening zz', 'setBallDesign ww carom',
+                           'setBallDesign ww kegler',
                            'setLivery t1', 'setLivery t2', 'enterRoom',
                            'opened', 'loop'])
 

@@ -250,9 +250,11 @@ class StandingFigure:
     hanging = ArmPosture(
       hand, unit(way(0.08, 0.9 * near - 1.0, 0.16 + 0.002 * swing + near)),
       way(-0.45, 0.0, -1.0),
-      (way(28.0, -45.0, 26.0), way(10.0, -82.0, 26.0),
-       way(4.0, -88.0, 10.0), way(2.0, -84.0, -6.0),
-       way(0.0, -72.0, -20.0)))
+      #  At rest every finger is a little bent, the more the farther from
+      #  the thumb.
+      (way(22.0, -42.0, 40.0), way(42.0, -66.0, 27.0),
+       way(49.0, -67.0, 9.0), way(50.0, -60.0, -9.0),
+       way(43.0, -46.0, -25.0)))
     if chalking <= 0.0:
       return hanging
     tip = at(*CHALKED[0])  # the chalk is held on it

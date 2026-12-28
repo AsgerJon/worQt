@@ -46,6 +46,8 @@ BILLIARDS_TESTS = ('tests.test_gaming.test_billiards.test_carom_table',
                    'tests.test_gaming.test_billiards.test_table_turn',
                    'tests.test_gaming.test_billiards.test_adversary',
                    'tests.test_gaming.test_billiards.test_manikin',
+                   'tests.test_gaming.test_billiards.test_neck_bones',
+                   'tests.test_gaming.test_billiards.test_finger_bones',
                    'tests.test_gaming.test_billiards.test_onlooker',
                    'tests.test_gaming.test_billiards.test_room_light',
                    'tests.test_gaming.test_billiards.test_hand_picture',
@@ -116,6 +118,7 @@ def billiardsShow(filling: bool = False,
   with the application, its event loop not yet running (the Mac pack
   asks for both: its window fills the screen, its smoke run arms
   itself)."""
+  from worQt.gaming.billiards import GAMES
   from worQt.gaming.billiards.gui import BilliardsApp, savedLanguage
   from worQt.gaming.billiards.gui import savedBallDesign, savedOpening
   from worQt.gaming.billiards.gui import savedLiveries
@@ -130,7 +133,8 @@ def billiardsShow(filling: bool = False,
     app.window.setRules(savedRules())
     app.window.resumePhysics(savedPhysics())
     app.window.setOpening(savedOpening())
-    app.window.setBallDesign(savedBallDesign())
+    for game in GAMES:
+      app.window.setBallDesign(savedBallDesign(game), game)
     for livery in savedLiveries():
       app.window.setLivery(livery)
     app.window.enterRoom()

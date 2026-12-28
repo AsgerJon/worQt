@@ -16,6 +16,7 @@ from ._bone_motion import BoneMotion
 from ._finger_bones import FingerBones
 from ._leg_bones import LegBones
 from ._likeness import Likeness
+from ._neck_bones import NeckBones
 from ._trunk_bones import TrunkBones
 
 WIDTH = 8  # numbers a corner: place, way out, spot on his picture
@@ -28,21 +29,22 @@ class Manikin:
   corners of his triangles, a row a corner of 'WIDTH' numbers, and
   'faces()' which three make up each, the same ever. The joints are a
   posture's, by name ('BodyPlan'), in the scene's mm. Every bone goes
-  where they have it ('TrunkBones', 'ArmBones', 'FingerBones',
-  'LegBones'), and each corner with the bones it hangs on, by its weights.
-  A hand is open or shut as its fingertips are, so a left-handed stroke is
-  dressed as well.
+  where they have it ('TrunkBones', 'NeckBones', 'ArmBones',
+  'FingerBones', 'LegBones'), and each corner with the bones it hangs on,
+  by its weights. A hand is open or shut as its fingertips are, so a
+  left-handed stroke is dressed as well.
   """
 
-  __slots__ = ('_man', '_trunk', '_arms', '_fingers', '_legs', '_rows',
-               '_ends')
+  __slots__ = ('_man', '_trunk', '_neck', '_arms', '_fingers', '_legs',
+               '_rows', '_ends')
 
   def __init__(self, ) -> None:
     """The '__init__' method reads the man and measures him."""
     man = self._man = Likeness()
     self._trunk, self._legs = TrunkBones(man), LegBones(man)
+    self._neck = NeckBones(man, self._trunk.ribsWay)
     self._arms = ArmBones(man)
-    self._fingers = FingerBones(man, self._arms.palms())
+    self._fingers = FingerBones(man, self._arms.hands())
     self._rows = numpy.zeros((len(man.places), WIDTH), numpy.float32)
     self._rows[:, 6:] = man.spots
     #  The places with a one after each, for the way each is moved.
@@ -63,7 +65,9 @@ class Manikin:
                          for name in FINGERS] for side in SIDES])
     motion = BoneMotion(len(self._man.numbers))
     self._trunk.laid(motion, places)
-    self._fingers.laid(motion, self._arms.laid(motion, places, tips), tips)
+    self._neck.laid(motion, places)
+    hands, shut = self._arms.laid(motion, places, tips)
+    self._fingers.laid(motion, places, hands, shut, tips)
     self._legs.laid(motion, places)
     return motion
 

@@ -126,7 +126,7 @@ class TableView(QQuickWidget, WidgetMixin):
   __trail_widths__ = {True: (24.0, 3.0), False: (12.0, 2.0)}
   __trail_lift__ = 0.5
   __trail_moved__ = 1.0  # mm a ball is off its start to have moved
-  __ball_design__: BallDesign | None = None
+  __ball_designs__: dict | None = None
   __view_liveries__: dict | None = None
   __mark_ball__: str = ''  # the ball the mark is a ghost of
 
@@ -468,27 +468,31 @@ class TableView(QQuickWidget, WidgetMixin):
     'yellow' is the marked white."""
     return self.livery().primaryOf(name)
 
-  def ballDesign(self, ) -> BallDesign:
+  def ballDesign(self, game: str = '') -> BallDesign:
     """The 'ballDesign' method returns the marks that show how the balls
-    turn: the Korean tours' until told otherwise ('BallDesign')."""
-    if self.__ball_design__ is None:
-      return BallDesign()
-    return self.__ball_design__
+    of 'game' turn, one of 'GAMES', or, without one, of the game played:
+    the Korean tours' until told otherwise ('BallDesign')."""
+    if not game:
+      game = 'kegler' if self.__view_kegler__ else 'carom'
+    return (self.__ball_designs__ or {}).get(game, BallDesign())
 
-  def setBallDesign(self, design: BallDesign) -> None:
-    """The 'setBallDesign' method has the balls carry the marks of
-    'design' (the user: marks of any kind, size, shape and number). In
+  def setBallDesign(self, design: BallDesign, game: str = '') -> None:
+    """The 'setBallDesign' method has the balls of 'game', or, without
+    one, of the game played, carry the marks of 'design' (the user: marks
+    of any kind, size, shape and number, each game's its own). In
     keglebillard the white stays without: the marks are how it and the
     marked white are told apart."""
-    self.__ball_design__ = design
+    if not game:
+      game = 'kegler' if self.__view_kegler__ else 'carom'
+    self.__ball_designs__ = {**(self.__ball_designs__ or {}), game: design}
     root = self.rootObject()
     if root is not None:
       self._pushDesign(root)
 
   def _pushDesign(self, root: object) -> None:
-    """Hands the scene the balls' marks: how many a ball shows, a mark's
-    half length, half width and corner radius in mm, and how far each is
-    turned from the one before."""
+    """Hands the scene the marks of the balls of the game played: how
+    many a ball shows, a mark's half length, half width and corner radius
+    in mm, and how far each is turned from the one before."""
     design = self.ballDesign()
     half, wide, corner = design.halves()
     root.setProperty('dotCount', design.shown())
@@ -1184,7 +1188,6 @@ class TableView(QQuickWidget, WidgetMixin):
                              for key in QML_WORDS}
     root.setProperty('words', self.__view_words__)
     root.setProperty('walkKeys', self.walkKeys())
-    self._pushDesign(root)
     table = self.table
     root.setProperty('tableLength', table.length)
     root.setProperty('tableWidth', table.width)
@@ -1243,6 +1246,7 @@ class TableView(QQuickWidget, WidgetMixin):
     root.setProperty('flinging', self.__view_flinging__)
     root.setProperty('aimLocked', self.__aim_locked__)
     self._pushLiveries(root)
+    self._pushDesign(root)
     self._pushPinShape(root)
 
   def _pushPinShape(self, root: object) -> None:

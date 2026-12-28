@@ -642,7 +642,8 @@ class BilliardsWindow(MainWindow):
     view.minimapMenuAsked.connect(self._minimapMenuAt)
     self.colours.liveryDragged.connect(self.setLivery)
     self.colours.liveryTaken.connect(self.chooseLivery)
-    self.colours.designTaken.connect(self.chooseBallDesign)
+    self.colours.designTaken.connect(lambda design: self.chooseBallDesign(
+      design, self.colours.livery().game()))
     self.frameTimer.timeout.connect(self.tick)
     self.mainMenuBar.fileMenu.exitAction.triggered.connect(self.close)
     debug = self.__debug_menu__ = self.mainMenuBar.addMenu('Debug')
@@ -776,7 +777,8 @@ class BilliardsWindow(MainWindow):
     and shape, each the one in use ticked. Each choice takes the design
     changed so, by way of the window of the colours, which has the same
     choices: there it can be undone ('ColourWindow.takeDesign'), and it
-    is kept ('chooseBallDesign'). The actions are kept by their phrase,
+    is kept ('chooseBallDesign'), for the game that window is for: each
+    has marks of its own. The actions are kept by their phrase,
     the counts by their number. The colours are that window's
     ('_buildColoursMenu')."""
     menu = self.__balls_menu__ = self.mainMenuBar.addMenu('Balls')
@@ -809,22 +811,23 @@ class BilliardsWindow(MainWindow):
     menu.addSeparator()
     choices('balls.marks', tuple(
       (key, lambda kind=kind: self.colours.takeDesign(
-        self.ballDesign().withKind(kind)))
+        self.colours.design().withKind(kind)))
       for kind, key in MARK_WORDS.items()))
     choices('balls.count', tuple(
       (count, lambda count=count: self.colours.takeDesign(
-        self.ballDesign().withCount(count))) for count in MARK_COUNTS))
+        self.colours.design().withCount(count))) for count in MARK_COUNTS))
     choices('balls.size', tuple(
       (key, lambda step=step: self.colours.takeDesign(
-        self.ballDesign().withSize(step)))
+        self.colours.design().withSize(step)))
       for step, key in enumerate(SIZE_WORDS)))
     shapes = choices('balls.shape', tuple(
       (key, lambda step=step: self.colours.takeDesign(
-        self.ballDesign().withShape(step)))
+        self.colours.design().withShape(step)))
       for step, key in enumerate(SHAPE_WORDS)))
     shapes.addSeparator()
     added(shapes, 'balls.round', lambda: self.colours.takeDesign(
-      self.ballDesign().withRound(not self.ballDesign().isRound())), True)
+      self.colours.design().withRound(
+        not self.colours.design().isRound())), True)
 
   def _buildColoursMenu(self, ) -> None:
     """Builds the menu 'Colours' (the user: "There should be *one* menu
@@ -895,7 +898,6 @@ class BilliardsWindow(MainWindow):
       action.setText(book.said(_RULES_WORDS[code]))
       action.setChecked(code == self.__rules_code__)
     self._wordPhysics()
-    self._wordBalls()
     self._wordColours()
 
   def _wordPhysics(self, ) -> None:
@@ -914,12 +916,14 @@ class BilliardsWindow(MainWindow):
     colours of the game played, and the way to its default ones, greyed
     out while it has them; in the room, where both tables stand and
     neither is played at, the colours of either. And shows its window
-    the game it is for ('coloursGame'), its colours and the words."""
+    the game it is for ('coloursGame'), its colours, its balls' marks and
+    the words; the menu 'Balls' goes with it."""
+    self._wordBalls()
     if self.__colours_menu__ is None:
       return
     book, game = self.__language_book__, self.coloursGame()
     livery = self.livery(game)
-    self.colours.showGame(livery, self.ballDesign(),
+    self.colours.showGame(livery, self.ballDesign(game),
                           book.kegler() if game == 'kegler' else book)
     self.__colours_menu__.setTitle(book.said('menu.colours'))
     for name, action in self.__colours_actions__.items():
@@ -931,15 +935,20 @@ class BilliardsWindow(MainWindow):
 
   def _wordBalls(self, ) -> None:
     """Words the menu 'Balls' in the language spoken and ticks what
-    the balls' design has: the kind of marks, their number, the size
-    and the shape nearest to theirs, round corners. Number, size and
-    shape are for marks that show, the shape and the corners for
+    the design of the balls has in the game the window of the colours is
+    for ('coloursGame'): the kind of marks, their number, the size and the
+    shape nearest to theirs, round corners. In the room, where neither
+    game is played, the menu's title says whose balls they are. Number,
+    size and shape are for marks that show, the shape and the corners for
     rectangles."""
     actions = self.__balls_actions__
     if not actions:
       return
-    book, design = self.__language_book__, self.ballDesign()
-    self.__balls_menu__.setTitle(book.said('menu.balls'))
+    book, game = self.__language_book__, self.coloursGame()
+    design, title = self.ballDesign(game), book.said('menu.balls')
+    if self.walking:
+      title = '%s (%s)' % (title, book.said('tool.%s' % game))
+    self.__balls_menu__.setTitle(title)
     for key, action in actions.items():
       action.setText('%d' % key if isinstance(key, int)
                      else book.said(key))
@@ -1274,28 +1283,32 @@ class BilliardsWindow(MainWindow):
     self._wordMenus()
     self._layOpeningAnew(lies)
 
-  def ballDesign(self, ) -> BallDesign:
+  def ballDesign(self, game: str = '') -> BallDesign:
     """The 'ballDesign' method returns the marks that show how the balls
-    turn ('BallDesign')."""
-    return self.view.ballDesign()
+    of 'game' turn, one of 'GAMES', or, without one, of the game played
+    ('BallDesign')."""
+    return self.view.ballDesign(game or self.gameKind())
 
-  def setBallDesign(self, design: BallDesign) -> None:
-    """The 'setBallDesign' method has the balls carry the marks of
-    'design' (the user: "make the rotation indicators be customizable"),
-    on the table and in the window of the colours. It does not keep the
-    choice ('chooseBallDesign' does)."""
-    self.view.setBallDesign(design)
-    self._wordBalls()
+  def setBallDesign(self, design: BallDesign, game: str = '') -> None:
+    """The 'setBallDesign' method has the balls of 'game', or, without
+    one, of the game played, carry the marks of 'design' (the user: "make
+    the rotation indicators be customizable", and of the two games: "They
+    have to be independently editable"), on the table and in the window
+    of the colours. It does not keep the choice ('chooseBallDesign'
+    does)."""
+    self.view.setBallDesign(design, game or self.gameKind())
     self._wordColours()
 
-  def chooseBallDesign(self, design: BallDesign) -> None:
-    """The 'chooseBallDesign' method takes the balls' 'design' as it is
-    chosen in the window of the colours or the menu 'Balls', and keeps
-    it for the next run ('savedBallDesign')."""
+  def chooseBallDesign(self, design: BallDesign, game: str = '') -> None:
+    """The 'chooseBallDesign' method takes the 'design' of the balls of
+    'game', or, without one, of the game played, as it is chosen in the
+    window of the colours or the menu 'Balls', and keeps both games' for
+    the next run ('savedBallDesign')."""
+    self.setBallDesign(design, game)
     settings = QSettings(*_SETTINGS)
-    settings.setValue('marks', json.dumps(design.saved()))
+    settings.setValue('marks', json.dumps(
+      {name: self.ballDesign(name).saved() for name in GAMES}))
     settings.sync()
-    self.setBallDesign(design)
 
   def gameKind(self, ) -> str:
     """The 'gameKind' method returns the game played, one of 'GAMES':
@@ -5123,17 +5136,18 @@ def savedPhysics() -> str:
   return str(saved) if saved in PHYSICS else 'classic'
 
 
-def savedBallDesign() -> BallDesign:
-  """Returns the marks the balls were last told to carry, kept by
-  'BilliardsWindow.chooseBallDesign', or, before the colours had a
-  window of their own, with them; never told, or kept as what is no
+def savedBallDesign(game: str) -> BallDesign:
+  """Returns the marks the balls of 'game', one of 'GAMES', were last told
+  to carry, kept by 'BilliardsWindow.chooseBallDesign'; until each game
+  had its own, those both had, or, before the colours had a window of
+  their own, those kept with them; never told, or kept as what is no
   design, the default, the Korean tours' ('BallDesign')."""
   settings = QSettings(*_SETTINGS)
-  saved = settings.value('marks', settings.value('balls', ''))
-  try:
-    return BallDesign.fromSaved(json.loads(str(saved)))
-  except ValueError:
-    return BallDesign()
+  saved = _keptValue(settings, 'marks' if settings.contains('marks')
+                     else 'balls')
+  if isinstance(saved, dict):
+    saved = saved.get(game)
+  return BallDesign.fromSaved(saved)
 
 
 def savedLiveries() -> tuple[Livery, ...]:

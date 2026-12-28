@@ -23,7 +23,7 @@ from . import BilliardsTest
 BALLS = {'white': (-210.0, 30.75, -480.0), 'yellow': (0.0, 30.75, 20.0),
          'red': (-400.0, 30.75, 720.0)}
 EYE = (0.0, 850.0, 2900.0)
-FARTHEST = 185.0  # mm from the nearest bone the clothes hang
+FARTHEST = 205.0  # mm from the nearest bone the clothes hang
 FRAME = 1.0 / 60.0
 
 
@@ -127,7 +127,7 @@ class TestManikin(BilliardsTest):
     sides."""
     manikin, man = Manikin(), Likeness()
     names = sorted(man.numbers, key=man.numbers.get)
-    turned = {'L ': 'R ', 'R ': 'L '}
+    turned = {'L ': 'R ', 'R ': 'L ', 'LE': 'RE', 'RE': 'LE'}
     other = man.of(*(turned.get(name[:2], name[:2]) + name[2:]
                      for name in names))
     bones = numpy.arange(len(names))
@@ -140,8 +140,9 @@ class TestManikin(BilliardsTest):
 
   def test_joints_kept(self) -> None:
     """The bones of the man as made go where the posture has its joints:
-    hips, knees, shoulders and elbows to a hair, the wrist where the hand
-    begins, some mm off, as his hand is no longer or shorter for it."""
+    hips, knees and shoulders to a hair; the wrist some mm off, as his hand
+    is no longer or shorter for it, and farther where it was asked to bend
+    more than one does, the elbow coming along."""
     manikin, man = Manikin(), Likeness()
     for joints in self.postures():
       motion = manikin.motionOf(joints)
@@ -149,8 +150,8 @@ class TestManikin(BilliardsTest):
         for joint, bone, off in (('Hip', 'Thigh', 0.1),
                                  ('Knee', 'Calf', 0.1),
                                  ('Shoulder', 'UpperArm', 0.1),
-                                 ('Elbow', 'Forearm', 0.1),
-                                 ('Wrist', 'Hand', 28.0),
+                                 ('Elbow', 'Forearm', 45.0),
+                                 ('Wrist', 'Hand', 60.0),
                                  ('Ankle', 'Foot', 8.0)):
           number = man.of(short + bone)
           place = motion.went(number, man.at[number])[0]

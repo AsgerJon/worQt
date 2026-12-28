@@ -25,8 +25,9 @@ GRIP = ((0.0, 1215.0), (10.0, 1100.0), (20.0, 940.0), (28.0, 850.0),
          (34.0, 840.0), (34.1, 980.0), (48.0, 930.0), (60.0, 850.0))
 LEAN = ((0.0, 31.0), (10.0, 37.0), (20.0, 50.0), (28.0, 58.0),
          (34.0, 62.0), (34.1, 77.0), (60.0, 80.0))
-NOD = ((0.0, 4.0), (10.0, 30.0), (20.0, 75.0), (35.0, 125.0),
-       (60.0, 150.0))
+#  A neck carries the head up from the shoulders, bent back over a level
+#  trunk; it does not reach down and out. MEASURED on 'NeckBones'.
+NOD = ((0.0, 100.0), (6.0, 122.0), (28.0, 118.0), (60.0, 150.0))
 BEHIND = 262.0  # the shoulder of the grip ahead of the fist
 TURNED = 25.0  # the trunk comes from this far left of the stick
 TWIST = 15.0  # the shoulders are turned this much farther than the hips

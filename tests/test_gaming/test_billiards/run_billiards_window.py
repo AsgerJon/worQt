@@ -2255,13 +2255,14 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     the design for the next run ('savedBallDesign') and hands it to the
     scene and to the window of the colours, whose the colours are
     ('run_colour_window'): marks of each kind or none, their number,
-    size and shape, sharp corners. They are the same in
-    keglebillard."""
+    size and shape, sharp corners. Keglebillard's are its own (the user:
+    "They have to be independently editable"), and chosen there leave
+    these as they are."""
     window = self.openWindow()
     window.frameTimer.stop()
     view = window.view
     self.assertEqual(window.ballDesign(), BallDesign())
-    self.assertEqual(savedBallDesign(), BallDesign())
+    self.assertEqual(savedBallDesign('carom'), BallDesign())
     self.assertEqual(view.sceneValue('dotCount'), 6)
     self.assertEqual((view.sceneValue('dotLong'),
                       view.sceneValue('dotWide'),
@@ -2285,7 +2286,7 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     design = window.ballDesign()
     self.assertEqual((design.marks(), design.halves()),
                      ('circles', (5.5, 5.5, 5.5)))
-    self.assertEqual(savedBallDesign(), design)
+    self.assertEqual(savedBallDesign('carom'), design)
     self.assertEqual(view.sceneValue('dotLong'), 5.5)
     self.assertFalse(self.actionOf(menu, 'Shape').isEnabled())
     take('Size', 'Medium')
@@ -2296,7 +2297,7 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     take('Marks', 'None')
     self.assertEqual(view.sceneValue('dotCount'), 0)
     self.assertFalse(self.actionOf(menu, 'Size').isEnabled())
-    self.assertEqual(savedBallDesign().marks(), 'none')
+    self.assertEqual(savedBallDesign('carom').marks(), 'none')
     window.colours.chooseThing('red')
     self.assertFalse(window.colours.second.isEnabled())
     take('Marks', 'Rectangles')
@@ -2314,19 +2315,25 @@ class RunBilliardsWindow(BilliardsWidgetTest):
                       view.sceneValue('dotRound')), (7.0, 7.0, 0.0))
     self.assertEqual(ticked('Shape'), ['Square'])
     kept = window.ballDesign()
-    self.assertEqual(savedBallDesign(), kept)
+    self.assertEqual(savedBallDesign('carom'), kept)
     window.setLanguage('da')
     self.assertEqual(self.actionOf(window.mainMenuBar, 'Baller').menu(),
                      menu)
     self.assertEqual(ticked('Mærker'), ['Rektangler'])
     window.setLanguage('en')
     window.showKegler()
-    self.assertEqual(view.sceneValue('dotCount'), 8)
-    self.actionOf(menu, 'As on the Korean tour').trigger()
     self.assertEqual(window.ballDesign(), BallDesign())
-    self.assertEqual(savedBallDesign(), BallDesign())
+    self.assertEqual(view.sceneValue('dotCount'), 6)
+    self.assertEqual(ticked('Marks a ball'), ['6'])
     self.actionOf(menu, 'Six dots, as before').trigger()
     self.assertEqual(window.ballDesign(), BallDesign.dotted())
+    self.assertEqual((savedBallDesign('kegler'), savedBallDesign('carom')),
+                     (BallDesign.dotted(), kept))
+    self.actionOf(menu, 'As on the Korean tour').trigger()
+    self.assertEqual(savedBallDesign('kegler'), BallDesign())
+    window.setKind('carom')
+    self.assertEqual((window.ballDesign(), view.sceneValue('dotCount')),
+                     (kept, 8))
     window.close()
     other = self.openWindow()
     self.assertEqual(other.ballDesign(), BallDesign())

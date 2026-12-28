@@ -15,10 +15,15 @@ from ._vectors import less, lengthOf, plus, unit
 #  mm, all CHOICES: the middle of the knuckles behind the loop and to its
 #  left; the least height of knuckles and wrist over what they lie on, a
 #  hair more than they are thick; where the fingertips rest from the
-#  knuckles, (ahead, right); and how high a fingertip's middle is.
-_BEHIND, _LEFT = 40.0, 46.0
+#  knuckles, (ahead, towards the thumb) as the hand points; and how high a
+#  fingertip's middle is.
+_BEHIND, _LEFT = 44.0, 41.0
 _KNUCKLES, _WRIST = 26.0, 35.0
-_SPREAD = ((78.0, 26.0), (76.0, 4.0), (60.0, -28.0))
+_SPREAD = ((74.0, 10.0), (71.0, -13.0), (57.0, -36.0))
+#  The hand slants across the stick by so many degrees more than the arm
+#  comes, up to 'ACROSS': the wrist is straight then, and a finger can
+#  close over the stick, the knuckles 'OVER' mm above its middle line.
+SLANTED, ACROSS, OVER = 18.0, 46.0, 4.0
 _TIP = 9.0
 _LONGEST = 104.0  # mm from the knuckles to a fingertip, 'BodyPlan' has 110
 
@@ -51,7 +56,7 @@ class BridgeHand:
                    axis[2] - thick * frame.cosine)
     back, side = axis[0] + _BEHIND, -_LEFT
     low = self._under(frame, back, side, 18.0)
-    high = max(low + _KNUCKLES + 38.0 * raised, axis[2] - 14.0)
+    high = max(low + _KNUCKLES + 38.0 * raised, axis[2] + OVER)
     high = min(high, low + 98.0)
     self.wrist = self._wrist(frame, (back, side, high), shoulder, arched)
     span = 0.0  # all of the palm clear of the cushion's edge
@@ -96,7 +101,10 @@ class BridgeHand:
     of the hand down unless the stick is high or a ball lies there."""
     way = less(shoulder, hand)
     flat = math.hypot(way[0], way[1])
-    ways = way[0] / flat, way[1] / flat
+    slant = math.atan2(-way[1], way[0])
+    slant = min(slant + math.radians(SLANTED),
+                max(slant, math.radians(ACROSS)))
+    ways = math.cos(slant), -math.sin(slant)
     lifted = max(hand[2] - self._surface(frame, hand[0], hand[1])
                  - _KNUCKLES, 0.0)
     rest = self._under(frame, hand[0] + PALM * ways[0],
@@ -119,8 +127,12 @@ class BridgeHand:
                              (-8.0, touch, 0.2 * touch)):
       lies = self._surface(frame, axis[0] + back, side) + _TIP + 1.0
       tips.append((axis[0] + back, side, max(axis[2] + high, lies)))
-    for ahead, right in _SPREAD:
-      tips.append(self._standing(frame, ahead, right))
+    ahead, right = -self.point[0], self.point[1]
+    flat = max(math.hypot(ahead, right), 1e-6)
+    ahead, right = ahead / flat, right / flat
+    for far, aside in _SPREAD:
+      tips.append(self._standing(frame, far * ahead - aside * right,
+                                 far * right + aside * ahead))
     return tuple(self._held(tip) for tip in tips)
 
   def _standing(self, frame: StrokeFrame, ahead: float,

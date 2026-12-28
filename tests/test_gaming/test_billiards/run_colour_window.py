@@ -667,7 +667,7 @@ class RunColourWindow(BilliardsWidgetTest):
     self.click(colours.marks.counts.buttons()[8])
     self.click(colours.marks.kinds.buttons()['circles'])
     design = BallDesign().withCount(8).withKind('circles')
-    self.assertEqual((window.ballDesign(), savedBallDesign()),
+    self.assertEqual((window.ballDesign(), savedBallDesign('carom')),
                      (design, design))
     self.assertEqual((view.sceneValue('dotCount'),
                       view.sceneValue('dotLong')), (8, 5.5))
@@ -679,9 +679,60 @@ class RunColourWindow(BilliardsWidgetTest):
     self.assertEqual(view.sceneValue('dotLong'), 2.5)
     self.assertTrue(colours.marks.sizes.buttons()[0].checked)
     self.click(colours.undoButton)
-    self.assertEqual((window.ballDesign(), savedBallDesign()),
+    self.assertEqual((window.ballDesign(), savedBallDesign('carom')),
                      (design, design))
     self.assertEqual(view.sceneValue('dotLong'), 5.5)
+    window.close()
+
+  def run_marks_by_game(self) -> None:
+    """Each game has marks of its own (the user: "They have to be
+    independently editable"): those chosen for one are on its balls, kept
+    for the next run and undone, and the other's stay as they are; in the
+    room too, where the menu 'Balls' says whose they are. Marks kept
+    before each game had its own were both games'."""
+    window = self.openWindow()
+    colours, view = window.colours, window.view
+
+    def found() -> tuple:
+      """Both games' marks, as they are and as they are kept."""
+      now = tuple(window.ballDesign(game) for game in GAMES)
+      self.assertEqual(tuple(savedBallDesign(game) for game in GAMES), now)
+      return now
+
+    window.showColours()
+    self.assertTrue(self.waitUntil(colours.view.isLit, 60000))
+    self.click(colours.marks.counts.buttons()[12])
+    many, made = BallDesign().withCount(12), BallDesign()
+    self.assertEqual(found(), (many, made))
+    self.assertEqual(view.sceneValue('dotCount'), 12)
+    window.setKind('kegler')
+    self.assertEqual(colours.design(), made)
+    self.assertTrue(colours.marks.counts.buttons()[6].checked)
+    self.assertEqual(view.sceneValue('dotCount'), 6)
+    self.click(colours.marks.kinds.buttons()['circles'])
+    round_ = made.withKind('circles')
+    self.assertEqual(found(), (many, round_))
+    self.assertEqual(view.sceneValue('dotRound'), round_.halves()[2])
+    window.setKind('carom')
+    self.assertEqual((colours.design(), view.sceneValue('dotCount')),
+                     (many, 12))
+    self.click(colours.undoButton)
+    self.assertEqual(found(), (made, round_))
+    self.assertFalse(colours.history.canUndo('carom'))
+    self.assertTrue(colours.history.canUndo('kegler'))
+    self.click(colours.redoButton)
+    window.enterRoom()
+    for game, title in (('kegler', 'Balls (Kegler)'),
+                        ('carom', 'Balls (Three-cushion)')):
+      window.showColours(game)
+      menu = self.actionOf(window.mainMenuBar, title).menu()
+      self.actionOf(self.actionOf(menu, 'Size').menu(), 'Small').trigger()
+    self.assertEqual(found(), (many.withSize(0), round_.withSize(0)))
+    settings = QSettings(*SETTINGS)
+    settings.setValue('marks', json.dumps(many.saved()))
+    settings.sync()
+    self.assertEqual([savedBallDesign(game) for game in GAMES],
+                     [many, many])
     window.close()
 
   def run_selector_alone(self) -> None:
@@ -1069,10 +1120,11 @@ class RunColourWindow(BilliardsWidgetTest):
                       kegler.primaryOf('table'),
                       kegler.secondaryOf('table')),
                      ('#f2ecd9', '#1b4fc4', '#12b3bf', '#7a1e1e'))
-    self.assertEqual(savedBallDesign(),
-                     BallDesign('circles', 8, 11.0, 11.0, 1.0))
+    for game in GAMES:
+      self.assertEqual(savedBallDesign(game),
+                       BallDesign('circles', 8, 11.0, 11.0, 1.0))
     window = self.openWindow()
-    window.setBallDesign(savedBallDesign())
+    window.setBallDesign(savedBallDesign('carom'))
     for livery in savedLiveries():
       window.setLivery(livery)
     #  A change of one game's keeps the other's, taken over, too.
@@ -1080,7 +1132,7 @@ class RunColourWindow(BilliardsWidgetTest):
     window.chooseLivery(window.livery().withPrimary('white', '#ffffff'))
     self.assertEqual(savedLiveries(),
                      (carom.withPrimary('white', '#ffffff'), kegler))
-    self.assertEqual(savedBallDesign(), BallDesign.dotted())
+    self.assertEqual(savedBallDesign('carom'), BallDesign.dotted())
     settings.sync()
     self.assertEqual(json.loads(str(settings.value('balls'))), balls)
     for nonsense in ('', 'xx', '7', '[]', '[7]', '[["snooker", {}, {}]]'):
