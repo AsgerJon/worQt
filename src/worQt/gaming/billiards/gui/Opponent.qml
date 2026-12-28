@@ -1,8 +1,9 @@
 //  Apache-2.0 license
 //  Copyright (c) 2026 Asger Jon Vistisen
 //
-//  The opponent as he stands in the scene: his body, 'garment', laid
-//  round his joints in Python ('Garment'), in the scene's mm; the game's
+//  The opponent as he stands in the scene: his body, 'garment', hung on
+//  his joints in Python ('Garment'), in the scene's mm, painted with his
+//  own pictures, body and head side by side ('../man/'); the game's
 //  own stick in his hands, of 'shapes', its tip at 'tip', turned 'turn';
 //  'solid' under one, he dissolves; and, while 'chalked', the cube of
 //  chalk on the tip, at 'chalkPlace'.
@@ -21,11 +22,25 @@ Node {
   property vector3d chalkPlace: Qt.vector3d(0, 0, 0)
   visible: garment !== null && solid > 0.01
 
+  component Picture: Texture {
+    generateMipmaps: true
+    mipFilter: Texture.Linear
+  }
+
   Model {
     geometry: opponent.garment
     materials: CustomMaterial {
       property real fillStrength: 0.2
       property real solid: opponent.solid
+      property TextureInput colourMap: TextureInput {
+        texture: Picture { source: "../man/colour.jpg" }
+      }
+      property TextureInput reliefMap: TextureInput {
+        texture: Picture { source: "../man/relief.jpg" }
+      }
+      property TextureInput shineMap: TextureInput {
+        texture: Picture { source: "../man/shine.jpg" }
+      }
       shadingMode: CustomMaterial.Shaded
       vertexShader: "player.vert"
       fragmentShader: "player.frag"

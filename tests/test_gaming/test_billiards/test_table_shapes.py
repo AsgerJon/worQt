@@ -5,8 +5,8 @@ closed and holds the volume it should, mitred or not; each triangle
 faces out, its normals of length one; the cushions' noses lie at the
 nose height, their ends mitred; the rails' tops at the table's top; the
 pedestals reach from the floor to the body; a diamond is a flat rhombus,
-long along z; for keglebillard the cushions have straight slots cut over the pockets,
-black leather on their backs (the user).
+long along z; for keglebillard the cushions have straight slots cut over
+the pockets, black leather on their backs (the user).
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen
@@ -17,8 +17,8 @@ import numpy
 from worQt.gaming.billiards import CaromTable, prismMesh, tableMeshes
 from worQt.gaming.billiards import diamondMesh
 from worQt.gaming.billiards import KeglePin, KegleTable, latheMesh
-from worQt.gaming.billiards._table_shapes import APRON_DEPTH, PEDESTAL
-from worQt.gaming.billiards._table_shapes import kegleMeshes
+from worQt.gaming.billiards._table_shapes import APRON_DEPTH, LEATHER
+from worQt.gaming.billiards._table_shapes import PEDESTAL, kegleMeshes
 
 from . import BilliardsTest
 
@@ -102,9 +102,12 @@ class TestTableShapes(BilliardsTest):
     cut at their middles and both ends, the short ones at both ends,
     square, over the middle pockets as wide as the pocket where it crosses
     the noses' line, 77 mm, at the corners back so far that a ball fits
-    between the jaws. The leather is flat panels on the slots' backs, a cushion out
-    from the noses, from the cloth up to the rail's top, facing the
-    table: one behind each middle pocket, two behind each corner."""
+    between the jaws. The leather is flat panels on the slots' backs, from
+    the cloth up to the rail's top, facing the table: one behind each
+    middle pocket, two behind each corner; all of what faces the table
+    before the rail's face, a cushion out from the noses, and none in one
+    plane with it, where the two flickered (the user: "bad z-fighting"),
+    its upper edge closing the way back to the rail."""
     kegle = KegleTable()
     carom = kegle.table
     meshes = kegleMeshes(kegle)
@@ -131,11 +134,19 @@ class TestTableShapes(BilliardsTest):
     self.assertAlmostEqual(float(short[:, 2].max()),
                            0.5 * carom.width - pockets.corner, 3)
     leather = meshes['pocketLeather'].astype(numpy.float64)
-    self.assertEqual(len(leather), 6 * (2 + 2 * 4))
+    self.assertEqual(len(leather), 2 * 6 * (2 + 2 * 4))
     x = leather[:, 0] + 0.5 * carom.width
     y = 0.5 * carom.length - leather[:, 2]
     out = numpy.maximum.reduce([-x, x - carom.width, -y, y - carom.length])
     self.assertAlmostEqual(float(out.max()), carom.cushion, 3)
+    front = numpy.abs(leather[:, 4]) < 0.5
+    across = numpy.abs(leather[:, 3]) > 0.5
+    sides = numpy.where(across, numpy.maximum(-x, x - carom.width),
+                        numpy.maximum(-y, y - carom.length))[front]
+    self.assertAlmostEqual(float(sides.min()), carom.cushion - LEATHER, 3)
+    self.assertAlmostEqual(float(sides.max()), carom.cushion - LEATHER, 3)
+    self.assertTrue(numpy.allclose(leather[~front, 1], carom.top))
+    self.assertTrue(numpy.all(leather[~front, 4] > 0.99))
     self.assertAlmostEqual(float(leather[:, 1].min()), 0.0, 6)
     self.assertAlmostEqual(float(leather[:, 1].max()), carom.top, 3)
     lengths = numpy.linalg.norm(leather[:, 3:], None, 1)

@@ -28,6 +28,7 @@ GAP = 2.0  # between a rail and a corner block
 APRON_INSET = 8.0  # the body's sides, in from the rails' outer edges
 UNDERCUT = 6.0  # a cushion's face, back from the nose at the cloth
 APRON_DEPTH = 330.0  # the body under the rails, from the cloth down
+LEATHER = 2.0  # how thick the leather behind a pocket is. A CHOICE
 #  A pedestal: half as long as it is at the top, and at the floor, and
 #  how wide it is across the table.
 PEDESTAL = (330.0, 230.0, 1000.0)
@@ -253,11 +254,13 @@ def notchedPrism(profile: list, pieces: list,
 def pocketLeather(kegle: KegleTable) -> numpy.ndarray:
   """The 'pocketLeather' function returns the triangles of the black
   leather behind each pocket of 'kegle' (the user): a flat panel on the
-  back of each slot cut in the cushions, where the rail begins, from the
-  cloth up to the rail's top, facing the table: one behind each middle
-  pocket, two meeting behind each corner pocket. In the scene's axes,
-  mm, y up, the cloth's middle at nought, the head at negative z, as the
-  3D view has the table."""
+  back of each slot cut in the cushions, on the rail, from the cloth up to
+  the rail's top, facing the table: one behind each middle pocket, two
+  meeting behind each corner pocket. It lies 'LEATHER' before the rail's
+  own face, its upper edge closing the way back to it: in one plane with
+  the wood, the two flickered through each other (the user). In the
+  scene's axes, mm, y up, the cloth's middle at nought, the head at
+  negative z, as the 3D view has the table."""
   carom = kegle.table
   width, length = carom.width, carom.length
   depth, top = carom.cushion, carom.top
@@ -265,14 +268,20 @@ def pocketLeather(kegle: KegleTable) -> numpy.ndarray:
   half, reach = pockets.half, pockets.corner
   rows = []
 
-  def panel(x0: float, y0: float, x1: float, y1: float, nx: float,
-            ny: float) -> None:
-    corners = [(x0, y0, 0.0), (x1, y1, 0.0), (x1, y1, top),
-               (x0, y0, top)]
-    scene = [(x - 0.5 * width, z, 0.5 * length - y, nx, 0.0, -ny)
+  def sheet(corners: list, nx: float, ny: float, nz: float) -> None:
+    scene = [(x - 0.5 * width, z, 0.5 * length - y, nx, nz, -ny)
              for x, y, z in corners]
     rows.extend(_facing([scene[0], scene[1], scene[2]]))
     rows.extend(_facing([scene[0], scene[2], scene[3]]))
+
+  def panel(x0: float, y0: float, x1: float, y1: float, nx: float,
+            ny: float) -> None:
+    offX, offY = LEATHER * nx, LEATHER * ny
+    first, last = (x0 + offX, y0 + offY), (x1 + offX, y1 + offY)
+    sheet([(*first, 0.0), (*last, 0.0), (*last, top), (*first, top)],
+          nx, ny, 0.0)
+    sheet([(*first, top), (*last, top), (x1, y1, top), (x0, y0, top)],
+          0.0, 0.0, 1.0)
 
   middle = 0.5 * length
   panel(-depth, middle - half, -depth, middle + half, 1.0, 0.0)
