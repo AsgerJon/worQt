@@ -87,6 +87,18 @@ def turnedBy(way: tuple, cosine: float, sine: float) -> tuple:
           cosine * way[2] - sine * way[0])
 
 
+def wayOf(yaw: float) -> tuple:
+  """The 'wayOf' function returns the way one faces turned 'yaw', radians:
+  nought towards the head, to the left above nought."""
+  return -math.sin(yaw), 0.0, -math.cos(yaw)
+
+
+def yawOf(way: tuple) -> float:
+  """The 'yawOf' function returns how far one facing along 'way' is
+  turned, radians."""
+  return math.atan2(-way[0], -way[2])
+
+
 def bentLimb(start: tuple, end: tuple, upper: float, lower: float,
              pole: tuple) -> tuple:
   """The 'bentLimb' function returns the joint between two bones, 'upper'

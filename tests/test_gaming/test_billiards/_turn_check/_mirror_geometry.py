@@ -5,14 +5,15 @@ MirrorGeometry is a table and its room seen in a mirror.
 #  Copyright (c) 2026 Asger Jon Vistisen
 from __future__ import annotations
 
+from worQt.gaming.billiards._club_chair import ClubChair
 from worQt.gaming.billiards._person._table_geometry import TableGeometry
 
 
 class MirrorGeometry(TableGeometry):
   """
   MirrorGeometry is the 'TableGeometry' of 'kind' with left and right
-  changed over: the table is the same, the walls and the other table lie
-  on the other side.
+  changed over: the table is the same, the walls, the other table and the
+  chair are on the other side.
   """
 
   __slots__ = ()
@@ -21,6 +22,8 @@ class MirrorGeometry(TableGeometry):
     """The '__init__' method lays the table out and turns the room."""
     super().__init__(kind)
     self.otherX = -self.otherX
+    chair = self.chair
+    self.chair = ClubChair(-chair.x, chair.z, -chair.yaw, chair.floor)
 
   def walls(self, ) -> tuple[float, float, float, float]:
     """The 'walls' method returns where the walls are in the mirror."""

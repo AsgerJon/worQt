@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import math
 
-from ._arm_posture import ArmPosture
 from ._body_plan import ANKLE_UP, HEEL_BACK, SOLE, TOE_AHEAD
 from ._table_room import pushedOut
 from ._vectors import (UP, bentLimb, cross, dot, less, lengthOf, mixed, plus,
@@ -24,9 +23,13 @@ _SOLE_LONG = math.hypot(TOE_AHEAD, INSTEP)
 _FLAT = math.atan2(INSTEP, TOE_AHEAD)
 _HEEL_LONG = math.hypot(HEEL_BACK, INSTEP)
 _STOOD = math.atan2(INSTEP, HEEL_BACK)
+KNEE = 60.0  # mm a knee's middle stays from the rail's edge. A CHOICE
+#  Radians, CHOICES: a knee pointing so far past the table to the other side
+#  is turned out there, the one going over into the other within so many; and
+#  it is never turned out by more than so far.
+PAST, WRUNG = (0.10, 0.20), 1.1
 #  How far the heel is lifted off a planted toe, and the toe off a planted
 #  heel, at most. CHOICES.
-KNEE = 60.0  # mm a knee's middle stays from the rail's edge. A CHOICE
 _HEEL_HIGH, _TOE_HIGH = math.radians(62.0), math.radians(24.0)
 
 
@@ -71,44 +74,6 @@ class Posture:
     self.arms, self.feet, self.giving = arms, feet, giving
     self.tip, self.butt = tip, butt
     self.bridge, self.bridging = bridge, bridging
-
-  # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
-  #  CONSTRUCTORS   # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
-  # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
-
-  @classmethod
-  def ofJoints(cls, joints: dict) -> Posture:
-    """The 'ofJoints' method returns the posture whose joints these are:
-    what was drawn last, to go on from."""
-    pelvis, neck = joints['pelvis'], joints['neck']
-    way = less(neck, pelvis)
-    trunk = unit(way)
-    bow = less(joints['chest'], pelvis)
-    arch = plus(bow, trunk, -dot(bow, trunk))
-    ahead = plus((0.0, 0.0, 0.0), less(joints['leftToe'],
-                                       joints['leftHeel']), 1.0)
-    arms, feet, shoulders = {}, {}, {}
-    for side in ('left', 'right'):
-      shoulders[side] = less(joints[side + 'Shoulder'], neck)
-      arms[side] = ArmPosture.ofJoints(joints, side)
-      heel, toe = joints[side + 'Heel'], joints[side + 'Toe']
-      ankle = joints[side + 'Ankle']
-      sole = less(toe, heel)
-      flat = unit((sole[0], 0.0, sole[2]))
-      lift = math.atan2(-sole[1], dot(sole, flat))
-      place = plus(plus(toe, flat, -TOE_AHEAD), UP, INSTEP)
-      feet[side] = (place, flat, max(lift, 0.0))
-      if lengthOf(less(ankle, place)) > 400.0:
-        raise ValueError('the %s foot is no foot' % (side,))
-    return cls(pelvis, trunk, lengthOf(way),
-               arch if lengthOf(arch) > 0.1 else plus(
-                 (0.0, 0.0, 0.0), unit(ahead), -1.0),
-               unit(less(joints['rightHip'], joints['leftHip'])), shoulders,
-               unit(less(joints['head'], neck)),
-               unit(less(joints['eyes'], joints['head'])), arms, feet,
-               LEG - 0.2, joints['tip'],
-               unit(less(joints['butt'], joints['tip'])),
-               less(joints['bridge'], joints['leftHand']), 0.0)
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   #  PUBLIC METHODS   # # # # # # # # # # # # # # # # # # # # # # # # # # # #
@@ -161,6 +126,14 @@ class Posture:
       self.feet, self.giving, self.tip, way(self.butt), way(self.bridge),
       self.bridging)
 
+  def thigh(self, side: str) -> tuple:
+    """The 'thigh' method returns where the hip and the knee of 'side'
+    are, no table by him."""
+    hip = plus(self.pelvis, self.hipway, HIP if side == 'right' else -HIP)
+    out = {}
+    self._leg(hip, side, out)
+    return hip, out[side + 'Knee']
+
   def blended(self, other: Posture, trunk: float, gaze: float,
               arms: dict, stick: tuple) -> Posture:
     """The 'blended' method returns the posture on the way from this one
@@ -189,8 +162,9 @@ class Posture:
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 
   def _kneeOut(self, side: str, geometry: object, out: dict) -> None:
-    """Turns the knee of 'side' in 'out' about the way from hip to ankle,
-    out to its own side, where it would be in the rail he stands at."""
+    """Turns the knee of 'side' in 'out' about the way from hip to ankle
+    where it would be in the rail he stands at: out to its own side, or to
+    the other if it points that way already."""
     hip, knee, ankle = (out[side + name] for name in ('Hip', 'Knee',
                                                       'Ankle'))
     if knee[1] > geometry.table.top + KNEE:
@@ -212,62 +186,70 @@ class Posture:
     if wide < 1.0 or lean < 0.1:
       return
     off = unit(off)
-    beside = cross(axis, off)
-    right = self.hipway
-    own = plus((-0.8 * right[2], 0.0, 0.8 * right[0]), right,
-               -1.0 if side == 'right' else 1.0)
-    #  So much of the bow must point away from the table, the rest out to
-    #  his own side, or ahead where that is no way out.
-    need = min((short + dot(bow, away)) / (wide * lean), 1.0)
-    across = math.copysign(math.sqrt(max(1.0 - need * need, 0.0)),
-                           -dot(beside, own))
-    there = plus(plus((0.0, 0.0, 0.0), off, need), beside, across)
-    #  A knee is not wrung right round for some mm of wood.
-    gone *= softened((dot(bow, there) / wide + 0.1) / 0.6)
-    bow = plus(plus((0.0, 0.0, 0.0), bow, (1.0 - gone) / wide), there, gone)
-    if lengthOf(bow) > 0.05:
-      out[side + 'Knee'] = plus(middle, unit(bow), wide)
+    aside, right = cross(axis, off), self.hipway
+    ahead = (right[2], 0.0, -right[0])
+    if dot(aside, plus(ahead, right, 1.25 if side == 'right'
+                       else -1.25)) < 0.0:
+      aside = (-aside[0], -aside[1], -aside[2])
+    #  How far the knee points past the way straight at the table, radians,
+    #  above nought to his own side; and how far it must.
+    points = math.atan2(dot(bow, aside), -dot(bow, off))
+    clears = math.acos(max(min(-(short + dot(bow, away)) / (wide * lean),
+                               1.0), -1.0))
+    #  To his own side, but for a knee that points well past the other way.
+    clears *= 2.0 * softened((points + PAST[0]) / PAST[1]) - 1.0
+    points += gone * min(max(clears - points, -WRUNG), WRUNG)
+    out[side + 'Knee'] = plus(plus(middle, off, -wide * math.cos(points)),
+                              aside, wide * math.sin(points))
 
   def _leg(self, hip: tuple, side: str, out: dict) -> None:
     """Lays the leg from 'hip' to its foot and puts knee, ankle, heel and
-    toe into 'out'. A foot too far to be reached flat turns: one behind
-    him on its toe, the heel lifting, one ahead on its heel, the toe
-    up."""
-    place, flat, lift = self.feet[side]
-    toe = plus(plus(place, flat, TOE_AHEAD), UP, -INSTEP)
-    heel = plus(plus(place, flat, -HEEL_BACK), UP, -INSTEP)
-    ankle = place
-    apart = lengthOf(less(hip, place))
-    if apart > self.giving:
-      room = LEG - self.giving
-      long = LEG - room * math.exp((self.giving - apart) / room)
-      ahead = -dot(less(hip, place), flat)
-      up = 0.0
-      if ahead > 90.0:
-        up = min((ahead - 90.0) / 60.0, 1.0) * _toeUpOf(less(hip, heel),
-                                                        flat, long)
-      else:
-        lift = max(lift, min((90.0 - ahead) / 60.0, 1.0) * _liftOf(
-          less(hip, toe), flat, long))
-      if up > 0.0:
-        turned = _STOOD + up
-        ankle = plus(plus(heel, flat, _HEEL_LONG * math.cos(turned)), UP,
-                     _HEEL_LONG * math.sin(turned))
-        toe = plus(plus(heel, flat, (TOE_AHEAD + HEEL_BACK) * math.cos(up)),
-                   UP, (TOE_AHEAD + HEEL_BACK) * math.sin(up))
-    if lift > 0.0 and ankle is place:
-      ankle = _ankleOf(toe, flat, lift)
-      long = TOE_AHEAD + HEEL_BACK
-      heel = plus(plus(toe, flat, -long * math.cos(lift)), UP,
-                  long * math.sin(lift))
+    toe into 'out'."""
     right = self.hipway
-    pole = plus(unit((right[2], 0.0, -right[0])), flat, 0.55)
-    knee, held = bentLimb(hip, ankle, THIGH, SHANK, pole)
-    if held is not ankle:  # out of reach even so: the foot goes along
-      off = less(held, ankle)
-      toe, heel, ankle = (plus(toe, off, 1.0), plus(heel, off, 1.0), held)
-    out[side + 'Knee'], out[side + 'Ankle'] = knee, ankle
-    out[side + 'Heel'], out[side + 'Toe'] = heel, toe
+    laid = legLaid(hip, self.feet[side], unit((right[2], 0.0, -right[0])),
+                   self.giving)
+    for name, place in zip(('Knee', 'Ankle', 'Heel', 'Toe'), laid):
+      out[side + name] = place
+
+
+def legLaid(hip: tuple, foot: tuple, ahead: tuple, giving: float) -> tuple:
+  """The 'legLaid' function returns the knee, the ankle, the heel and the
+  toe of the leg from 'hip' to 'foot', (place, way, lift), of one who faces
+  'ahead', 'giving' as a 'Posture' has it. A foot too far to be reached
+  flat turns: one behind him on its toe, the heel lifting, one ahead on its
+  heel, the toe up."""
+  place, flat, lift = foot
+  toe = plus(plus(place, flat, TOE_AHEAD), UP, -INSTEP)
+  heel = plus(plus(place, flat, -HEEL_BACK), UP, -INSTEP)
+  ankle = place
+  apart = lengthOf(less(hip, place))
+  if apart > giving:
+    room = LEG - giving
+    long = LEG - room * math.exp((giving - apart) / room)
+    forth = -dot(less(hip, place), flat)
+    up = 0.0
+    if forth > 90.0:
+      up = min((forth - 90.0) / 60.0, 1.0) * _toeUpOf(less(hip, heel), flat,
+                                                      long)
+    else:
+      lift = max(lift, min((90.0 - forth) / 60.0, 1.0) * _liftOf(
+        less(hip, toe), flat, long))
+    if up > 0.0:
+      turned = _STOOD + up
+      ankle = plus(plus(heel, flat, _HEEL_LONG * math.cos(turned)), UP,
+                   _HEEL_LONG * math.sin(turned))
+      toe = plus(plus(heel, flat, (TOE_AHEAD + HEEL_BACK) * math.cos(up)),
+                 UP, (TOE_AHEAD + HEEL_BACK) * math.sin(up))
+  if lift > 0.0 and ankle is place:
+    ankle = _ankleOf(toe, flat, lift)
+    long = TOE_AHEAD + HEEL_BACK
+    heel = plus(plus(toe, flat, -long * math.cos(lift)), UP,
+                long * math.sin(lift))
+  knee, held = bentLimb(hip, ankle, THIGH, SHANK, plus(ahead, flat, 0.55))
+  if held is not ankle:  # out of reach even so: the foot goes along
+    off = less(held, ankle)
+    toe, heel, ankle = plus(toe, off, 1.0), plus(heel, off, 1.0), held
+  return knee, ankle, heel, toe
 
 
 def swungOff(one: tuple, other: tuple, share: float) -> tuple:

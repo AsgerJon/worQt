@@ -7,8 +7,9 @@ his eye is, and what it looks at.
 from __future__ import annotations
 
 import math
+from typing import Callable
 
-from ._vectors import eased, mixed
+from ._vectors import eased, mixed, softened
 
 #  s and degrees, ALL CHOICES.
 BACK, HOME = 1.1, 0.9  # to step back from the table, and to it again
@@ -20,6 +21,10 @@ NARROWEST, VIEW, WIDEST = 43.0, 50.0, 60.0  # taken in, bottom to top
 SIGHT = 2400.0  # mm
 BREADTH = 330.0  # mm he takes up to either side of his middle
 _EDGE = math.radians(4.0)  # kept clear at either side of the picture
+_LOOKS = 10  # how many times along a way it is looked where the eye is
+#  Radians: with what must be in the picture so much more than it takes in,
+#  he is in the middle of it.
+FAR_OFF = math.radians(40.0)
 
 
 class Onlooker:
@@ -94,6 +99,34 @@ class Onlooker:
     self._gone, self._takes = 1.0, 1.0
     self._yaw = self._pitch = None
 
+  def wayTo(self, table: Callable[[float], tuple], place: tuple) -> tuple:
+    """The 'wayTo' method returns where his eye would be on its way to
+    'place', were he sent there now, each (seconds from now, its place),
+    till it is there; 'table' returns where the table's camera will be, so
+    many seconds from now."""
+    start = self.eye if self.drawn or self._even > 0.0 else place
+    apart = math.dist(start, place)
+    takes = max(apart / PACE, SHORTEST) if apart >= 1.0 else 0.0
+    until, found = max(takes, (1.0 - self._even) * BACK), []
+    for k in range(_LOOKS + 1):
+      seconds = until * k / _LOOKS
+      to = mixed(start, place, eased(min(seconds / takes, 1.0))) \
+          if takes else place
+      share = eased(min(self._even + seconds / BACK, 1.0))
+      found.append((seconds, steppedBack(table(seconds), to, share)))
+    return tuple(found)
+
+  def eyeIn(self, table: Callable[[float], tuple], seconds: float) -> tuple:
+    """The 'eyeIn' method returns where his eye will be so many seconds
+    from now, going on as it does, 'table' as 'wayTo' has it."""
+    if self._to is None:
+      return table(seconds)
+    step = seconds / self._backs if self.drawn else -seconds / HOME
+    share = eased(min(max(self._even + step, 0.0), 1.0))
+    gone = min((self._gone + seconds) / self._takes, 1.0)
+    return steppedBack(table(seconds), mixed(self._from, self._to,
+                                             eased(gone)), share)
+
   def home(self, ) -> None:
     """The 'home' method sends him to the table again."""
     self.drawn = False
@@ -107,11 +140,13 @@ class Onlooker:
   def looked(self, crown: tuple, needs: tuple, others: tuple,
              aspect: float) -> None:
     """The 'looked' method has him see the opponent, 'crown' the top of
-    his head, whole from side to side, 'needs', places that must be in
+    his head, whole from side to side, 'needs', places that are to be in
     the picture too, and as many of 'others' as go with them, the picture
-    'aspect' times as wide as tall. The crown is kept under the corner
-    that shows the table from above. 'None' for the crown looks at the
-    places alone."""
+    'aspect' times as wide as tall. Where they do not go into one picture,
+    he coming from his chair and the ball far away, he is in it, to the
+    side away from them, the less so the farther they are. The crown is
+    kept under the corner that shows the table from above. 'None' for the
+    crown looks at the places alone."""
     if self._to is None:
       return
     eye = self.eye
@@ -126,6 +161,9 @@ class Onlooker:
       turn = _turnTo(first, top[0])
       turns += [turn - broad, turn + broad]
     low, high = min(turns), max(turns)
+    if top is not None:
+      low, high = _heldIn(turns[-2:], low, high, 2.0 * _halfWide(
+        WIDEST, aspect) - 2.0 * _EDGE)
     room = 2.0 * _halfWide(VIEW, aspect) - 2.0 * _EDGE
     for turn in sorted((_turnTo(first, _wayTo(eye, place)[0])
                         for place in others), key=abs):
@@ -189,6 +227,33 @@ class Onlooker:
     self._from, self._to = here, tuple(place)
     self._gone = 0.0
     self._takes = max(math.dist(here, place) / PACE, SHORTEST)
+
+
+def steppedBack(table: tuple, place: tuple, share: float) -> tuple:
+  """The 'steppedBack' function returns where the eye is 'share' of the way
+  from the table's camera, at 'table', to 'place': round the table, not
+  over it, as the scene has it ('carom.qml' 'watchEye', the same sums)."""
+  start = math.atan2(table[0], table[2])
+  turn = _turnTo(start, math.atan2(place[0], place[2]))
+  far = math.hypot(table[0], table[2])
+  out = far + (math.hypot(place[0], place[2]) - far) * share
+  way = start + turn * share
+  return (out * math.sin(way), table[1] + (place[1] - table[1]) * share,
+          out * math.cos(way))
+
+
+def _heldIn(him: list, low: float, high: float,
+            most: float) -> tuple[float, float]:
+  """Returns what of 'low' to 'high' a picture taking in 'most' shows, 'him'
+  whole in it, all radians: to one side of it as long as nearly all of it
+  goes in, ever nearer the middle the more does not."""
+  over = high - low - most
+  if over <= 0.0:
+    return low, high
+  first = him[0] if high - him[1] > him[0] - low else him[1] - most
+  middle = 0.5 * (him[0] + him[1] - most)
+  first += softened(over / FAR_OFF) * (middle - first)
+  return first, first + most
 
 
 def _halfWide(degrees: float, aspect: float) -> float:

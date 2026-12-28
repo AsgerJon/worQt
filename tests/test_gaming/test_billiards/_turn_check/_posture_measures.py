@@ -239,6 +239,19 @@ class PostureMeasures:
                   words + ['spine', 'neck', 'face on the chest'])
 
   def _feet(self, film: TurnFootage) -> None:
+    """The feet, and whether one is lifted for the stroke for nothing."""
+    self._steps(film)
+    geometry = film.lie.geometry
+    met, highs = film.atStrike, []
+    for side in SIDES:
+      highs.append(min(met[side + 'Heel'][1], met[side + 'Toe'][1]) - SOLE
+                   - geometry.floor)
+    reach = -geometry.outOf(met['bridge'][0], met['bridge'][2])
+    lifted = max(highs) > 30.0
+    self._seen('foot lifted, no reach asking it', film,
+               [REACH - reach if lifted else -1.0], film.strike)
+
+  def _steps(self, film: TurnFootage) -> None:
     """The feet: on the floor, outside the table, not sliding."""
     j, geometry = film.joints, film.lie.geometry
     lows, slides, unders = [], [], []
@@ -261,14 +274,6 @@ class PostureMeasures:
     worst = numpy.maximum(*slides)
     self._seen('planted foot slides, a frame', film, worst,
                film.seconds[1:])
-    met, highs = film.atStrike, []
-    for side in SIDES:
-      highs.append(min(met[side + 'Heel'][1], met[side + 'Toe'][1]) - SOLE
-                   - geometry.floor)
-    reach = -geometry.outOf(met['bridge'][0], met['bridge'][2])
-    lifted = max(highs) > 30.0
-    self._seen('foot lifted, no reach asking it', film,
-               [REACH - reach if lifted else -1.0], film.strike)
 
   def _through(self, film: TurnFootage) -> None:
     """The body and the stick against everything they may not go
@@ -583,9 +588,9 @@ class PostureMeasures:
                        for name in film.joints))
       moments.append(film.seconds[k])
     self._seen('asked again, another answer', film, apart, moments)
-    last = {name: tuple(places[-1]) for name, places in
-            film.joints.items()}
-    after = module.Stance(film.lie.undecided(last)).jointsAt(0.0)
+    last = {name: places[-1] for name, places in film.joints.items()}
+    after = module.Stance(film.lie.undecided(),
+                          film.carryover()).jointsAt(0.0)
     self._seen('next turn begins elsewhere', film,
                [max(math.dist(after[name], last[name]) for name in last)],
                film.seconds[-1])

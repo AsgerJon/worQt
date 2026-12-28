@@ -40,19 +40,21 @@
 //  wanted, a gloved hand with the cue behind ball 1.
 //
 //  Round the table lies the billiard room, 'roomPlan': floor and walls,
-//  the other game's table under its own lamp, and on each end wall over
-//  each table a club board ('ClubBoard.qml'), the table played at's
-//  showing 'liveBoard', the other's 'idleBoard'. The table played at
-//  stays at the origin, the room shifted round it. While 'walking' the
-//  view is the walker's, first person, cue in hand: the language's keys
+//  the other game's table under its own lamp, by the wall beside each a
+//  chair ('ClubChair.qml'), 'chairSolid' how much of the one by the
+//  table played at is there, and on each end wall over each table a
+//  club board ('ClubBoard.qml'), the table played at's showing
+//  'liveBoard', the other's 'idleBoard'. The table played at stays at
+//  the origin, the room shifted round it. While 'walking' the view is
+//  the walker's, first person, cue in hand: the language's keys
 //  ('walkKeys') or the arrows walk, Shift hurries, the mouse turns the
-//  head while 'looking' ('lookBy'), the walker kept out of the walls and
-//  the tables; 'nearTable' is the game whose table it stands by, said
-//  over the view with what E does there. A hotbar along the bottom shows
-//  what is carried, 'inventory', the item 'held' lit; 'inventoryOpen'
-//  lays the whole inventory over the view, a click on a slot telling
-//  'itemChosen'. The table's camera, taps, strokes and corner are off
-//  meanwhile.
+//  head while 'looking' ('lookBy'), the walker kept out of the walls,
+//  the tables and the chairs; 'nearTable' is the game whose table it
+//  stands by, said over the view with what E does there. A hotbar along
+//  the bottom shows what is carried, 'inventory', the item 'held' lit;
+//  'inventoryOpen' lays the whole inventory over the view, a click on a
+//  slot telling 'itemChosen'. The table's camera, taps, strokes and
+//  corner are off meanwhile.
 
 import QtQuick
 import QtQuick3D
@@ -157,7 +159,7 @@ Item {
   property var roomPlan: ({
     halfWidth: 5200, halfLength: 4600, floor: 800, tableHalfWidth: 890,
     tableHalfLength: 1600, keep: 280, near: 650, eye: 1650,
-    door: [0, 3600], tables: { carom: -2300, kegler: 2300 }
+    door: [0, 3600], tables: { carom: -2300, kegler: 2300 }, chairs: {}
   })
   property bool walking: false
   //  While 'looking' the mouse turns the walker's head, the pointer
@@ -354,6 +356,7 @@ Item {
   property quaternion opponentTurn: Qt.quaternion(1, 0, 0, 0)
   property bool chalkShown: false
   property vector3d chalkPlace: Qt.vector3d(0, 0, 0)
+  property real chairSolid: 1
   readonly property vector3d ghostPlace: ghostFor(cameraYaw)
   readonly property vector3d aimFrom: ghostLook ? ghostPlace : cameraFocus
 
@@ -390,8 +393,10 @@ Item {
   //  (the user): any lower, the cue, held up but a few degrees, lies
   //  along the sight and hides the ball.
   property real lowestPitch: 10
-  //  Where 'x', 'z' in the room is moved the least way out of the walls
-  //  and the tables, 'keep' clear of each ('Room.kept', the same sums).
+  //  Where 'x', 'z' in the room is moved the least way out of the walls,
+  //  the tables and the chairs, 'keep' clear of each ('Room.kept', the same
+  //  sums); out from a chair into the room or along its wall, never into
+  //  the wall.
   function keptInRoom(x, z) {
     const r = roomPlan
     x = Math.min(Math.max(x, -r.halfWidth + r.keep), r.halfWidth - r.keep)
@@ -408,6 +413,20 @@ Item {
         x = tx + (x - tx >= 0 ? reachX : -reachX)
       else
         z = z >= 0 ? reachZ : -reachZ
+    }
+    for (const kind in r.chairs) {
+      const block = r.chairs[kind].block  // least, most x; least, most z
+      const left = block[0] < 0
+      const out = left ? block[1] + r.keep : block[0] - r.keep
+      const inX = left ? out - x : x - out
+      const inZ = Math.min(z - block[2], block[3] - z) + r.keep
+      if (inX <= 0 || inZ <= 0)
+        continue
+      if (inX < inZ)
+        x = out
+      else
+        z = z - block[2] < block[3] - z ? block[2] - r.keep
+                                        : block[3] + r.keep
     }
     return Qt.vector2d(x, z)
   }
@@ -426,8 +445,8 @@ Item {
     }
     return gap <= roomPlan.near ? best : ""
   }
-  //  The walker moved: kept on the floor and out of walls and tables, its
-  //  stride counted for the bob, the table near it told.
+  //  The walker moved: kept on the floor and out of walls, tables and
+  //  chairs, its stride counted for the bob, the table near it told.
   function walkerMoved() {
     const p = walker.position
     const kept = keptInRoom(p.x, p.z)
@@ -1394,6 +1413,28 @@ Item {
           constantFade: 1
           linearFade: 0
           quadraticFade: 0
+        }
+      }
+
+      //  The chairs, one by the wall beside each table (the user: the
+      //  opponent "should sit in a chair"), always there. Each has shapes
+      //  of its own: a shape that goes from one model to another is drawn
+      //  by neither.
+      Ebony {
+        id: chairWood
+        lightTone: "#4a2f1d"
+        darkTone: "#1c100a"
+      }
+      Repeater3D {
+        model: ["carom", "kegler"]
+        delegate: ClubChair {
+          plan: root.roomPlan.chairs[modelData] || null
+          floor: root.roomPlan.floor
+          solid: (modelData === "kegler") === root.kegler ? root.chairSolid
+                                                          : 1
+          frame: root.shapes[modelData + "ChairWood"] || null
+          seat: root.shapes[modelData + "ChairLeather"] || null
+          wood: chairWood
         }
       }
 

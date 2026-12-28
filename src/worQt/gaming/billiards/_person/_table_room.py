@@ -10,6 +10,11 @@ import math
 
 from ._vectors import softened
 
+#  CHOICES. mm of difference over which the one rail goes over into the
+#  other at a corner, and no more than so many times as far as he must go
+#  at all: one hardly too near is hardly moved.
+GOES_OVER, OVER_SOON = 400.0, 6.0
+
 
 def pushedOut(geometry: object, x: float, z: float,
               room: float) -> tuple[float, float]:
@@ -18,8 +23,10 @@ def pushedOut(geometry: object, x: float, z: float,
   the one rail goes over into the other, so that nothing jumps."""
   outX = abs(x) - geometry.outerX
   outZ = abs(z) - geometry.outerZ
-  if max(outX, outZ) >= room:
+  short = room - max(outX, outZ)
+  if short <= 0.0:
     return 0.0, 0.0
-  share = softened(0.5 + (outX - outZ) / 400.0)
+  share = softened(0.5 + (outX - outZ) / min(GOES_OVER,
+                                             OVER_SOON * short))
   return (math.copysign(share * max(room - outX, 0.0), x),
           math.copysign((1.0 - share) * max(room - outZ, 0.0), z))

@@ -30,11 +30,12 @@ STOOD = ((248.0, 1452.0, 205.0), (268.0, 4.0, 225.0))
 CARRIED = ((290.0, 1680.0, 195.0), (315.0, 235.0, 245.0))
 CHALKED = ((95.0, 1449.0, 300.0), (285.0, 12.0, 260.0))
 GRIPPED = ((285.0, 2335.0, 200.0), (300.0, 892.0, 240.0))
-HOLD = (450.0, 700.0, 520.0, 1185.0)  # his fist from the tip, in that order
+HOLD = (450.0, 700.0, 500.0, 1185.0)  # his fist from the tip, in that order
 #  As the stick goes from hand to hand it comes round before him: so much
 #  farther ahead half way, and the hand that takes it so far over the
 #  other.
 BULGE, OVER = 135.0, 125.0
+HANDED = 1.25  # s it takes, nobody pressed for time
 STICK_ROOM = 55.0  # from the rail's edge to the stick beside it
 BODY_ROOM = 290.0  # from his own middle to the stick, then
 REACH = 829.0  # hip to ankle of a leg in the walk at most
@@ -115,19 +116,36 @@ class StandingFigure:
     total = math.exp(-high / 6.0)
     hipway = (-ahead[2], 0.0, ahead[0])
     for side, sign in (('left', -HIP), ('right', HIP)):
-      place = feet[side][0]
+      place, flat, _ = feet[side]
       offX = place[0] - stood[0] - sign * hipway[0]
       offZ = place[2] - stood[1] - sign * hipway[2]
-      forth = offX * ahead[0] + offZ * ahead[2]
-      across = offX * hipway[0] + offZ * hipway[2]
-      #  Behind him the heel lifts, and the ankle comes up and on.
-      lift = softened(-forth / 380.0)
-      far = min(math.hypot(forth + 78.0 * lift, across), 700.0)
+      #  Behind him, as it points, its heel lifts, and the ankle comes up
+      #  and on.
+      lift = softened(-(offX * flat[0] + offZ * flat[2]) / 380.0)
+      far = min(math.hypot(offX + 78.0 * lift * flat[0],
+                           offZ + 78.0 * lift * flat[2]), 700.0)
       high = place[1] + 105.0 * lift + math.sqrt(REACH * REACH - far * far)
       #  A foot in the air need not be reached.
       high += 2.0 * (place[1] - self.floor - ANKLE_UP)
       total += math.exp(-high / 6.0)
     return -6.0 * math.log(total)
+
+  @staticmethod
+  def fistRound(stick: tuple, hold: float, way: object,
+                near: float = 0.0) -> ArmPosture:
+    """The 'fistRound' method returns the right arm that carries the
+    'stick', (tip, butt), the fist round it 'hold' mm from the tip, 'way'
+    turning a way told in his frame; 'near', nought to one, is how far
+    before the middle of him that is: the elbow goes out to the side
+    then."""
+    down = unit(less(stick[1], stick[0]))
+    fist = plus(stick[0], down, hold)
+    fingers = [plus(way(-22.0, 0.0, 20.0), down, -22.0)]
+    for spread in (-28.0, -9.0, 10.0, 28.0):
+      fingers.append(plus(way(-16.0, 0.0, 28.0), down, spread))
+    return ArmPosture(fist, unit(way(0.12 - 0.75 * near, 0.10, 1.0)),
+                      way(0.45 + 1.0 * near, -0.5 - 0.3 * near,
+                          -1.0 + 0.9 * near), tuple(fingers))
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   #  PRIVATE METHODS  # # # # # # # # # # # # # # # # # # # # # # # # # # # #
@@ -168,21 +186,23 @@ class StandingFigure:
     lets go."""
     if handing <= 0.0:
       return {'left': self._left(ahead, chalking, at, way),
-              'right': self._right(stick, hold, way)}
+              'right': self.fistRound(stick, hold, way, 0.6 * chalking)}
     middle, right = at(0.0, 0.0, 0.0), way(1.0, 0.0, 0.0)
     free = self._left(-ahead, 0.0, at, way).turnedOver(middle, right)
-    free = self._overRail(free, at, way)
+    free = self._overRail(free)
     if handing >= 1.0:
-      held = self._right(tuple(_over(end, middle, right) for end in stick),
-                         hold, way)
+      held = self.fistRound(tuple(_over(end, middle, right)
+                                  for end in stick), hold, way)
       return {'left': held.turnedOver(middle, right), 'right': free}
     near = 1.0 - abs(math.cos(math.pi * handing))
-    taken = self._right(tuple(_over(end, middle, right) for end in stick),
-                        hold - OVER * (1.0 - eased((handing - 0.6) / 0.4)),
-                        way, near).turnedOver(middle, right)
-    takes, lets = eased(handing / 0.46), eased((handing - 0.54) / 0.46)
+    taken = self.fistRound(
+      tuple(_over(end, middle, right) for end in stick),
+      hold - OVER * (1.0 - eased((handing - 0.6) / 0.4)), way,
+      near).turnedOver(middle, right)
+    takes = softened(handing / 0.48)
+    lets = softened((handing - 0.52) / 0.48)
     left = self._left(ahead, chalking, at, way).blended(taken, takes)
-    right = self._right(stick, hold, way, near).blended(free, lets)
+    right = self.fistRound(stick, hold, way, near).blended(free, lets)
     #  Round before him, not through him, the elbows out by his sides.
     for arm, sign, share in ((left, -1.0, takes), (right, 1.0, lets)):
       middle = 4.0 * share * (1.0 - share)
@@ -190,8 +210,7 @@ class StandingFigure:
       arm.hand = plus(arm.hand, way(0.35 * sign, 0.0, 1.0), 150.0 * middle)
     return {'left': left, 'right': right}
 
-  def _overRail(self, arm: ArmPosture, at: object,
-                way: object) -> ArmPosture:
+  def _overRail(self, arm: ArmPosture) -> ArmPosture:
     """Returns the hanging right 'arm' with its hand over the rail, not
     through it, where he stands close to it."""
     hand = arm.hand
@@ -221,21 +240,6 @@ class StandingFigure:
     hold += grips * (HOLD[3] - hold)
     hold += chalking * (HOLD[2] - hold)
     return (plus(butt, way, STICK_LONG), butt), hold
-
-  @staticmethod
-  def _right(stick: tuple, hold: float, way: object,
-             near: float = 0.0) -> ArmPosture:
-    """Returns the arm that carries the stick, the fist round it; 'near',
-    nought to one, is how far before the middle of him that is: the elbow
-    goes out to the side then."""
-    down = unit(less(stick[1], stick[0]))
-    fist = plus(stick[0], down, hold)
-    fingers = [plus(way(-22.0, 0.0, 20.0), down, -22.0)]
-    for spread in (-28.0, -9.0, 10.0, 28.0):
-      fingers.append(plus(way(-16.0, 0.0, 28.0), down, spread))
-    return ArmPosture(fist, unit(way(0.12 - 0.75 * near, 0.10, 1.0)),
-                      way(0.45 + 1.0 * near, -0.5 - 0.3 * near,
-                          -1.0 + 0.9 * near), tuple(fingers))
 
   def _left(self, ahead: float, chalking: float, at: object,
             way: object) -> ArmPosture:

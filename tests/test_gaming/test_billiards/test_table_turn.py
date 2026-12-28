@@ -8,9 +8,10 @@ floor and not under the table, the stick on the game's own line and its
 tip at the ball as it is struck, the hands on the stick, the face to the
 ball, two or three feathers, upright again and out of the way after.
 
-Not every claim holds in every frame: what did not, over 600 turns looked
-at (2026-12-27), is held here to stay as seldom, a few frames in a
-thousand, and as small.
+Not every claim holds in every frame: what did not, over 660 turns looked
+at (2026-12-28), is held here to stay as seldom, a few frames in a
+thousand, and as small: his fist, where the stick lies on the rail, is
+some mm in the wood, in 7 frames in a thousand.
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen
@@ -19,7 +20,10 @@ from __future__ import annotations
 from functools import partial
 from types import SimpleNamespace
 
+import numpy
+
 from worQt.gaming.billiards._person import TableTurn
+from worQt.gaming.billiards._person._table_geometry import TableGeometry
 
 from . import BilliardsTest
 from ._turn_check._judge_measures import JudgeMeasures
@@ -32,7 +36,7 @@ PHASES = ('thinking', 'walking', 'bending', 'feathering', 'drawing',
           'striking', 'following', 'rising', 'watching', 'leaving')
 #  Lies of a seed none of his numbers was tuned on, and how many.
 SEED, TURNS = 71, 48
-#  The claims that held in every one of the 600 turns.
+#  The claims that held in every one of the 600 turns looked at first.
 ALWAYS = (
   'bone length off', 'girdle or fingers past range',
   'bones off the person planned', 'hip, spine or neck past range',
@@ -51,19 +55,19 @@ ALWAYS = (
 #  Those that did not: the share of frames that may break one, some three
 #  times what was seen, and the worst it may be, in the claim's unit.
 SELDOM = {
-  'elbow bent the wrong way': (0.010, 90.0),
-  'knee bent the wrong way': (0.002, 40.0),
-  'planted foot slides, a frame': (0.002, 12.0),
-  'body through table': (0.070, 70.0),
+  'elbow bent the wrong way': (0.003, 40.0),
+  'knee bent the wrong way': (0.0005, 30.0),
+  'planted foot slides, a frame': (0.0008, 10.0),
+  'body through table': (0.022, 25.0),
   'body through lying balls': (0.003, 25.0),
   'body through rolling balls': (0.002, 65.0),
-  'body through stick': (0.010, 100.0),
-  'body through itself': (0.012, 180.0),
+  'body through stick': (0.001, 100.0),
+  'body through itself': (0.001, 120.0),
   'stick through table': (0.007, 45.0),
   'stick through balls or pins': (0.002, 60.0),
-  'arm folded behind the back': (0.006, 60.0),
-  'thighs through each other': (0.004, 160.0),
-  'joint too fast, share of limit': (0.005, 9.0),
+  'arm folded behind the back': (0.0005, 20.0),
+  'thighs through each other': (0.0006, 160.0),
+  'joint too fast, share of limit': (0.0018, 2.5),
 }
 
 
@@ -85,6 +89,22 @@ class TestTableTurn(BilliardsTest):
       return film, module, 'right'
     mirror = SimpleNamespace(Stance=partial(MirrorImage, TableTurn))
     return TurnFootage(mirror, mirroredSituation(lie)), mirror, 'left'
+
+  def test_rail_told_alike(self) -> None:
+    """The rail's cross-section that hands and legs are kept out of is the
+    table's own, for whatever is no farther from it than he is thick."""
+    for kind in ('carom', 'kegler'):
+      geometry = TableGeometry(kind)
+      places = [(geometry.outerX + out, high, along)
+                for out in range(-170, 131, 15)
+                for high in range(48, 171, 12)
+                for along in (-900.0, 0.0, 700.0)]
+      apart = geometry.distances(numpy.array(places))
+      close = [k for k, gap in enumerate(apart) if gap < 125.0]
+      self.assertGreater(len(close), 300)
+      for x, high, z, gap in ((*places[k], apart[k]) for k in close):
+        self.assertAlmostEqual(geometry.gapOver(
+          geometry.outOf(x, z), high), gap, None, (x, high, z), 2.0)
 
   def test_whole_turns(self) -> None:
     """Whole turns hold the claims, each always or all but always."""

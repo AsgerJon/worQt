@@ -7,7 +7,7 @@ well seen.
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
 
 if TYPE_CHECKING:  # pragma: no cover, no mutate
   from ._table_geometry import TableGeometry
@@ -18,19 +18,27 @@ EYE = 850.0  # over the cloth: a standing man's, 'Room.eye' over the floor
 OUT = (900.0, 1150.0, 1400.0)
 ALONG = 260.0  # from one place to the next, round the table
 AIR = 1300.0  # kept from the opponent wherever he goes
+BESIDE = 900.0  # and from him and his stick on the way there
 WALL = 380.0  # kept from the walls and from the other table
 BEST = 2700.0  # from him, as he strikes
 LINE = 650.0  # kept by him from the line between the eye and the ball
 REACH = 900.0  # behind the ball, where a player's middle is
+#  Kept from him in his chair: from a place this far ahead of its middle.
+CHAIR, LAP = 1000.0, 100.0
+#  Over the cloth, the top of one standing and of one in the chair; and how
+#  far he takes up before and behind his middle.
+STANDING, SITTING = 950.0, 565.0
+DEEP = 250.0
 
 
 class Vantage:
   """
   Vantage is the ring of places round the table of 'geometry' where the
   player's eye may be taken, all in the scene's mm at a standing man's
-  eye height, a step or two out from the rails, clear of the walls and of
-  the other table. 'seeing' picks the one that shows the opponent's turn
-  best, 'onto' the one that shows a ball falling to the floor.
+  eye height, a step or two out from the rails, clear of the walls, of the
+  other table and of the chair he waits in. 'seeing' picks the one that
+  shows the opponent's turn best, 'onto' the one that shows a ball falling
+  to the floor.
   """
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
@@ -56,7 +64,8 @@ class Vantage:
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 
   def seeing(self, eye: tuple, his: tuple, strokes: tuple,
-             here: tuple = None) -> tuple:
+             here: tuple = None,
+             nears: Callable[[tuple], float] = None) -> tuple:
     """The 'seeing' method returns the place, (x, y, z), from which the
     opponent is best seen: at 'his' places, each (x, z), now and to come,
     he is given room; each of 'strokes', (ball, aim), a ball's place and
@@ -64,15 +73,28 @@ class Vantage:
     side, never past his back, the ball not hidden behind him; and near
     to where the player's 'eye' is, the way there not through him. 'here'
     is where the eye has been taken already: it is left there unless
-    another place is a good deal better."""
-    costs = [(self._costOf(place, eye, his, strokes), place)
-             for place in self.places]
-    least, best = min(costs)
+    another place is a good deal better. 'nears' tells how near to him the
+    eye comes on its way to a place, (x, y, z); not told, the way is a
+    straight line past where he is now."""
+    def straight(place: tuple) -> float:
+      """Returns how near a straight line to 'place' comes to him now."""
+      return _apart(his[0], (eye[0], eye[2]), (place[0], place[2]))
+
+    nears = straight if nears is None else nears
+    least, best = math.inf, None
+    for cost, place in sorted((self._costOf(place, eye, his, strokes), place)
+                              for place in self.places):
+      if cost >= least:
+        break  # the way there only adds to it
+      place = place[0], EYE, place[1]
+      cost += _wayCost(nears(place))
+      if cost < least:
+        least, best = cost, place
     if here is not None and self._clear(here[0], here[2]):
-      if self._costOf((here[0], here[2]), here, his, strokes) \
-          <= least + 0.8:
+      cost = self._costOf((here[0], here[2]), here, his, strokes)
+      if cost + _wayCost(nears(here)) <= least + 0.8:
         return here
-    return best[0], EYE, best[1]
+    return best
 
   def onto(self, eye: tuple, ways: tuple) -> tuple:
     """The 'onto' method returns the place, (x, y, z), from which a ball
@@ -92,21 +114,11 @@ class Vantage:
         best, least = place, cost
     return best[0], EYE, best[1]
 
-  def hides(self, eye: tuple, him: tuple) -> bool:
-    """The 'hides' method tells whether one standing at 'him', (x, z), is
-    in the way of the eye at 'eye', (x, y, z): close before it, or
-    between it and the table."""
-    x, z = him[0] - eye[0], him[1] - eye[2]
-    apart = math.hypot(x, z)
-    if apart < 1000.0:
-      return True
-    #  On past him: does the sight come over the table?
-    for k in range(1, 40):
-      far = apart + 90.0 * k
-      if self.geometry.outOf(eye[0] + far * x / apart,
-                             eye[2] + far * z / apart) < 0.0:
-        return True
-    return False
+  def hides(self, eye: tuple, him: tuple, high: float = STANDING) -> bool:
+    """The 'hides' method tells whether one at 'him', (x, z), reaching
+    'high' over the cloth, 'STANDING' or 'SITTING', is in the way of the
+    eye at 'eye', (x, y, z), 'hidden'."""
+    return hidden(self.geometry, eye, him, high)
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   #  PRIVATE METHODS  # # # # # # # # # # # # # # # # # # # # # # # # # # # #
@@ -138,9 +150,12 @@ class Vantage:
     return places
 
   def _clear(self, x: float, z: float) -> bool:
-    """Tells whether 'x', 'z' is clear of the walls, of the other table
-    and of this one."""
+    """Tells whether 'x', 'z' is clear of the walls, of the other table,
+    of the chair and of this table."""
     geometry = self.geometry
+    lap = geometry.chair.at(0.0, 0.0, LAP)
+    if math.dist((x, z), (lap[0], lap[2])) < CHAIR:
+      return False
     left, right, far, near = geometry.walls()
     if not (left + WALL < x < right - WALL
             and far + WALL < z < near - WALL):
@@ -152,12 +167,11 @@ class Vantage:
 
   def _costOf(self, place: tuple, eye: tuple, his: tuple,
               strokes: tuple) -> float:
-    """Returns how ill 'place' would serve, 'seeing's reasons added."""
+    """Returns how ill 'place' would serve, 'seeing's reasons added but for
+    the way there."""
     near = min(math.dist(place, one) for one in his)
     cost = 12.0 * max(AIR - near, 0.0) / 1000.0
     cost += 0.30 * math.dist(place, (eye[0], eye[2])) / 1000.0
-    way = _apart(his[0], (eye[0], eye[2]), place)
-    cost += 4.0 * max(800.0 - way, 0.0) / 800.0
     for ball, aim in strokes:
       cost += self._strokeCost(place, ball, aim) / len(strokes)
     return cost
@@ -172,8 +186,8 @@ class Vantage:
     cost = 0.5 * abs(apart - BEST) / 1000.0
     #  Past his back nothing is seen; dead ahead the stick is a point.
     cost += 5.0 * max(0.15 - facing, 0.0) + 3.0 * max(facing - 0.93, 0.0)
-    hidden = _apart((himX, himZ), place, (ball[0], ball[2]))
-    return cost + 5.0 * max(LINE - hidden, 0.0) / LINE
+    past = _apart((himX, himZ), place, (ball[0], ball[2]))
+    return cost + 5.0 * max(LINE - past, 0.0) / LINE
 
   def _under(self, place: tuple, way: tuple) -> float:
     """Returns how much of the sight from 'place' to a ball on the floor
@@ -186,6 +200,35 @@ class Vantage:
       high = EYE + share * (self.geometry.floor - EYE)
       taken += 1 if self.geometry.outOf(x, z) < 30.0 and high < 60.0 else 0
     return min(0.5 * taken, 1.0)
+
+
+def hidden(geometry: TableGeometry, eye: tuple, him: tuple,
+           high: float) -> bool:
+  """The 'hidden' function tells whether one at 'him' reaching 'high' over
+  the cloth is in the way of the eye at 'eye': close before it, or between
+  it and the table of 'geometry'. An eye above him sees the table over
+  him."""
+  x, z = him[0] - eye[0], him[1] - eye[2]
+  apart = max(math.hypot(x, z), 1e-6)
+  if math.hypot(apart, max(eye[1] - high, 0.0)) < 1000.0:
+    return True
+  top, most = geometry.table.top, math.inf
+  if eye[1] > high:  # just over him the sight comes down so far off
+    most = (apart + DEEP) * (eye[1] - top) / (eye[1] - high)
+  #  On past him: does the sight come over the table?
+  for k in range(1, 40):
+    far = apart + 90.0 * k
+    if far > most:
+      return False
+    if geometry.outOf(eye[0] + far * x / apart,
+                      eye[2] + far * z / apart) < 0.0:
+      return True
+  return False
+
+
+def _wayCost(near: float) -> float:
+  """Returns how ill a way coming so 'near' to him is, mm."""
+  return 4.0 * max(BESIDE - near, 0.0) / BESIDE
 
 
 def _apart(point: tuple, start: tuple, end: tuple) -> float:

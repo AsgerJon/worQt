@@ -31,8 +31,9 @@ from .._table_shapes import (
 #  ('carom.qml', 'pedestalPlace').
 PEDESTAL_PLACE = 950.0
 #  mm: points further than this from the table's own box are told only
-#  about how far they are, which is all that is asked of them.
-_NEAR = 60.0
+#  about how far that box is: more than any limb of his is thick, which is
+#  held against it.
+_NEAR = 130.0
 
 RIGHT, UP, FOOT = (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)
 
@@ -53,7 +54,8 @@ class TableGeometry:
   - the FLOOR at -800;
   - walls, 'walls()': played at three-cushion's table x from -2900 to
     7500, the other table's middle at x = +4600; at keglebillard's x from
-    -7500 to 2900, the other at -4600; z = +-4600 either way.
+    -7500 to 2900, the other at -4600; z = +-4600 either way;
+  - 'chair', the 'ClubChair' by the wall of the table's own side.
 
   Left out: the slots over keglebillard's pockets, the cushions counted
   whole; the boards on the end walls, 50 mm thick; the rounding seen
@@ -61,7 +63,7 @@ class TableGeometry:
   """
 
   __slots__ = ('kind', 'table', 'room', 'prisms', 'floor', 'halfX',
-               'halfZ', 'outerX', 'outerZ', 'otherX')
+               'halfZ', 'outerX', 'outerZ', 'otherX', 'chair')
 
   def __init__(self, kind: str) -> None:
     """The '__init__' method lays the table of 'kind' out; a kind the
@@ -78,6 +80,7 @@ class TableGeometry:
     other = next(name for name in room.kinds() if name != kind)
     self.otherX = room.tableAt(other)[0] - room.tableAt(kind)[0]
     self.prisms = tuple(self._pieces())
+    self.chair = room.chairAt(kind).movedBy(-room.tableAt(kind)[0])
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   #  PUBLIC METHODS   # # # # # # # # # # # # # # # # # # # # # # # # # # # #
@@ -118,6 +121,22 @@ class TableGeometry:
       return table.top - BULLNOSE + math.sqrt(
         max(BULLNOSE * BULLNOSE - past * past, 0.0))
     return self.floor
+
+  def gapOver(self, out: float, high: float) -> float:
+    """The 'gapOver' method returns how far a place 'high' over the cloth
+    and 'out' from the rails' outer edges, 'outOf', is from cloth, cushion
+    and rail, told by their cross-section: nought and less inside."""
+    table, past = self.table, out + BULLNOSE
+    if past > 0.0:  # by the rounded outer edge
+      return math.hypot(past, max(high - table.top + BULLNOSE,
+                                  0.0)) - BULLNOSE
+    if out > -table.rail:
+      return high - table.top
+    inside = -out - table.rail - table.cushion
+    if inside < 0.0:
+      return high - table.nose + (table.top - table.nose) * (
+        inside / table.cushion)
+    return min(high, math.hypot(inside, max(high - table.nose, 0.0)))
 
   def walls(self, ) -> tuple[float, float, float, float]:
     """The 'walls' method returns where the walls are: the least and the

@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import math
 import os
+import time
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
 
 import numpy
 from PySide6.QtCore import QBuffer, QByteArray, QEvent, QIODevice
@@ -29,6 +30,7 @@ from .. import GAMES, Livery, Turn
 from .. import latheMesh
 from .. import ribbonMesh, trenchMesh
 from .._carom_table import isParked
+from .._club_chair import ClubChair
 from .._table_shapes import APRON_DEPTH, APRON_INSET, RAIL_DEPTH
 from .._table_shapes import CUE_BUTT, CUE_FERRULE, CUE_SHAFT, CUE_TIP
 from .._ball_design import TWIST
@@ -148,6 +150,8 @@ class TableView(QQuickWidget, WidgetMixin):
   __sunk_depth__ = 45.0  # mm a ball gone into a pocket sits down in it
   __watch_view__ = 60.0  # degrees taken in while a shot is watched whole
   __watch_pitch__ = 40.0  # degrees down while a shot is watched whole
+  __glide_seconds__ = 0.6  # how long a glide takes, as 'carom.qml' has it
+  __glide_told__: tuple | None = None  # when, its turn and how far off
   __trail_shapes__: dict[str, Prism] | None = None
   __trench_shapes__: dict[str, Prism] | None = None
   __trench_lift__ = 0.8  # mm above the cloth a trench is drawn
@@ -616,11 +620,46 @@ class TableView(QQuickWidget, WidgetMixin):
     degrees from bottom to top."""
     root = self.rootObject()
     if root is not None:
+      self.__glide_told__ = time.monotonic(), turn, float(distance)
       QMetaObject.invokeMethod(root, 'glideCamera',
                                Q_ARG('QVariant', focus),
                                Q_ARG('QVariant', turn),
                                Q_ARG('QVariant', float(distance)),
                                Q_ARG('QVariant', float(view)))
+
+  def tableGlide(self, ) -> Callable[[float], tuple]:
+    """The 'tableGlide' method returns a function of the seconds from now
+    that returns where in the scene the table's camera will be then, (x, y,
+    z): the glide it is in gone on with ('glideCamera'), and what it turns
+    round come to where it is to be. Before the scene is loaded it is at
+    the scene's origin."""
+    state = self.cameraState()
+    if state is None:
+      return lambda seconds: (0.0, 0.0, 0.0)
+    _, turn, distance, _ = state
+    eye, goal = (self.sceneValue(name) for name in ('tableEye', 'aimFrom'))
+    here, ends = ((one.x(), one.y(), one.z()) for one in (eye, goal))
+    first = last = turn.x(), turn.y(), distance
+    told, whole = self.__glide_told__, self.__glide_seconds__
+    focus = tuple(one - off for one, off in zip(here, _offOf(*first)))
+    since = whole if told is None else time.monotonic() - told[0]
+    if since < 0.99 * whole and self.sceneValue('cameraGliding'):
+      last = told[1].x(), told[1].y(), told[2]
+    elif math.dist(focus, ends) < 1.0:
+      return lambda seconds: here
+    else:
+      since = 0.0  # what it turns round goes elsewhere, from now on
+    left = 1.0 - _glided(since / whole)
+
+    def gliding(seconds: float) -> tuple[float, float, float]:
+      """Returns where it is so many seconds on."""
+      share = 1.0 - (1.0 - _glided((since + seconds) / whole)) / left
+      off = _offOf(*(one + share * (other - one)
+                     for one, other in zip(first, last)))
+      return tuple(one + share * (other - one) + more
+                   for one, other, more in zip(focus, ends, off))
+
+    return gliding
 
   def watchWhole(self, ) -> None:
     """The 'watchWhole' method has the camera glide back and up to take
@@ -1215,7 +1254,7 @@ class TableView(QQuickWidget, WidgetMixin):
                 'cueTip': latheMesh(CUE_TIP, 24),
                 'cueFerrule': latheMesh(CUE_FERRULE, 24),
                 'cueShaft': latheMesh(CUE_SHAFT, 24),
-                'cueButt': latheMesh(CUE_BUTT, 24)}
+                'cueButt': latheMesh(CUE_BUTT, 24), **_chairMeshes()}
       self.__view_shapes__ = {k: Prism(v) for k, v in meshes.items()}
       root.setProperty('shapes', self.__view_shapes__)
     if not root.property('roomLight').toString():
@@ -1427,6 +1466,32 @@ class TableView(QQuickWidget, WidgetMixin):
     width, height = self.__room_size__
     return self._kept(self.__room_name__,
                       radianceBytes(roomLight(width, height)))
+
+
+def _glided(share: float) -> float:
+  """Returns how far a glide has come 'share' of its time gone, as the
+  scene eases it: Qt Quick's 'InOutQuad'."""
+  share = min(max(share, 0.0), 1.0)
+  return (2.0 * share * share if share < 0.5
+          else 1.0 - 2.0 * (1.0 - share) ** 2)
+
+
+def _offOf(pitch: float, yaw: float,
+           distance: float) -> tuple[float, float, float]:
+  """Returns where the camera is from what it looks at, turned up by
+  'pitch' and left by 'yaw' degrees, 'distance' off it."""
+  pitch, yaw = math.radians(pitch), math.radians(yaw)
+  flat = distance * math.cos(pitch)
+  return (flat * math.sin(yaw), -distance * math.sin(pitch),
+          flat * math.cos(yaw))
+
+
+def _chairMeshes() -> dict:
+  """Returns the triangles of the chair by each game's table, its wood and
+  its leather, as 'ClubChair.meshes' names them after the game's name: the
+  same twice, for each chair drawn is to have shapes of its own."""
+  return {game + name[0].upper() + name[1:]: mesh
+          for name, mesh in ClubChair.meshes().items() for game in GAMES}
 
 
 def _keyOf(letter: str) -> int:

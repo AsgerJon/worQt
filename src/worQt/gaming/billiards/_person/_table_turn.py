@@ -1,8 +1,7 @@
 """
 TableTurn is the computer opponent's turn at the table, every joint of him
 at any moment: by geometry alone, no search and no state kept from one
-frame to the next. The interface is told at the head of the shared
-'posture_check.py'.
+frame to the next.
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen
@@ -12,41 +11,50 @@ import math
 
 from ._arm_posture import ArmPosture
 from ._attention import Attention
-from ._body_plan import ANKLE_UP, BodyPlan
-from ._footwork import Footwork
+from ._body_plan import BodyPlan
+from ._carryover import SETTLED, Carryover
+from ._facing import faceOf
 from ._posture import HIP, STICK_LONG, Posture
 from ._shot_decision import ShotDecision
-from ._standing_figure import StandingFigure
+from ._standing_figure import HANDED
 from ._stroke_posture import StrokePosture
 from ._stroke_rhythm import ADDRESSED, NEAR, StrokeRhythm
 from ._table_room import pushedOut
 from ._vectors import (UP, cross, dot, eased, less, lengthOf, mixed, plus,
-                     softened, swung, unit)
-from ._walk_route import STROLLING, WalkRoute
+                       softened, swung, unit, yawOf)
+from ._walk_route import PACE, STROLLING, WalkRoute
+from ._whereabouts import NOTICED, STEPPED, Whereabouts
 
 #  s and mm, ALL CHOICES.
 BEND = 0.86  # from upright to down on the stick
 RISE = 1.0  # and up again
 LEAD = 0.30  # the stick is on its way this long before he bends
 ROUND = 190.0  # the fist goes this far round his side
-NOTICED = 0.06  # from the decision to his first move
 OVERLAP = 0.46  # he begins to bend this long before the last foot is down
+#  And the other hand before him, that far, if it has to go over to that
+#  side of him by more than so many mm.
+AROUND, ACROSS = 150.0, 300.0
 HOP = 62.0  # mm the stick is lifted at once as he gets up
 HELD = 0.75  # he stays down this long after the strike, the balls allowing
-STRAIGHTER = 0.9  # how far the wrist straightens as the stick swings by
 SOONEST = 0.24  # and this long at the least
+STRAIGHTER = 0.9  # how far the wrist straightens as the stick swings by
+#  The wrist goes the longer way round the stick, by so many radians at the
+#  most, to go by below it.
+BELOW = 1.0
 WATCHED = 2.6  # after the strike he steps back
-MELTED = 0.62  # one walk goes over into another in this time
-SETTLED = 0.7  # the last turn's posture into this one's
 STROLL = 0.35  # before he goes to where he expects to stand
 UPRIGHT = 230.0  # from the rails, upright beside them
 WAITING = 330.0  # from the rails, where he thinks
 AWAY = 690.0  # from the rails, where he ends
 EYE_ROOM = 900.0  # he keeps from the player's eye
+BEHIND = 900.0  # behind the ball he plays he stands, about
 CHALK = (0.55, 1.75)  # after coming to a stand he chalks, from and to
-HANDING = (0.90, 1.25)  # s the stick takes from hand to hand, as there is
+HANDING = (1.05, HANDED)  # s the stick takes from hand to hand, as there is
 LIFTING = 0.42  # and before that up by the butt, over the rail
-FACED = 80.0  # degrees the face turns from the chest at most
+FROM_CHAIR = 1500.0  # mm/s he walks at from his chair, nobody kept waiting
+STEPPING = 0.30  # he takes his first step so long before he is up from it
+STRAIGHTENED = 0.35  # a stroke called off, he has turned back up by then
+STAYED = 0.25  # and the stick has come to a stand in about this
 
 
 class TableTurn:
@@ -57,13 +65,17 @@ class TableTurn:
   up, watches, and steps back.
 
   Everything is a function of the moment and of what was told: 'decided',
-  'struck' and 'situation'. The times:
+  'struck', 'drops', the 'situation' and the 'carryover', what he was at
+  before: he goes on from there, and gets up from his chair first if he
+  sits in it. The times:
 
-  - 'strolls', the walk before the decision, 'walks' the one after it,
-    'leaves' the one at the end, each a 'WalkRoute'; one goes over into
-    the next, so there is no jump when the decision comes in mid-stride;
+  - 'at', his 'Whereabouts': the walk before the decision, the one after
+    it and the one at the end, one going over into the next, so there is
+    no jump when the decision comes in mid-stride; 'free', from when he
+    may walk at all;
   - 'bends', when he begins to go down; 'strike'; 'rises', when he begins
-    to get up, sooner if a ball comes back at his hand.
+    to get up, sooner if a ball comes back at his hand; 'dropped', when
+    the stroke was called off.
 
   'handed' is 'right', or 'left' for a stroke the right hand does not
   reach and the left does: then the stick goes over into his left hand as
@@ -71,38 +83,36 @@ class TableTurn:
   and as he has stepped back it goes over to the right again.
   """
 
-  def __init__(self, situation: object) -> None:
-    """The '__init__' method takes the turn as it begins."""
+  def __init__(self, situation: object, carryover: Carryover = None,
+               aside: bool = False) -> None:
+    """The '__init__' method takes the turn as it begins, and what he was
+    at before, to go on from; without it he stands as the situation has
+    it. 'aside' has him think beside the table, out of the way of the
+    player, who still aims his own shot at it."""
     self.situation, self.geometry = situation, situation.geometry
-    self.floor = situation.geometry.floor
-    self.begun = (None if situation.before is None
-                  else Posture.ofJoints(situation.before))
-    self.figure = StandingFigure(self.geometry)
+    self.carryover, self.aside = carryover, True if aside else False
     self.address, self.rhythm, self.shown = None, None, None
     self.told = self.strike = self.bends = self.rises = math.inf
-    self.hands = self.returns = math.inf
+    self.hands = self.returns = self.dropped = math.inf
     self.handing = HANDING[1]
+    self.lifted = 0.0  # how far off the floor the stick was as he was told
     #  s from upright to down on the stick, and up again, this time.
     self.bend, self.rise = BEND, RISE
     self.away, self.settled = math.inf, (0.0, (0.0, 0.0))
-    place, yaw, feet = self._stood()
     names = [situation.cueName] + [name for name in situation.balls
                                    if name != situation.cueName]
     self.balls = Attention(tuple(situation.balls[name] for name in names))
-    self.footwork = Footwork(self.geometry, feet)
-    there, facing = self._expected(place)
-    begins = STROLL if self.begun is None else SETTLED
-    if math.dist(place, there) < 420.0:
-      there, facing = place, yaw
-    self.routes = [(-math.inf, WalkRoute(
-      self.geometry, place, yaw, there, facing, begins, True,
-      STROLLING))]
-    walk = self.routes[0][1]
-    if walk.long > 1.0:
-      self.footwork.walked(begins, walk.ends, self._feetOf(there, facing),
-                           self._whereAt, 'left')
-    self.chalks = max(self.footwork.swings[-1][2]
-                      if self.footwork.swings else 0.0, begins)
+    self.pace, self.free = PACE, 0.0  # his walk, and when he may
+    if carryover is None:
+      x, z, yaw = situation.stand
+      self.at = Whereabouts(self.geometry, (x, z), math.radians(yaw), 0.0)
+      begins, pace = STROLL, STROLLING
+    else:
+      self.at, self.free = carryover.whereabouts(), carryover.begins
+      begins, pace = self._setsOff()
+    self._strolls(max(begins, self.free), pace)
+    if carryover is not None:
+      self.at.evened(0.0, carryover.high)
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   #  PUBLIC METHODS   # # # # # # # # # # # # # # # # # # # # # # # # # # # #
@@ -118,46 +128,44 @@ class TableTurn:
     """The 'plan' method returns the person."""
     return BodyPlan()
 
-  def decided(self, seconds: float, decision: object) -> float:
+  def decided(self, seconds: float, decision: object,
+              soonest: float = -math.inf) -> float:
     """The 'decided' method takes the stroke and returns the moment the
-    tip will meet the ball."""
+    tip will meet the ball, not before 'soonest': the balls rolling on
+    till then he stands by the ball before he bends."""
     situation = self.situation
     others = tuple(place for name, place in situation.balls.items()
                    if name != situation.cueName)
     address = StrokePosture.easiest(decision, self.geometry, others,
                                     situation.pins)
-    self.told = seconds
+    self.lifted, self.told = self.carryingAt(seconds), seconds
+    high = self.at.highAt(seconds)
     place, way = address.standing()
     place = self._outTo(place, UPRIGHT)
-    begins = seconds + NOTICED
-    here = self._coasted(seconds)
-    yaw = self._yawAt(seconds)
-    walk = WalkRoute(self.geometry, here, yaw, place, _yawOf(way), begins,
-                     True)
-    if walk.long > 1.0:  # walking the other way he must stop first
-      begins += self._stopping(seconds, walk)
-      walk = WalkRoute(self.geometry, here, yaw, place, _yawOf(way), begins,
-                       True)
-    self.routes.append((seconds, walk))
-    feet = address.stands()
+    begins = max(seconds + NOTICED, self.free)
+    #  Walking the other way he must stop first.
+    walk = self.at.walks(seconds, place, yawOf(way), begins, True, self.pace)
     hold = 'left' if address.frame.mirrored else 'right'
     #  The feet think again at once, also while he comes to a stop.
-    down = self.footwork.walked(
-      seconds + NOTICED, max(walk.ends + 0.1, begins + 0.72), feet,
-      self._whereAt,
-      'left' if hold == 'right' else 'right')
+    down = self.at.steps(
+      seconds, begins, max(walk.ends + 0.1, walk.begins + STEPPED),
+      address.stands(), 'left' if hold == 'right' else 'right')
+    self.at.evened(seconds, high)
     #  By the rail he waits for the foot: a knee in the air bends into it.
     room = self.geometry.outOf(*address.hips())
     overlap = OVERLAP - 0.14 * softened((220.0 - room) / 90.0)
-    self.bends = max(max(down, walk.ends - 0.1) - overlap, begins)
+    self.bends = max(max(down, walk.ends - 0.1) - overlap, walk.begins)
     if address.frame.mirrored:  # the other hand has the stick before then
-      self.hands = seconds + 0.6 * LIFTING
+      self.hands = begins - NOTICED + 0.6 * LIFTING
       self.handing = min(max(self.bends - self.hands - 0.18, HANDING[0]),
                          HANDING[1])
       self.bends = max(self.bends, self.hands + self.handing + 0.18)
+    elif self.carryover is not None:  # it is back in his right hand first
+      self.bends = max(self.bends, self.carryover.handedBack() + LEAD)
     more = (0.12 * address.strained + 0.20 * address.raised
             + (0.20 if address.laid > 0.0 else 0.0))
     self.bend, self.rise = BEND + more, RISE + more
+    self.bends = max(self.bends, soonest - self.bend - ADDRESSED)
     self.strike = self.bends + self.bend + ADDRESSED
     self.rises = self.strike + HELD
     self.rhythm = StrokeRhythm(decision.backswing, address.follow)
@@ -176,18 +184,32 @@ class TableTurn:
     place = self._outTo(self.address.standing()[0], UPRIGHT)
     self.away = max(self.strike + WATCHED, self.rises + self.rise + 0.2)
     there = self._awayFrom(place)
-    facing = _yawOf(unit((-there[0], 0.0, -0.4 * there[1])))
-    walk = WalkRoute(self.geometry, place, self._yawAt(self.away), there,
-                     facing, self.away, False, STROLLING)
-    self.routes.append((self.away, walk))
-    self.footwork.walked(self.away, max(walk.ends, self.away + 0.8),
-                         self._feetOf(there, facing), self._whereAt, 'left')
+    facing = yawOf(unit((-there[0], 0.0, -0.4 * there[1])))
+    walk = self.at.walks(self.away, there, facing, self.away, False,
+                         STROLLING)
+    self.at.footwork.walked(self.away, max(walk.ends, self.away + 0.8),
+                            self.at.feetOf(there, facing), self.at.standsAt,
+                            'left')
     self.returns = self.away + 1.15
+
+  def drops(self, seconds: float) -> None:
+    """The 'drops' method calls his stroke off: he strikes no more, and
+    down on the stick or on his way there he gets up again. Told none, or
+    the ball struck, there is nothing to drop."""
+    if self.told == math.inf or self.shown is not None:
+      return
+    self.dropped, self.strike = seconds, math.inf
 
   def phaseAt(self, seconds: float) -> str:
     """The 'phaseAt' method returns the word for what he does."""
+    if self.carryover is not None and seconds < self.carryover.begins:
+      return self.carryover.stance.phaseAt(self.carryover.since + seconds)
+    if self.at.course.shareAt(seconds) > 0.0:
+      return 'getting up'
     if seconds < self.told:
       return 'thinking'
+    if seconds >= self.dropped:
+      return 'rising' if self._downAt(seconds)[0] > 0.0 else 'watching'
     if seconds < self.bends:
       return 'walking'
     if seconds < self.bends + self.bend:
@@ -201,15 +223,99 @@ class TableTurn:
   def jointsAt(self, seconds: float) -> dict:
     """The 'jointsAt' method returns every joint of him, in the scene's
     mm, by name."""
-    posture = self._upright(seconds)
-    down, ready = self._downAt(seconds)
-    if ready > 0.0:
-      posture = self._bent(posture, down, ready, seconds)
-    if self.begun is not None and seconds < SETTLED:
-      posture = self._goneOn(posture, softened(seconds / SETTLED))
+    posture = self.leantAt(self.at.postureAt(
+      seconds, self.carryingAt(seconds), self.grippingAt(seconds),
+      self.chalkingAt(seconds), self.handingAt(seconds)), seconds)
     joints = posture.joints(self.geometry)
-    self._look(joints, posture, down, seconds)
+    self._look(joints, posture, seconds)
     return joints
+
+  def leantAt(self, upright: Posture, seconds: float) -> Posture:
+    """The 'leantAt' method returns him as far down on the stick as he is,
+    'upright' if he is up."""
+    if self.carryover is not None:
+      upright = self.carryover.leant(upright, seconds)
+    down, ready = self._downAt(seconds)
+    if ready <= 0.0:
+      return upright
+    return self._bent(upright, down, ready, seconds)
+
+  def carryingAt(self, seconds: float) -> float:
+    """The 'carryingAt' method returns how far the stick is off the floor,
+    nought to one: while he walks, and from the decision on until he stands
+    back at the end."""
+    walking = softened((self.at.speedAt(seconds) - 60.0) / 500.0)
+    if seconds < self.told:
+      if self.carryover is None:
+        return walking
+      return self.carryover.carrying(walking, seconds)
+    begins = max(self.told, self.free)
+    held = self.lifted
+    held += (1.0 - held) * softened((seconds - begins) / 0.4)
+    if self.away < math.inf:
+      held *= 1.0 - softened((seconds - self.away - 0.9) / 0.6)
+    return max(walking, held) if seconds > self.strike else held
+
+  def grippingAt(self, seconds: float) -> float:
+    """The 'grippingAt' method returns how far he has the stick up by the
+    butt, nought to one: from a little before he goes down on it until he
+    steps back."""
+    held = self._grippedAt(seconds)
+    if self.carryover is None:
+      return held
+    return self.carryover.gripping(held, seconds)
+
+  def handingAt(self, seconds: float) -> float:
+    """The 'handingAt' method returns how far the stick is gone over into
+    the left hand, nought to one: for a stroke of the left hand, from the
+    decision on, and back again as he has stepped back."""
+    over = 0.0
+    if self.handed == 'left' and seconds > self.hands:
+      over = softened((seconds - self.hands) / self.handing)
+      if self.returns < math.inf:
+        over *= 1.0 - softened((seconds - self.returns) / HANDING[1])
+    if self.carryover is None:
+      return over
+    return self.carryover.handing(over, seconds)
+
+  def chalkingAt(self, seconds: float) -> float:
+    """The 'chalkingAt' method returns how far he is at chalking, nought to
+    one: the hand goes up, turns the chalk, and down again; a decision ends
+    it."""
+    since = seconds - self.chalks - CHALK[0]
+    share = softened(since / 0.5) * softened((CHALK[1] + 0.5 - since) / 0.5)
+    share *= 1.0 - softened((seconds - self.told) / 0.4)
+    if self.carryover is None:
+      return share
+    return self.carryover.chalking(share, seconds)
+
+  def uprightFrom(self, seconds: float) -> float:
+    """The 'uprightFrom' method returns when he is up from his stroke and
+    free to do something else, asked at 'seconds'; asked while he is still
+    at it, it raises."""
+    first = 0.0 if self.carryover is None else self.carryover.up
+    if self.dropped < math.inf:
+      down, _ = self._goneDown(self.dropped)
+      return max(seconds, first, self.dropped + down * self.rise)
+    if self.told < math.inf:
+      if self.shown is None:
+        raise RuntimeError('he is at his stroke: it is struck, or it is '
+                           'dropped, before he does anything else')
+      return max(seconds, first, self.rises + self.rise)
+    return max(seconds, first)
+
+  def struckIn(self, seconds: float, ball: tuple, aim: tuple) -> float:
+    """The 'struckIn' method returns in how many seconds, some tenths off,
+    the tip would meet the ball, were he told at 'seconds' to strike the
+    one at 'ball' along 'aim': getting up from his chair, his walk round
+    the table, bending and feathering."""
+    there = self._outTo((ball[0] - BEHIND * aim[0],
+                         ball[2] - BEHIND * aim[2]), UPRIGHT)
+    walk = WalkRoute(self.geometry, self.at.coastedAt(seconds),
+                     self.at.yawAt(seconds), there, yawOf(aim),
+                     max(seconds + NOTICED, self.free), True, self.pace)
+    bends = max(walk.ends - 0.5 * OVERLAP, walk.begins)
+    return bends + BEND + ADDRESSED - seconds
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   #  PRIVATE METHODS  # # # # # # # # # # # # # # # # # # # # # # # # # # # #
@@ -218,26 +324,36 @@ class TableTurn:
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   #  Where he stands  # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 
-  def _stood(self, ) -> tuple:
-    """Returns where he stands as the turn begins, the way he faces and
-    his feet: as last drawn, or as the situation has it."""
-    if self.begun is None:
-      x, z, yaw = self.situation.stand
-      yaw = math.radians(yaw)
-      return (x, z), yaw, self._feetOf((x, z), yaw)
-    feet = self.begun.feet
-    right = self.begun.hipway
-    middle = mixed(feet['left'][0], feet['right'][0], 0.5)
-    return (middle[0], middle[2]), _yawOf((right[2], 0.0, -right[0])), feet
+  def _setsOff(self, ) -> tuple[float, float]:
+    """Has him leave what he was at before, and returns when he goes, if he
+    is up by then, and how fast: at once and briskly from his chair, at a
+    walk if he is on his way to it, turning about in it; from the stroke
+    before he takes his time."""
+    if self.at.course.shareAt(0.0) > 0.0:
+      up = self.at.course.rises(0.0)
+      self.free = max(self.free, up - STEPPING)
+      self.pace = FROM_CHAIR
+    if isinstance(self.carryover.stance, TableTurn):
+      return SETTLED, STROLLING
+    return NOTICED, self.pace
 
-  def _feetOf(self, place: tuple, yaw: float) -> dict:
-    """Returns the feet of one standing at ease at 'place'."""
-    out, ahead = {}, _wayOf(yaw)
-    for side, sign, turn in (('left', -1.0, 0.16), ('right', 1.0, -0.16)):
-      across = 104.0 * sign
-      out[side] = ((place[0] - across * ahead[2], self.floor + ANKLE_UP,
-                    place[1] + across * ahead[0]), _wayOf(yaw + turn), 0.0)
-    return out
+  def _strolls(self, begins: float, pace: float) -> None:
+    """Has him go to where he expects to play from, or stay where he is if
+    that is near."""
+    at = self.at
+    place, yaw = at.coastedAt(0.0), at.yawAt(0.0)
+    there, facing = self._expected(place)
+    if math.dist(place, there) < 420.0:
+      there, facing = place, yaw
+    moves = at.speedAt(0.0) > 1.0  # stopping too he takes his steps
+    walk = at.walks(0.0, there, facing, begins, True, pace)
+    if self.carryover is not None:
+      self.carryover.walks = walk.begins
+    if moves or walk.long > 1.0:
+      at.steps(0.0, begins, max(walk.ends, walk.begins + STEPPED),
+               at.feetOf(there, facing), 'left')
+    swings = at.footwork.swings
+    self.chalks = max(swings[-1][2] if swings else 0.0, begins)
 
   def _expected(self, place: tuple) -> tuple:
     """Returns where he goes to think, (x, z), and the way he faces
@@ -245,6 +361,10 @@ class TableTurn:
     one he is nearer to, a step out from the rail."""
     situation = self.situation
     ball = situation.balls[situation.cueName]
+    if self.aside:  # by the long rail he comes to first, beside his ball
+      x = math.copysign(self.geometry.outerX + WAITING,
+                        self.geometry.chair.x)
+      return (x, ball[2]), yawOf((ball[0] - x, 0.0, 0.0))
     others = tuple(where for name, where in situation.balls.items()
                    if name != situation.cueName)
     found = []
@@ -255,14 +375,15 @@ class TableTurn:
       there = StrokePosture.easiest(guess, self.geometry, others,
                                     situation.pins).standing()[0]
       there = self._outTo(there, WAITING)
-      room = math.hypot(there[0] - situation.watcher[0],
-                        there[1] - situation.watcher[2])
+      eye = situation.watcher
+      room = (math.inf if eye is None
+              else math.hypot(there[0] - eye[0], there[1] - eye[2]))
       walk = WalkRoute(self.geometry, place, 0.0, there, 0.0, 0.0, True)
       found.append((walk.long + (1e5 if room < EYE_ROOM else 0.0), there))
     if not found or min(found)[0] >= 1e5:
       return place, 0.0
     there = min(found)[1]
-    return there, _yawOf((ball[0] - there[0], 0.0, ball[2] - there[1]))
+    return there, yawOf((ball[0] - there[0], 0.0, ball[2] - there[1]))
 
   def _outTo(self, place: tuple, least: float) -> tuple:
     """Returns 'place' moved straight out over the nearest rail until it
@@ -292,129 +413,46 @@ class TableTurn:
     return there[0] + sign * gone * along[0], \
         there[1] + sign * gone * along[1]
 
-  def _coasted(self, seconds: float) -> tuple:
-    """Returns where he would come to a stand if he stopped now."""
-    one = self._placeAt(seconds)
-    last = self._placeAt(seconds - 0.02)
-    share = 0.5 * MELTED / 0.02
-    return (one[0] + share * (one[0] - last[0]),
-            one[1] + share * (one[1] - last[1]))
-
-  def _stopping(self, seconds: float, walk: WalkRoute) -> float:
-    """Returns how long he takes to stop before he can go the way of
-    'walk', nought where he goes on as he went."""
-    one, last = self._placeAt(seconds), self._placeAt(seconds - 0.02)
-    wentX, wentZ = (one[0] - last[0]) / 0.02, (one[1] - last[1]) / 0.02
-    start = walk.placeAt(walk.begins)
-    on = walk.placeAt(walk.begins + 0.35)
-    wayX, wayZ = on[0] - start[0], on[1] - start[1]
-    against = -(wentX * wayX + wentZ * wayZ) / max(math.hypot(wayX, wayZ),
-                                                   1.0)
-    return 0.34 * min(max(against, 0.0) / 1400.0, 1.0)
-
-  def _placeAt(self, seconds: float) -> tuple[float, float]:
-    """Returns where he stands, (x, z), one walk going over into the
-    next."""
-    x, z = self.routes[0][1].placeAt(seconds)
-    for told, route in self.routes[1:]:
-      if seconds < told:
-        break
-      share = eased((seconds - told) / MELTED)
-      other = route.placeAt(seconds)
-      x, z = x + share * (other[0] - x), z + share * (other[1] - z)
-    return x, z
-
-  def _yawAt(self, seconds: float) -> float:
-    """Returns the way he faces, in radians, never jumping."""
-    yaw = self.routes[0][1].yawAt(seconds)
-    for told, route in self.routes[1:]:
-      if seconds < told:
-        break
-      share = eased((seconds - told) / MELTED)
-      yaw += share * (route.yawAt(seconds) - yaw)
-    return yaw
-
-  def _speedAt(self, seconds: float) -> float:
-    """Returns how fast he walks."""
-    one, other = self._placeAt(seconds - 0.03), self._placeAt(seconds + 0.03)
-    return math.dist(one, other) / 0.06
-
-  def _whereAt(self, seconds: float) -> tuple:
-    """Returns his place, the way he faces and his speed."""
-    return (self._placeAt(seconds), _wayOf(self._yawAt(seconds)),
-            self._speedAt(seconds))
-
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   #  How he stands  # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 
-  def _upright(self, seconds: float) -> Posture:
-    """Returns him upright at that moment."""
-    place, facing, speed = self._whereAt(seconds)
-    #  The hips rise and fall more evenly than the steps would have them.
-    high = sum(share * self._highAt(seconds + off)
-               for off, share in ((-0.10, 0.12), (-0.05, 0.22), (0.0, 0.32),
-                                  (0.05, 0.22), (0.10, 0.12)))
-    return self.figure.posture(
-      place, facing, speed, self.footwork.gaitAt(seconds),
-      self.footwork.feetAt(seconds), high, seconds,
-      self._carryingAt(seconds, speed), self._grippingAt(seconds),
-      self._chalkingAt(seconds), self._handingAt(seconds))
-
-  def _highAt(self, seconds: float) -> float:
-    """Returns how high the hips would be at that one moment."""
-    return self.figure.heightAt(*self._whereAt(seconds),
-                                self.footwork.gaitAt(seconds),
-                                self.footwork.feetAt(seconds))
-
-  def _carryingAt(self, seconds: float, speed: float) -> float:
-    """Returns how far the stick is off the floor, nought to one: while he
-    walks, and from the decision on until he stands back at the end."""
-    walking = softened((speed - 60.0) / 500.0)
-    if seconds < self.told:
-      return walking
-    held = softened((self._speedAt(self.told) - 60.0) / 500.0)
-    held += (1.0 - held) * softened((seconds - self.told) / 0.4)
-    if self.away < math.inf:
-      held *= 1.0 - softened((seconds - self.away - 0.9) / 0.6)
-    return max(walking, held) if seconds > self.strike else held
-
-  def _grippingAt(self, seconds: float) -> float:
-    """Returns how far he has the stick up by the butt, nought to one: from
-    a little before he goes down on it until he steps back."""
+  def _grippedAt(self, seconds: float) -> float:
+    """Returns the same for the stroke of this turn alone."""
     if self.bends == math.inf:
       return 0.0
+    if seconds > self.dropped:
+      up = self.uprightFrom(self.dropped) - 0.3
+      since = seconds - max(up, self.dropped)
+      return self._grippedAt(self.dropped) * (
+        1.0 - softened(since / 0.6))
     begins = max(self.told, self.bends - 0.80)
     span = min(max(self.bends - 0.10 - begins, 0.25), 0.45)
     if self.handed == 'left':  # and all the while it goes from hand to hand
-      begins, span = self.told + 0.02, LIFTING
+      begins, span = max(self.told, self.free) + 0.02, LIFTING
     held = softened((seconds - begins) / span)
     if self.away < math.inf:
       held *= 1.0 - softened((seconds - self.away - 0.25) / 0.6)
     return held
-
-  def _chalkingAt(self, seconds: float) -> float:
-    """Returns how far he is at chalking, nought to one: the hand goes up,
-    turns the chalk, and down again; a decision ends it."""
-    since = seconds - self.chalks - CHALK[0]
-    share = softened(since / 0.5) * softened((CHALK[1] + 0.5 - since) / 0.5)
-    return share * (1.0 - softened((seconds - self.told) / 0.4))
-
-  def _handingAt(self, seconds: float) -> float:
-    """Returns how far the stick is gone over into the left hand, nought to
-    one: for a stroke of the left hand, from the decision on, and back
-    again as he has stepped back."""
-    if self.handed == 'right' or seconds <= self.hands:
-      return 0.0
-    over = softened((seconds - self.hands) / self.handing)
-    if self.returns < math.inf:
-      over *= 1.0 - softened((seconds - self.returns) / HANDING[1])
-    return over
 
   def _downAt(self, seconds: float) -> tuple[float, float]:
     """Returns how far down on the stick he is, nought to one, in even
     time, the parts of him ease it each in its own way; and how far the
     stick is, which is on its way before he bends and behind him as he
     gets up."""
+    if seconds <= self.dropped:
+      return self._goneDown(seconds)
+    #  Called off, he turns back up from wherever he is.
+    since = seconds - self.dropped
+    down, ready = self._goneDown(self.dropped)
+    on, share = self._goneDown(seconds), eased(since / STRAIGHTENED)
+    if not ready:
+      return 0.0, 0.0
+    return (max(on[0] + share * (down - since / self.rise - on[0]), 0.0),
+            max(on[1] + share * (ready - since / (self.rise + LEAD)
+                                 - on[1]), 0.0))
+
+  def _goneDown(self, seconds: float) -> tuple[float, float]:
+    """Returns the same, no stroke called off."""
     if seconds <= self.bends - LEAD:
       return 0.0, 0.0
     if seconds <= self.rises:
@@ -425,11 +463,21 @@ class TableTurn:
     return (max(1.0 - since / self.rise, 0.0),
             max(1.0 - since / (self.rise + LEAD), 0.0))
 
+  def _beatAt(self, seconds: float) -> float:
+    """Returns where in his feathering and his stroke he is, s from the
+    strike; a stroke called off, the stick comes to a stand before that."""
+    due = self.bends + self.bend + ADDRESSED
+    if seconds <= self.dropped:
+      return seconds - due
+    stays = max(min(STAYED, 0.5 * (due - self.dropped)), 0.001)
+    return self.dropped - due + stays * (
+      1.0 - math.exp((self.dropped - seconds) / stays))
+
   def _bent(self, upright: Posture, down: float, ready: float,
             seconds: float) -> Posture:
     """Returns him 'down' of the way from 'upright' to the address, the
     stick 'ready' of its own."""
-    drawn = (self.rhythm.drawnAt(seconds - self.strike)
+    drawn = (self.rhythm.drawnAt(self._beatAt(seconds))
              if seconds > self.bends + self.bend else NEAR)
     address = self.address.posture(drawn)
     if down >= 1.0:
@@ -451,10 +499,11 @@ class TableTurn:
       posture.feet = self.address.stoodOn(upright.feet, down, plus(
         posture.pelvis, posture.hipway, HIP if hold == 'right' else -HIP))
     #  Getting up he has stick and hand off the cloth at once.
-    hop = HOP * placed * softened((seconds - self.rises) / 0.24)
+    since = seconds - min(self.rises, self.dropped)
+    hop = HOP * placed * softened(since / 0.24)
     held = self._swungStick(posture, upright, ways, ready, placed, hop)
     arm = posture.arms[hold]
-    arm.hand = plus(held, UP, placed * self.address.pinched)
+    arm.hand = plus(held, self.address.offStick(), placed)
     self._acrossStick(
       arm, posture.butt, (upright.arms[hold].point, upright.butt),
       (ways.arms[hold].point, ways.butt), shares[hold],
@@ -467,7 +516,13 @@ class TableTurn:
     high = start[1] + eased(down / 0.46) * (top - start[1])
     high += eased((down - 0.44) / 0.56) * (end[1] - top)
     hand = posture.arms[bridging]
-    hand.hand = (hand.hand[0], high + hop, hand.hand[2])
+    #  Far over to his other side it goes round before him, not through him.
+    right = posture.hipway if hold == 'right' else less(
+      (0.0, 0.0, 0.0), posture.hipway)
+    round_ = softened((dot(less(end, start), right) - ACROSS) / ACROSS)
+    round_ *= 4.0 * reached * (1.0 - reached) * AROUND
+    hand.hand = (hand.hand[0] + round_ * posture.hipway[2], high + hop,
+                 hand.hand[2] - round_ * posture.hipway[0])
     return posture
 
   @staticmethod
@@ -487,6 +542,11 @@ class TableTurn:
     ends = [math.atan2(dot(point, cross(stick, axis)), dot(point, axis))
             for point, stick in (first, last)]
     turn = (ends[1] - ends[0] + math.pi) % (2.0 * math.pi) - math.pi
+    #  The wrist goes round it by below, where the elbow is, not over it.
+    middle, half = swung(first[1], last[1], 0.5), ends[0] + 0.5 * turn
+    high = axis[1] * math.cos(half) + cross(middle, axis)[1] * math.sin(half)
+    if abs(turn) - BELOW * high > math.pi:
+      turn -= math.copysign(2.0 * math.pi, turn)
     angle = ends[0] + share * turn
     straight = math.atan2(dot(reach, cross(way, axis)), dot(reach, axis))
     turn = (straight - angle + math.pi) % (2.0 * math.pi) - math.pi
@@ -501,7 +561,7 @@ class TableTurn:
     yaw, about = self.settled
     if seconds >= self.strike:
       return address
-    angle, there = self._yawAt(seconds) - yaw, self._placeAt(seconds)
+    angle, there = self.at.yawAt(seconds) - yaw, self.at.placeAt(seconds)
     if abs(angle) < 1e-5 and math.dist(there, about) < 1e-3:
       return address
     return address.turned(angle, about, there)
@@ -514,7 +574,7 @@ class TableTurn:
     and the stick swings level, later and slower one that is to be
     raised."""
     first = upright.arms[self.handed].hand
-    last = plus(ways.arms[self.handed].hand, UP, -self.address.pinched)
+    last = plus(ways.arms[self.handed].hand, self.address.offStick(), -1.0)
     start = lengthOf(less(first, upright.tip))
     gone = start + eased(ready / 0.6) * (self.address.grip - start)
     steep = self.address.raised
@@ -536,9 +596,8 @@ class TableTurn:
                air: float) -> tuple:
     """Returns where the fist, 'gone' from the tip of a stick along 'way',
     is to be so that no part of the stick is in cloth or wood, but 'air'
-    from it: lifted a
-    little over them or, where the butt would hang in the rail, moved out
-    from it."""
+    from it: lifted a little over them or, where the butt would hang in
+    the rail, moved out from it."""
     geometry, top, lifted = self.geometry, self.geometry.table.top, 0.0
     for k in range(38):
       along = min(8.0 + 39.0 * k, STICK_LONG)
@@ -559,50 +618,24 @@ class TableTurn:
     offX, offZ = pushedOut(geometry, butt[0], butt[2], 55.0)
     return held[0] + share * offX, held[1] + lifted, held[2] + share * offZ
 
-  def _goneOn(self, posture: Posture, share: float) -> Posture:
-    """Returns the posture going on from the one last drawn."""
-    first = self.begun
-    start = lengthOf(less(first.arms['right'].hand, first.tip))
-    end = lengthOf(less(posture.arms['right'].hand, posture.tip))
-    out = first.blended(posture, share, share,
-                        {'left': share, 'right': share},
-                        (posture.tip, posture.butt))
-    out.butt = swung(first.butt, posture.butt, share)
-    off = mixed(less(first.arms['right'].hand,
-                     plus(first.tip, first.butt, start)),
-                less(posture.arms['right'].hand,
-                     plus(posture.tip, posture.butt, end)), share)
-    out.tip = plus(less(out.arms['right'].hand, off), out.butt,
-                   -(start + share * (end - start)))
-    return out
-
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   #  What he looks at   # # # # # # # # # # # # # # # # # # # # # # # # # # #
 
-  def _look(self, joints: dict, posture: Posture, down: float,
-            seconds: float) -> None:
+  def _look(self, joints: dict, posture: Posture, seconds: float) -> None:
     """Turns the face: to the balls, down the stick at the address, after
     the cue ball when it is gone, as far as a neck turns."""
-    head = joints['head']
-    if self.begun is not None and seconds <= 0.0:
-      return
-    point = self._pointAt(seconds)
-    face = unit(less(point, head))
+    head, down = joints['head'], self._downAt(seconds)[0]
+    face = unit(less(self._pointAt(seconds), head))
     if down > 0.0:
       aimed = eased(min(down / 0.8, 1.0))
       if seconds > self.strike:
         aimed = 1.0 - softened((seconds - self.strike - 0.12) / 0.5)
       face = swung(face, self.address.posture(0.0).face, aimed) \
           if aimed < 1.0 else posture.face
-    up = unit(less(joints['neck'], joints['chest']))
-    right = less(joints['rightShoulder'], joints['leftShoulder'])
-    ahead = cross(up, unit(plus(right, up, -dot(right, up))))
     if down < 1.0 or seconds > self.strike:
-      angle = math.degrees(math.acos(min(max(dot(face, ahead), -1.0), 1.0)))
-      if angle > FACED:
-        face = swung(ahead, face, FACED / angle)
-    if self.begun is not None and seconds < SETTLED:
-      face = swung(self.begun.face, face, softened(seconds / SETTLED))
+      face = faceOf(joints, face)
+    if self.carryover is not None:
+      face = self.carryover.faced(face, seconds)
     joints['eyes'] = plus(head, face, 95.0)
 
   def _pointAt(self, seconds: float) -> tuple:
@@ -659,13 +692,3 @@ class TableTurn:
         if not near:
           clear[name] = True
     return math.inf
-
-
-def _wayOf(yaw: float) -> tuple:
-  """Returns the way one faces turned 'yaw', radians."""
-  return -math.sin(yaw), 0.0, -math.cos(yaw)
-
-
-def _yawOf(way: tuple) -> float:
-  """Returns how far one facing along 'way' is turned, radians."""
-  return math.atan2(-way[0], -way[2])

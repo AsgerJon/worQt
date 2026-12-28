@@ -102,6 +102,12 @@ class StrokeFrame:
     below nought over the table."""
     return max(-self.depthOf(edge, back, side) for edge in self.edges)
 
+  def gapAt(self, place: tuple) -> float:
+    """The 'gapAt' method returns how far 'place', (back, side, high), is
+    from cloth and wood, nought and less inside."""
+    back, side, high = place
+    return self.geometry.gapOver(self.outside(back, side), high)
+
   def edgeBehind(self, inward: float) -> float:
     """The 'edgeBehind' method returns how far behind the tip the stick's
     line passes a line 'inward' mm inside the rails' outer edges."""

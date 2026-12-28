@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING
 import numpy
 
 from worQt.gaming.billiards._person._body_plan import JOINTS
+from worQt.gaming.billiards._person._carryover import Carryover
+from ._mirror_image import MirrorImage
 from ._rolling_balls import RollingBalls
 
 if TYPE_CHECKING:  # pragma: no cover, no mutate
@@ -97,6 +99,13 @@ class TurnFootage:
     self.balls = {name: numpy.array([where.get(name, (0.0, -1e5, 0.0))
                                      for where in places])
                   for name in lie.balls}
+
+  def carryover(self, ) -> Carryover:
+    """The 'carryover' method returns what the next turn goes on from, at
+    the last frame."""
+    if isinstance(self.stance, MirrorImage):
+      return self.stance.carryover(float(self.seconds[-1]))
+    return Carryover(self.stance, float(self.seconds[-1]))
 
   def frameAt(self, seconds: float) -> int:
     """The 'frameAt' method returns the first frame not before

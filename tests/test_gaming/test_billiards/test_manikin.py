@@ -31,7 +31,7 @@ def turnOf(aim: tuple) -> Adversary:
   """An opponent told the stroke along 'aim' at white after a second of
   thinking."""
   adversary = Adversary('carom')
-  adversary.begins('white', BALLS, (), EYE, EYE)
+  adversary.begins('white', BALLS, (), EYE)
   adversary.advance(1.0, True)
   length = math.hypot(*aim)
   way = (aim[0] / length, 0.0, aim[1] / length)
@@ -113,7 +113,7 @@ class TestManikin(BilliardsTest):
     """Thinking he stands on the floor, 800 mm under the cloth: his soles
     on it, nothing of him under it."""
     adversary = Adversary('carom')
-    adversary.begins('white', BALLS, (), EYE, EYE)
+    adversary.begins('white', BALLS, (), EYE)
     adversary.advance(6.0, True)
     rows = Manikin().dressed(adversary.joints())
     self.assertAlmostEqual(float(rows[:, 1].min()), -800.0, delta=9.0)

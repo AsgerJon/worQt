@@ -8,10 +8,10 @@ from __future__ import annotations
 
 import math
 
-from ._arm_posture import FORE, PALM, UPPER, ArmPosture
+from ._arm_posture import FORE, PALM, UPPER, ArmPosture, twistOf
 from ._body_plan import ANKLE_UP, SKULL, SOLE, TOE_AHEAD
 from ._bridge_hand import BridgeHand
-from ._posture import HIP, NAPE, SHANK, THIGH, Posture
+from ._posture import HIP, NAPE, SHANK, THIGH, Posture, legLaid
 from ._stroke_frame import StrokeFrame
 from ._vectors import (dot, eased, less, lengthOf, mixed, plus, softened,
                      stepped, swung, unit)
@@ -49,14 +49,27 @@ SLID, SWAYED, PUSHED = 330.0, 183.0, 75.0
 SQUARE = 23.0  # and the shoulders' line then, so far off square to the shot
 GIRDLE = 172.0  # neck to shoulder
 FIST = FORE + PALM  # elbow to the fist's middle, the wrist straight
-HELD = (775.0, 1385.0)  # the fist is on the butt between these, at rest
-OFF = 105.0  # how far from plumb the fist may be moved, 17 degrees
+HELD = (775.0, 1400.0)  # the fist is on the butt between these, at rest
+FAR_BACK = 1385.0  # and he stands for one no farther back than here
+#  How far from plumb the fist may be moved, back, 17 degrees, and ahead.
+OFF, FORE_OFF = 105.0, 80.0
+FISTED = 36.0  # how thick the fist is, 'BodyPlan's own
+PINCHED = 11.9  # how far from the stick's middle its own is at the most
+#  So far into the wood it may graze; and how far along the stick the hold
+#  is moved, mm, for a fist deeper in it all through the swing.
+GRAZED, WOODEN = 4.5, 200.0
+#  Where the stick is, by the time it is there: shares of the backswing,
+#  and below nought gone on past the ball.
+SWING = (-1.0, -1.0, 0.1, 0.1, 0.4, 0.7, 1.0)
 ARM = 554.0  # shoulder to wrist of the bridge arm, all but straight
+#  How far from the tip the bridge is at the most, and the wrist from there.
+FARTHEST, WRIST = 440.0, (112.0, -80.0, 10.0)
 #  The feet from the hips, (right, ahead) of the way the trunk leans, and
 #  how far out the toes turn: standing at ease, and at full stretch.
 FEET = {'left': ((-135.0, 95.0), (-95.0, -265.0), -9.0),
         'right': ((235.0, 25.0), (165.0, -370.0), 18.0)}
 STRAIGHT = 831.0  # hip to ankle of a leg held straight
+LEGGED = (82.0, 56.0)  # how thick a thigh is, 'BodyPlan's own
 CLEAR = 72.0  # a hip joint from the rail's edge, the thigh beside it
 #  By the rise: how far the forearm leans out to the right of the stick,
 #  in degrees. The higher the stick the more upright he stands, and no
@@ -64,12 +77,17 @@ CLEAR = 72.0  # a hip joint from the rail's edge, the thigh beside it
 #  the side, till it is beside him at the height of the hand.
 ASIDE = ((24.9, 0.0), (25.0, 28.0), (34.0, 30.0), (34.1, 86.0),
          (90.0, 88.0))
+STOOD = 34.05  # from that rise on he stands upright, and his elbow hangs
+#  The trunk come so far, in degrees, from the left of the stick, that is by
+#  his side: then the elbow may have to go this way, not up; and how far, in
+#  radians, the upper arm may be twisted.
+BESIDE_FROM, BACKWARDS, WRUNG = 70.0, (1.0, 0.0, 0.3), math.radians(109.0)
 #  And from a rise of 20 on: how far ahead of the fist the neck is, how far
 #  left of the stick, and how far side on to it he stands.
 AHEAD = ((20.0, 369.0), (28.0, 400.0), (34.0, 410.0), (34.1, 100.0),
          (44.0, 145.0), (60.0, 150.0))
 LEFTWARD = ((20.0, 117.0), (28.0, 100.0), (34.0, 90.0), (34.1, 220.0),
-         (60.0, 228.0))
+         (40.0, 226.0), (46.0, 248.0), (60.0, 256.0))
 FACING = ((12.0, 25.0), (34.0, 32.0), (34.1, 65.0), (90.0, 68.0))
 
 
@@ -161,10 +179,12 @@ class StrokePosture:
     hands and feet laid."""
     self._turnHips()
     self._shoulders()
+    self._reachOut()
     self._fist()
     self._head()
     self._bridge()
     self._feet()
+    self._elbowBack()
     return self
 
   def posture(self, drawn: float) -> Posture:
@@ -178,8 +198,7 @@ class StrokePosture:
     right = self._ways(self.facing)[1]
     sign = -1.0 if frame.mirrored else 1.0
     knuckles = self.hand.hand
-    fist = plus(frame.stickAt(self.grip + drawn), (0.0, 0.0, 1.0),
-                self.pinched)
+    fist = plus(frame.stickAt(self.grip + drawn), self.pinched, 1.0)
     arms = {
       hold: ArmPosture(place(fist), way(plus((0.0, 0.0, 0.0), self.forearm,
                                              -1.0)), way(self.pole),
@@ -199,6 +218,11 @@ class StrokePosture:
       place(frame.stickAt(drawn)), way((frame.cosine, 0.0, frame.sine)),
       way(less(self.hand.bridge, knuckles)),
       1.0 if frame.mirrored else 0.0)
+
+  def offStick(self, ) -> tuple:
+    """The 'offStick' method returns the way from the stick's middle to the
+    fist's, in the scene."""
+    return self.frame.sceneWay(self.pinched)
 
   def hips(self, ) -> tuple[float, float]:
     """The 'hips' method returns where the hips are, (x, z)."""
@@ -288,7 +312,7 @@ class StrokePosture:
     lean = math.radians(stepped(rise, LEAN))
     level, high = SPINE * math.cos(lean), PELVIS + SPINE * math.sin(lean)
     fist = self._freeGrip(stepped(rise, GRIP), 1060.0 if rise < 12.0
-                          else HELD[0], HELD[1]) * frame.cosine
+                          else HELD[0], FAR_BACK) * frame.cosine
     neck = (fist - BEHIND - 85.0 - 60.0 * self.raised,
             -95.0 - 60.0 * self.raised)
     if rise > 20.0:
@@ -427,6 +451,18 @@ class StrokePosture:
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   #  The fist: rule 4   # # # # # # # # # # # # # # # # # # # # # # # # # #
 
+  def _reachOut(self, ) -> None:
+    """Moves him towards the ball, as far as the rail lets his hips, where
+    the arm of the bridge hand is short of the farthest that hand lies
+    behind the ball."""
+    frame, room = self.frame, self.frame.outside(*self.pelvis[:2]) - CLOSE
+    wrist = plus(frame.stickAt(FARTHEST), WRIST, 1.0)
+    short = lengthOf(less(wrist, plus(self.neck, self.shoulders['left'],
+                                      1.0))) - ARM
+    if self.strained and min(short, room) > 0.0:
+      self.pelvis = plus(self.pelvis, (1.0, 0.0, 0.0), -min(short, room))
+      self.neck = plus(self.neck, (1.0, 0.0, 0.0), -min(short, room))
+
   def _fist(self, ) -> None:
     """Puts the fist on the butt where the forearm hangs plumb from an
     elbow an upper arm behind the shoulder, a square equation; where the
@@ -442,6 +478,8 @@ class StrokePosture:
                              math.cos(aside)))
     self.pole = (0.25 * (1.0 - raised) + 0.1 * raised,
                  0.12 + 1.6 * math.sin(aside), math.cos(aside))
+    if rise > STOOD:  # his hand at the height of his shoulder, it hangs
+      self.pole = plus((0.0, 0.2, 0.0), square, -1.0)
     start = less(plus(frame.stickAt(0.0), self.forearm, FIST),
                  plus(self.neck, self.shoulders['right'], 1.0))
     half = dot(start, way)
@@ -453,56 +491,95 @@ class StrokePosture:
     wish = min(max(plumb, HELD[0]), HELD[1])
     #  Forward he can move only while the hips stay off the table.
     room = max(frame.outside(*self.pelvis[:2]) - ROOM, 0.0)
-    ahead = OFF + (room if self.edge is None else 0.0)
-    self.grip = self._freeGrip(wish, max(wish - ahead, HELD[0]),
-                               min(wish + OFF + 160.0, HELD[1]))
+    ahead = FORE_OFF + (room if self.edge is None else 0.0)
+    #  Back as far as the bridge hand still gets there.
+    spare = 160.0 * max(1.0 - 2.0 * self.strained, 0.0)
+    self.grip = self._freeGrip(wish, min(max(plumb - ahead, HELD[0]), wish),
+                               min(wish + OFF + spare, HELD[1]))
     off = self.grip - plumb
     if abs(off) > OFF and raised < 0.6:
-      moved = min(off - math.copysign(OFF, off), 160.0)
+      moved = min(off - math.copysign(OFF, off), spare)
       moved = max(moved, -max(frame.outside(*self.pelvis[:2]) - (
         CLOSE if self.strained else ROOM), 0.0))
       self.pelvis = plus(self.pelvis, (1.0, 0.0, 0.0), moved)
       self.neck = plus(self.neck, (1.0, 0.0, 0.0), moved)
     self.pinched = self._pinch()
 
+  def _elbowBack(self, ) -> None:
+    """Has the elbow of the arm with the stick, reaching far out to his
+    side, go back instead of up, by as little of the way as the shoulder
+    asks for."""
+    if self.turned < BESIDE_FROM or self.raised >= 1.0:
+      return
+    hold = 'left' if self.frame.mirrored else 'right'
+    draw, first = self.frame.decision.backswing, self.pole
+    for tenth in range(11):
+      self.pole = mixed(first, BACKWARDS, 0.1 * tenth)
+      if all(twistOf(self.posture(drawn).joints(self.frame.geometry), hold)
+             < WRUNG for drawn in (-self.follow, 0.0, 0.5 * draw, draw)):
+        return
+
   def _freeGrip(self, wish: float, least: float, most: float) -> float:
     """Returns where on the stick, nearest to 'wish', the fist goes
     through the whole swing without striking rail or ball; where there is
-    no such place, farther back, where the stick is higher."""
-    frame = self.frame
-    draw = frame.decision.backswing
-    follow = self.follow + 3.0
+    no such place, where it is least in the wood for how far off that
+    is."""
+    draw, follow = self.frame.decision.backswing, self.follow + 3.0
     bands = []
-    for edge in frame.edges:
-      if edge[0] > 0.15:
-        near = (edge[2] - 155.0) / edge[0] / frame.cosine
-        far = (edge[2] - 18.0) / edge[0] / frame.cosine
-        high = (66.5 - frame.tipHigh) / max(frame.sine, 1e-4)
-        if near < min(far, high):  # beyond, a hand goes under the stick
-          bands.append((near - draw, min(far, high) + follow))
     for back, side, radius, high in self.lying:
       if (abs(side) < radius + 46.0
-          and frame.stickHighAt(back) - 38.0 < high):
-        middle, wide = back / frame.cosine, radius + 44.0
+          and self.frame.stickHighAt(back) - 38.0 < high):
+        middle, wide = back / self.frame.cosine, radius + 44.0
         bands.append((middle - wide - draw, middle + wide + follow))
-    ends = [wish] + [end for band in bands for end in band]
-    free = [end for end in ends if least <= end <= most
-            and not any(low < end < high for low, high in bands)]
-    if free:
-      return min(free, key=lambda end: abs(end - wish))
-    return min(wish + 0.8 * OFF, most)
 
-  def _pinch(self, ) -> float:
-    """Returns how high over the stick's middle the fist sits: over the
-    wood he holds the stick from above with the fingertips, through all of
-    the stroke."""
-    frame, draw = self.frame, self.frame.decision.backswing
-    up = 0.0
-    for along in (-self.follow - 25.0, 0.0, 0.5 * draw, draw + 25.0):
-      place = frame.stickAt(self.grip + along)
-      lies = frame.surfaceAt(place[0], place[1])
-      up = max(up, lies + 36.0 - place[2])
-    return min(up, 11.9)
+    def costOf(grip: float) -> float:
+      """Returns how ill the fist goes at 'grip'."""
+      barred = any(low < grip < high for low, high in bands)
+      wood = 0.0
+      for place in self._fistAt(grip, (0.0, 0.0, 0.0)):
+        deep = FISTED - PINCHED - GRAZED - self.frame.gapAt(place)
+        wood += 0.0 if deep <= 0.0 else 1.0 + 0.2 * deep
+      return (abs(grip - wish) + (1e3 if barred else 0.0)
+              + WOODEN * wood / len(SWING))
+
+    if least <= wish <= most and not costOf(wish):
+      return wish
+    ends = [least, most] + [end for band in bands for end in band
+                            if least <= end <= most]
+    count = max(int((most - least) / 12.0), 1)
+    ends += [least + (most - least) * k / count for k in range(1, count)]
+    return min(ends, key=costOf)
+
+  def _fistAt(self, grip: float, off: tuple) -> list:
+    """Returns where the fist is, 'off' from the stick's middle at 'grip',
+    through the swing: at 'SWING' of the way from the ball to all the way
+    back, and gone on past the ball."""
+    draw = self.frame.decision.backswing
+    return [plus(self.frame.stickAt(grip + (
+      share * draw if share >= 0.0 else -self.follow)), off, 1.0)
+            for share in SWING]
+
+  def _pinch(self, ) -> tuple:
+    """Returns the way from the stick's middle to the fist's: over the wood
+    he holds the stick from above with the fingertips, and close along a
+    cushion from the other side, through all of the stroke."""
+    off = (0.0, 0.0, 0.0)
+    for _ in range(6):
+      gap, place = min((self.frame.gapAt(one), one)
+                       for one in self._fistAt(self.grip, off))
+      if gap >= FISTED - 0.1:
+        break
+      #  The way out of the wood, square to the stick as good as.
+      back, side, high = place
+      ways = ((0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
+      out = [self.frame.gapAt(plus(place, way, 0.5)) - gap for way in ways]
+      if math.hypot(*out) < 0.1:
+        out = [0.0, 0.5]
+      way = unit((0.0, *out))
+      off = plus(off, way, FISTED - gap)
+      if lengthOf(off) > PINCHED:
+        off = plus((0.0, 0.0, 0.0), unit(off), PINCHED)
+    return off
 
   def _closed(self, ) -> tuple:
     """Returns the fingertips of the fist, from its middle: closed round
@@ -578,13 +655,13 @@ class StrokePosture:
       along = max(min(along, (lies + 104.0 - frame.tipHigh) / frame.sine),
                   least)
     #  As far as the arm reaches, and no farther.
-    off = less(plus(frame.stickAt(0.0), (112.0, -80.0, 10.0), 1.0),
-               shoulder)
+    off = less(plus(frame.stickAt(0.0), WRIST, 1.0), shoulder)
     way = (frame.cosine, 0.0, frame.sine)
     half = dot(off, way)
     under = half * half - dot(off, off) + ARM * ARM
     if under > 0.0:
-      along = max(along, min(-half - math.sqrt(under), 440.0 + self.short))
+      along = max(along, min(-half - math.sqrt(under),
+                             FARTHEST + self.short))
     return least, along
 
   def _elbowOf(self, shoulder: tuple, hand: BridgeHand) -> tuple:
@@ -619,8 +696,21 @@ class StrokePosture:
     lean = 0.65  # as far down as it hangs of itself, the rest out
     if bow > 1.0 and down[2] < -0.05:
       lean = min(max((middle[2] - least) / (-down[2] * bow), -1.0), lean)
-    side = math.sqrt(1.0 - lean * lean)
-    return plus(plus(middle, down, lean * bow), out, side * bow)
+    #  Beside a cushion that is not enough: out and up till it is clear.
+    best, clear = None, -math.inf
+    while lean >= -1.0:
+      side = math.sqrt(1.0 - lean * lean)
+      elbow = plus(plus(middle, down, lean * bow), out, side * bow)
+      room = min(frame.gapAt(mixed(elbow, end, share)) - thick - share * more
+                 for end, thick, more in ((wrist, 41.0, -13.0),
+                                          (shoulder, 42.0, 8.0))
+                 for share in (0.0, 0.12, 0.25, 0.4, 0.6, 0.8))
+      if room > clear + 0.5:
+        best, clear = elbow, room
+      if room >= -2.0:
+        break
+      lean -= 0.1
+    return best
 
   def _deepOf(self, shoulder: tuple, elbow: tuple,
               hand: BridgeHand) -> float:
@@ -669,11 +759,37 @@ class StrokePosture:
                  math.copysign(HIP, across))
       back, beside = self._clear(back, beside, way, hip)
       place = frame.scenePlace((back, beside, 0.0))
-      self.feet[side] = (
-        (place[0], frame.geometry.floor + 95.0, place[2]),
-        frame.sceneWay((way[0], way[1], 0.0)), 0.0)
+      foot = ((place[0], frame.geometry.floor + ANKLE_UP, place[2]),
+              frame.sceneWay((way[0], way[1], 0.0)), 0.0)
+      self.feet[side] = self._steppedBack(foot, frame.scenePlace(hip),
+                                          frame.sceneWay((*ahead, 0.0)))
     if self.laid > 0.0:
       self.lifted = self._legUp(ahead, right)
+
+  def _steppedBack(self, foot: tuple, hip: tuple, ahead: tuple) -> tuple:
+    """Returns 'foot' so much farther out from the rail that the leg from
+    'hip' leans clear of its edge, up on the toes if it must be."""
+    geometry, edge = self.frame.geometry, self._nearestEdge()
+    out = self.frame.sceneWay((edge[0], edge[1], 0.0))
+    best, least = foot, math.inf
+    for far in range(0, 170, 10):
+      moved = plus(foot[0], out, far), foot[1], foot[2]
+      knee = legLaid(hip, moved, ahead, STRAIGHT + 3.4 * self.strained)[0]
+      deep = 0.0
+      for share in (0.25, 0.4, 0.55, 0.7, 0.85, 1.0):
+        x, y, z = mixed(hip, knee, share)
+        deep = max(deep, LEGGED[0] + share * (LEGGED[1] - LEGGED[0])
+                   - geometry.gapOver(geometry.outOf(x, z), y))
+      if deep + 0.02 * far < least:
+        best, least = moved, deep + 0.02 * far
+      if deep <= 0.0:
+        break
+    return best
+
+  def _nearestEdge(self, ) -> tuple:
+    """Returns the rail he leans over, or the one he is nearest to."""
+    return self.edge or min(self.frame.edges, key=lambda one:
+                            self.frame.depthOf(one, *self.pelvis[:2]))
 
   def _legUp(self, ahead: tuple, right: tuple) -> tuple:
     """Returns the foot of the leg off the floor, (place, way, lift):
@@ -731,8 +847,7 @@ class StrokePosture:
     close to the rail, until the leg is straight: a bent knee would be in
     the wood."""
     frame = self.frame
-    edge = self.edge or min(frame.edges, key=lambda one: frame.depthOf(
-      one, *self.pelvis[:2]))
+    edge = self._nearestEdge()
     out = 0.0
     least = min(frame.outside(back + far * way[0], side + far * way[1])
                 for far in (150.0, 0.0, -55.0))

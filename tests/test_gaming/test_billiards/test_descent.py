@@ -5,9 +5,11 @@ as things fall to the room's floor, strikes it, comes back up lower each
 time, rolls out and lies there, still, within a few seconds; one that
 barely crept over the cushion rolls over the rail and falls too; however
 hard and whichever way it left, it stays in the room, over its floor and
-out of the woodwork; it comes on from the last sample its shot has of it
-on its way; and asked of any moment in any order, a frame at a time or
-at once, it says the same, each strike on the floor told once.
+out of the woodwork; the chair by the wall turns it back, and it lies on
+the floor by it, not on its seat; it comes on from the last sample its
+shot has of it on its way; and asked of any moment in any order, a frame
+at a time or at once, it says the same, each strike on the floor told
+once.
 """
 #  Apache-2.0 license
 #  Copyright (c) 2026 Asger Jon Vistisen
@@ -52,8 +54,10 @@ def overThe(side: str, out: float, along: float, up: float,
 
 def deepIn(ball: Ball) -> float:
   """How deep, in mm, 'ball' is in any wood or stone of the room."""
-  middle, deepest = (ball.x, ball.y, ball.z + RADIUS), 0.0
-  for low, high in SOLIDS:
+  deepest = 0.0
+  for low, high, (cosine, sine) in SOLIDS:
+    middle = (cosine * ball.x + sine * ball.y,
+              cosine * ball.y - sine * ball.x, ball.z + RADIUS)
     away = math.hypot(*(here - min(max(here, least), most)
                         for here, least, most in zip(middle, low, high)))
     deepest = max(deepest, RADIUS - away)
@@ -146,6 +150,33 @@ class TestDescent(BilliardsTest):
       self.assertTrue(way.lies(PATIENCE), (number, side))
       lain = way.ballAt(PATIENCE)
       self.assertLess(abs(lain.z + TABLE.bed), DEEP, (number, side))
+
+  def test_off_the_chair(self) -> None:
+    """Thrown so hard that it flies into the chair of either table, not
+    under it between the legs, it comes off its seat or its back, and lies
+    on the floor somewhere else than it would without a chair."""
+    dice, met = random.Random(77), 0
+    for kind in ROOM.kinds():
+      solids = Descent.solidsOf(TABLE, ROOM, kind)
+      bare = tuple(solid for solid in solids if solid[2] == (1.0, 0.0))
+      self.assertEqual(len(solids) - len(bare), 12)
+      chair = ROOM.chairAt(kind).movedBy(-ROOM.tableAt(kind)[0])
+      x = 0.5 * TABLE.width + chair.x
+      y = 0.5 * TABLE.length - chair.z
+      for _ in range(12):
+        begins = (-60.0 if x < 0.0 else TABLE.width + 60.0,
+                  dice.uniform(0.0, 700.0))
+        wayX, wayY = x - begins[0], y - begins[1]
+        fast = dice.uniform(5000.0, 7000.0) / math.hypot(wayX, wayY)
+        ball = Ball('white', *begins, STILL, fast * wayX, fast * wayY, 0.0,
+                    0.0, 0.0, False, 60.0, 400.0)
+        way, through = (Descent(ball, 0.0, RADIUS, each)
+                        for each in (solids, bare))
+        self.assertTrue(way.lies(PATIENCE))
+        lain, else_ = way.ballAt(PATIENCE), through.ballAt(PATIENCE)
+        self.assertLess(abs(lain.z + TABLE.bed), DEEP)
+        met += math.dist((lain.x, lain.y), (else_.x, else_.y)) > 50.0
+    self.assertGreater(met, 20)
 
   def test_from_a_recording(self) -> None:
     """It goes on from the last sample a shot has of the ball on its

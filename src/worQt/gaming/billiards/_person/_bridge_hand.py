@@ -10,7 +10,7 @@ import math
 
 from ._arm_posture import PALM
 from ._stroke_frame import StrokeFrame
-from ._vectors import less, lengthOf, plus, unit
+from ._vectors import less, lengthOf, mixed, plus, unit
 
 #  mm, all CHOICES: the middle of the knuckles behind the loop and to its
 #  left; the least height of knuckles and wrist over what they lie on, a
@@ -25,7 +25,9 @@ _SPREAD = ((74.0, 10.0), (71.0, -13.0), (57.0, -36.0))
 #  close over the stick, the knuckles 'OVER' mm above its middle line.
 SLANTED, ACROSS, OVER = 18.0, 46.0, 4.0
 _TIP = 9.0
-_LONGEST = 104.0  # mm from the knuckles to a fingertip, 'BodyPlan' has 110
+_ROUND = 24.0  # a fingertip no farther off the cushion's nose is laid on it
+#  mm from the knuckles to a fingertip: 'BodyPlan' has 30 to 110.
+_SHORTEST, _LONGEST = 30.0, 104.0
 
 
 class BridgeHand:
@@ -125,7 +127,7 @@ class BridgeHand:
     tips = []
     for back, side, high in ((12.0, 0.9 * touch, -0.5 * touch),
                              (-8.0, touch, 0.2 * touch)):
-      lies = self._surface(frame, axis[0] + back, side) + _TIP + 1.0
+      lies = self._under(frame, axis[0] + back, side, 11.0) + _TIP + 1.0
       tips.append((axis[0] + back, side, max(axis[2] + high, lies)))
     ahead, right = -self.point[0], self.point[1]
     flat = max(math.hypot(ahead, right), 1e-6)
@@ -140,23 +142,25 @@ class BridgeHand:
     """Returns a fingertip that stands 'ahead' and to the 'right' of the
     knuckles or, where the finger would go through the cushion's nose, on
     the cushion short of it."""
-    share = 1.0
-    for _ in range(6):
+    for share in (1.0, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2):
       back = self.hand[0] - share * ahead
-      side = self.hand[1] + share * right
-      high = self._surface(frame, back, side) + _TIP
-      long = math.hypot(share * ahead, share * right, self.hand[2] - high)
-      clear = all(
-        self.hand[2] + part * (high - self.hand[2]) - 13.0 + 4.0 * part + 2.0
-        >= self._under(frame, self.hand[0] - part * share * ahead,
-                       self.hand[1] + part * share * right,
-                       9.0)
-        for part in (0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.97))
-      if long <= _LONGEST and clear:
-        return back, side, high
-      share -= 0.1
-    #  Curled up on the cushion, close to the knuckles.
-    return back, side, max(high, self._under(frame, back, side, 8.0) + _TIP)
+      side = self.hand[1] + max(share, 0.5) * right
+      tip = back, side, self._surface(frame, back, side) + _TIP
+      if (_SHORTEST <= math.dist(tip, self.hand) <= _LONGEST
+          and self._clears(frame, tip)):
+        return tip
+    #  Else curled round the cushion's nose, close to the knuckles.
+    back, side = self.hand[0] - 0.5 * ahead, self.hand[1] + 0.5 * right
+    return back, side, self._under(frame, back, side, _ROUND) + _TIP
+
+  def _clears(self, frame: StrokeFrame, tip: tuple) -> bool:
+    """Returns whether a finger from the knuckles to 'tip' goes over the
+    cushion, not through it."""
+    for part in (0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.97):
+      back, side, high = mixed(self.hand, tip, part)
+      if high - 11.0 + 4.0 * part < self._under(frame, back, side, 9.0):
+        return False
+    return True
 
   def _held(self, tip: tuple) -> tuple:
     """Returns 'tip' no farther from the knuckles than a finger is

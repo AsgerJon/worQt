@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import math
 from bisect import bisect_right
+from copy import copy
 
 from ._vectors import softened
+from ._way_round import WayRound
 
 #  CHOICES. mm outside the rails he walks round at, clear of the wood and
 #  of the player's eye, which is 1100 out, and how wide he takes a corner;
@@ -19,7 +21,8 @@ RING, BENT = 480.0, 900.0
 PACE, STROLLING = 1280.0, 1080.0  # to his stroke; as he thinks
 NARROW = 235.0  # mm from the rails, the nearest he walks past them
 RAMP = 0.40
-TURNED = math.radians(165.0)  # a second, how fast he turns, evened out
+TURNED = math.radians(140.0)  # a second, how fast he turns, evened out
+ASIDE = 500.0  # mm: so short a way he goes sideways, not turning into it
 _SAMPLES = 72
 _BLEND = 850.0  # mm over which he comes onto the ring and leaves it
 
@@ -32,24 +35,37 @@ class WalkRoute:
   corners taken wide. He turns from the way he faces, 'startYaw', into the
   walk, and out of it to 'endYaw', angles in radians, nought towards the
   head and the left above nought; 'turning' false keeps him facing on,
-  stepping back or aside. 'pace' is how fast he goes at most, mm/s.
+  stepping back or aside. 'pace' is how fast he goes at most, mm/s,
+  'late' how many seconds after the end he has turned out of the walk: he
+  is there and turns about on the spot; 'turned' how fast he turns out of
+  it, radians a second, evened out; and 'round_', if told, where he does
+  not go the shortest way.
 
   'placeAt', 'yawAt' and 'speedAt' tell of any moment, before he begins
   and after 'ends' too. The angle never jumps by a whole turn.
   """
 
   __slots__ = ('begins', 'ends', 'long', 'startYaw', 'turning', '_geometry',
-               '_start', '_end', '_ring', '_marks', '_yaws', '_ramp',
-               '_pace', '_offs', '_share', '_turns')
+               '_start', '_end', '_inner', '_around', '_ring', '_marks',
+               '_yaws', '_ramp',
+               '_pace', '_offs', '_share', '_turns', '_late', '_round')
 
   def __init__(self, geometry: object, start: tuple, startYaw: float,
                end: tuple, endYaw: float, begins: float,
-               turning: bool, pace: float = PACE) -> None:
+               turning: bool, pace: float = PACE, late: float = 0.0,
+               turned: float = TURNED, round_: WayRound = None) -> None:
     """The '__init__' method lays the way and its times."""
     self._geometry, self._start, self._end = geometry, start, end
     self.begins, self.startYaw = begins, startYaw
     self.turning = True if turning else False
-    self._ring = None if self._clear() else self._ringed()
+    self._round = round_
+    #  Where the ring's corners' middles are, inside the table's own, and
+    #  how long it is.
+    off = RING - BENT
+    self._inner = geometry.outerX + off, geometry.outerZ + off
+    self._around = 4.0 * sum(self._inner) + 2.0 * math.pi * BENT
+    other = round_ is not None and round_.other
+    self._ring = None if self._clear() and not other else self._ringed()
     places = [self._at(k / _SAMPLES) for k in range(_SAMPLES + 1)]
     marks, yaws = [0.0], []
     for one, other in zip(places, places[1:]):
@@ -68,17 +84,18 @@ class WalkRoute:
     shift = startYaw + _wrapped(yaws[0] - startYaw) - yaws[0]
     self._yaws = [yaw + shift for yaw in yaws]
     #  How far he turns into the walk at all: a step aside he does not.
-    self._share = softened((self.long - 750.0) / 850.0) if turning else 0.0
+    self._share = softened((self.long - ASIDE) / 750.0) if turning else 0.0
     first = startYaw + self._share * (self._yaws[0] - startYaw)
     last = startYaw + self._share * (self._yaws[-1] - startYaw)
     self._offs = (startYaw, last + self._turnOut(endYaw - last, last))
     self._turns = (abs(first - startYaw) / TURNED,
-                   abs(self._offs[1] - last) / TURNED)
+                   abs(self._offs[1] - last) / turned)
     full = pace * RAMP
     self._ramp = RAMP * math.sqrt(min(self.long / full, 1.0))
     self._pace = min(self.long / max(self._ramp, 1e-6), pace)
     walks = self.long / max(self._pace, 1e-6) + self._ramp
-    whole = max(walks, sum(self._turns))
+    self._late = late
+    whole = max(walks, sum(self._turns) - late)
     if self.long > 1.0 and whole > walks:  # slower, to have turned in time
       self._ramp *= whole / walks
       self._pace *= walks / whole
@@ -90,7 +107,12 @@ class WalkRoute:
 
   def placeAt(self, seconds: float) -> tuple[float, float]:
     """The 'placeAt' method returns where he is, (x, z)."""
-    return self._at(self._partOf(self._goneAt(seconds)))
+    return self._at(self.partAt(seconds))
+
+  def partAt(self, seconds: float) -> float:
+    """The 'partAt' method returns the share of the way he has gone, in the
+    way's own measure, as 'WayRound' tells of it."""
+    return self._partOf(self._goneAt(seconds))
 
   def yawAt(self, seconds: float) -> float:
     """The 'yawAt' method returns the way he faces, in radians: along the
@@ -98,7 +120,8 @@ class WalkRoute:
     first, last = self._offs
     into, out = self._turns
     here = softened((seconds - self.begins) / max(into, 0.01))
-    there = softened((self.ends - seconds) / max(out, 0.01))
+    left = self.ends + self._late - seconds
+    there = softened(left / max(out, 0.01))
     if self.long < 1.0 or not self._share:
       return last + there * (first - last)
     along = self._partOf(self._goneAt(seconds)) * _SAMPLES - 0.5
@@ -115,6 +138,23 @@ class WalkRoute:
     ramp = max(self._ramp, 1e-6)
     return self._pace * softened(min(since, left) / ramp) \
         if self.long > 1.0 else 0.0
+
+  def delayed(self, seconds: float) -> WalkRoute:
+    """The 'delayed' method returns the same walk begun so much later."""
+    out = copy(self)
+    out.begins, out.ends = self.begins + seconds, self.ends + seconds
+    return out
+
+  def continued(self, seconds: float) -> WalkRoute:
+    """The 'continued' method returns the same walk as told on a clock
+    that begins at 'seconds' of this one; one not begun by then he does
+    not go: he stands where it was to begin."""
+    if self.begins >= seconds:
+      return WalkRoute(self._geometry, self._start, self.startYaw,
+                       self._start, self.startYaw, 0.0, False)
+    out = copy(self)
+    out.begins, out.ends = self.begins - seconds, self.ends - seconds
+    return out
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   #  PRIVATE METHODS  # # # # # # # # # # # # # # # # # # # # # # # # # # # #
@@ -163,14 +203,21 @@ class WalkRoute:
 
   def _at(self, part: float) -> tuple[float, float]:
     """Returns the place 'part' of the way along, nought to one."""
+    x, z = self._shortest(part)
+    if self._round is None:
+      return x, z
+    offX, offZ = self._round.aside(part)
+    return x + offX, z + offZ
+
+  def _shortest(self, part: float) -> tuple[float, float]:
+    """Returns the same, no bow in the way."""
     start, end = self._start, self._end
     if self._ring is None:
       return (start[0] + part * (end[0] - start[0]),
               start[1] + part * (end[1] - start[1]))
-    begin, way = self._ring
+    begin, way, first, last = self._ring
     gone, long = part * abs(way), abs(way)
     x, z = self._ringAt(begin + part * way)
-    first, last = self._ringAt(begin), self._ringAt(begin + way)
     span = min(_BLEND, long)
     here = 1.0 - softened(gone / span)
     there = softened((gone - long + span) / span)
@@ -204,29 +251,24 @@ class WalkRoute:
         return False
     return True
 
-  def _ringed(self, ) -> tuple[float, float]:
+  def _ringed(self, ) -> tuple[float, float, tuple, tuple]:
     """Returns where on the ring he comes onto it and how far along he
-    goes, the shorter way."""
-    around = self._around()
+    goes, the shorter way, or the other where he is to; and those two
+    places, (x, z)."""
+    around = self._around
     begin, end = self._ringOf(self._start), self._ringOf(self._end)
     ahead = (end - begin) % around
-    return begin, ahead if ahead <= 0.5 * around else ahead - around
-
-  def _around(self, ) -> float:
-    """Returns how long the ring is."""
-    halfX, halfZ = self._inner()
-    return 4.0 * (halfX + halfZ) + 2.0 * math.pi * BENT
-
-  def _inner(self, ) -> tuple[float, float]:
-    """Returns where the corners' middles are, inside the table's own."""
-    off = RING - BENT
-    return self._geometry.outerX + off, self._geometry.outerZ + off
+    shorter = ahead <= 0.5 * around
+    if self._round is not None and self._round.other:
+      shorter = not shorter
+    way = ahead if shorter else ahead - around
+    return begin, way, self._ringAt(begin), self._ringAt(begin + way)
 
   def _ringAt(self, along: float) -> tuple[float, float]:
     """Returns the place 'along' the ring: four straight sides, 'RING'
     out, and a quarter circle round each corner."""
-    halfX, halfZ = self._inner()
-    along %= self._around()
+    halfX, halfZ = self._inner
+    along %= self._around
     bend = 0.5 * math.pi * BENT
     #  Right side towards the foot, the foot, the left, the head.
     for signX, signZ, long in ((1.0, 1.0, halfZ), (-1.0, 1.0, halfX),
@@ -251,7 +293,7 @@ class WalkRoute:
 
   def _ringOf(self, place: tuple) -> float:
     """Returns how far along the ring the point nearest 'place' is."""
-    halfX, halfZ = self._inner()
+    halfX, halfZ = self._inner
     x, z = place
     bend = 0.5 * math.pi * BENT
     nearX, nearZ = min(max(x, -halfX), halfX), min(max(z, -halfZ), halfZ)

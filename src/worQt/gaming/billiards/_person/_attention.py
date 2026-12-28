@@ -31,7 +31,8 @@ class Attention:
     for other in self.balls[1:]:
       order += [other, self.balls[0]]
     order = order[:-1] or [self.balls[0]]
-    at, left = 0, seconds
+    rounds = max(int(seconds // sum(DWELL)), 0)
+    at, left = rounds * len(DWELL), seconds - rounds * sum(DWELL)
     while left >= DWELL[at % len(DWELL)]:
       left -= DWELL[at % len(DWELL)]
       at += 1

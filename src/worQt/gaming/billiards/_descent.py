@@ -15,6 +15,7 @@ from ._table_shapes import APRON_DEPTH, PEDESTAL
 
 if TYPE_CHECKING:  # pragma: no cover, no mutate
   from ._carom_table import CaromTable
+  from ._club_chair import ClubChair
   from ._recorder import Recording
   from ._room import Room
 
@@ -49,14 +50,15 @@ class Descent:
   """
   Descent is where a ball goes that left the table: over the rail, down
   to the room's floor, 'bed' below the cloth, a bounce or two, and
-  rolling out, off the walls and the tables' feet, till it lies. It is
-  reckoned on from the 'ball' as its shot last had it on its way,
-  'began' seconds into the shot, a rigid ball against the 'solids', each
-  a box (its least 'x', 'y' and height over the cloth, its greatest), by
-  sums simpler than the table's own engine's and with numbers chosen for
-  the eye: LOOKS ONLY. The shot is over for the ball as it leaves the
-  table, the game has it laid aside ('isParked') and no rule hangs on
-  this.
+  rolling out, off the walls, the tables' feet and the chairs, till it
+  lies. It is reckoned on from the 'ball' as its shot last had it on its
+  way, 'began' seconds into the shot, a rigid ball against the 'solids',
+  the first of them the floor, each a box (its least 'x', 'y' and height
+  over the cloth, its greatest, and the way its own 'x' runs, (x, y): a
+  chair stands turned), by sums simpler than the table's own engine's and
+  with numbers chosen for the eye: LOOKS ONLY. The shot is over for the
+  ball as it leaves the table, the game has it laid aside ('isParked') and
+  no rule hangs on this.
 
   'ballAt(seconds)' returns the ball at a moment of the shot, its 'z'
   the height over where it lies on the cloth, so far below nought on the
@@ -117,9 +119,10 @@ class Descent:
   def solidsOf(table: CaromTable, room: Room, kind: str) -> tuple:
     """The 'solidsOf' method returns what there is to fall on in 'room'
     round the 'table' of the game 'kind', where that table has its own
-    'x', 'y' and heights: the floor, the four walls, and every table of
-    the room, its woodwork from the rails' tops down and its two
-    pedestals."""
+    'x', 'y' and heights: the floor, the four walls, every table of the
+    room, its woodwork from the rails' tops down and its two pedestals,
+    and every chair, its seat, its back and its legs. Nobody sits in it,
+    as far as the ball knows."""
     middle, along = 0.5 * table.width, 0.5 * table.length
     here = room.tableAt(kind)[0]
     low = middle - here - room.halfWidth, along - room.halfLength
@@ -142,7 +145,11 @@ class Descent:
         solids.append(((x - 0.5 * PEDESTAL[2], along + side - thick, floor),
                        (x + 0.5 * PEDESTAL[2], along + side + thick,
                         -APRON_DEPTH)))
-    return tuple(solids)
+    square = tuple((*solid, (1.0, 0.0)) for solid in solids)
+    return square + tuple(
+      solid for other in room.kinds()
+      for solid in _chairSolids(room.chairAt(other).movedBy(-here), middle,
+                                along))
 
   # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
   #  PUBLIC METHODS   # # # # # # # # # # # # # # # # # # # # # # # # # # # #
@@ -202,12 +209,17 @@ class Descent:
              ball.z + self.radius + _STEP * (ball.vz - _STEP * _FALL)]
     speed = [ball.vx, ball.vy, ball.vz - _STEP * _FALL]
     spin, borne = [ball.wx, ball.wy, ball.wz], False
-    for low, high in self.solids:
-      away = [here - min(max(here, least), most)
-              for here, least, most in zip(place, low, high)]
-      gap = math.sqrt(sum(part * part for part in away))
+    for solid in self.solids:
+      low, high, (cosine, sine) = solid
+      x, y, z = place
+      own = cosine * x + sine * y, cosine * y - sine * x, z
+      off = [here - min(max(here, least), most)
+             for here, least, most in zip(own, low, high)]
+      gap = math.sqrt(sum(part * part for part in off))
       if gap >= self.radius:
         continue
+      away = (cosine * off[0] - sine * off[1],
+              cosine * off[1] + sine * off[0], off[2])
       #  A middle inside a solid comes out by its top.
       out = [part / gap for part in away] if gap > 0.0 else [0.0, 0.0, 1.0]
       gap = gap if gap > 0.0 else place[2] - high[2]
@@ -221,7 +233,8 @@ class Descent:
         self.__way_knocks__.append((when, into))
       push = into * (1.0 + _BOUNCE) if hops else into
       speed = [one + push * way for one, way in zip(speed, out)]
-      if out[2] > 0.5 and high[2] < 0.0:
+      #  Off a chair it rolls by itself: the floor alone holds it.
+      if out[2] > 0.5 and solid is self.solids[0]:
         speed, spin = self._gripped(speed, spin, out, _GRIP * push)
         borne = True
     if borne:
@@ -257,3 +270,15 @@ class Descent:
             [spin[0] + turn * (oy * pz - oz * py),
              spin[1] + turn * (oz * px - ox * pz),
              spin[2] + turn * (ox * py - oy * px)])
+
+
+def _chairSolids(chair: ClubChair, middle: float, along: float) -> tuple:
+  """Returns the boxes of 'chair', as the scene of a table has it whose
+  cloth's middle is at 'middle', 'along' on that table, as solids."""
+  cosine, sine = chair.right[0], -chair.right[2]
+  x, y = middle + chair.x, along - chair.z
+  right, ahead = cosine * x + sine * y, cosine * y - sine * x
+  return tuple(
+    ((right + low[0], ahead + low[2], chair.floor + low[1]),
+     (right + high[0], ahead + high[2], chair.floor + high[1]),
+     (cosine, sine)) for low, high in chair.boxes())

@@ -5,8 +5,10 @@ ArmPosture is one arm of a posture: where its hand is and how it points.
 #  Copyright (c) 2026 Asger Jon Vistisen
 from __future__ import annotations
 
-from ._vectors import (bentLimb, dot, less, lengthOf, mixed, plus, swung,
-                     turnedBy, unit)
+import math
+
+from ._vectors import (bentLimb, cross, dot, less, lengthOf, mixed, plus,
+                       swung, turnedBy, unit)
 
 UPPER, FORE, PALM = 305.0, 260.0, 85.0  # mm, 'BodyPlan's own
 FINGERS = ('Thumb', 'Index', 'Middle', 'Ring', 'Little')
@@ -27,21 +29,6 @@ class ArmPosture:
     """The '__init__' method keeps what it is given."""
     self.hand, self.point, self.pole = hand, point, pole
     self.fingers = fingers
-
-  @classmethod
-  def ofJoints(cls, joints: dict, side: str) -> ArmPosture:
-    """The 'ofJoints' method returns the arm of 'side' in 'joints'; the
-    fingers of the right hand, if nobody told them, lie closed."""
-    shoulder, elbow = joints[side + 'Shoulder'], joints[side + 'Elbow']
-    wrist, hand = joints[side + 'Wrist'], joints[side + 'Hand']
-    axis = unit(less(wrist, shoulder))
-    bow = less(elbow, shoulder)
-    pole = plus(bow, axis, -dot(bow, axis))
-    point = unit(less(hand, wrist))
-    fingers = tuple(less(joints.get(side + name, plus(hand, point, 40.0)),
-                         hand) for name in FINGERS)
-    return cls(hand, point, pole if lengthOf(pole) > 0.01 else (0, -1, 0),
-               fingers)
 
   def laid(self, shoulder: tuple, side: str, out: dict) -> None:
     """The 'laid' method puts elbow, wrist, hand and fingertips of the arm
@@ -86,6 +73,29 @@ class ArmPosture:
                       swung(self.point, other.point, share),
                       swung(unit(self.pole), unit(other.pole), share),
                       tuple(fingers))
+
+
+def twistOf(joints: dict, side: str) -> float:
+  """The 'twistOf' function returns how far, in radians, the upper arm of
+  'side' is twisted about itself in 'joints': the way its elbow bends off
+  the way it bends on an arm that hangs, which is ahead of the chest,
+  swung with the upper arm to where that is. Nought for an arm all but
+  straight, and for one straight up, which has no such way."""
+  up = unit(less(joints['neck'], joints['chest']))
+  right = less(joints['rightShoulder'], joints['leftShoulder'])
+  ahead = cross(up, unit(plus(right, up, -dot(right, up))))
+  elbow = joints[side + 'Elbow']
+  upper = unit(less(elbow, joints[side + 'Shoulder']))
+  lower = unit(less(joints[side + 'Wrist'], elbow))
+  hangs = -dot(up, upper)
+  if hangs < -0.85 or dot(upper, lower) > 0.97:
+    return 0.0
+  over = cross(upper, up)
+  once = cross(over, ahead)
+  bends = plus(plus(ahead, once, 1.0), cross(over, once),
+               1.0 / (1.0 + hangs))
+  bent = plus(lower, upper, -dot(lower, upper))
+  return math.acos(min(max(dot(unit(bends), unit(bent)), -1.0), 1.0))
 
 
 def _over(way: tuple, right: tuple) -> tuple:

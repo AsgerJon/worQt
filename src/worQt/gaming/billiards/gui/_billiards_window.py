@@ -2938,8 +2938,8 @@ class BilliardsWindow(MainWindow):
       self.__foretold__ = None
       self.worker.drop()
     if self._presence().told:
-      #  On his way to a stroke he is not to play: he leaves the table.
-      self._presence().gone()
+      #  On his way to a stroke he is not to play: he stops, for now.
+      self._presence().dropped()
 
   def _nextLie(self, ) -> tuple[Ball, ...] | None:
     """Returns the balls the next shot is played from, as soon as it may
@@ -2966,19 +2966,26 @@ class BilliardsWindow(MainWindow):
     is put down.
 
     All of it is seen ('_showOpponent'): from the moment it thinks, the
-    opponent stands at the table, thinking; its stroke thought out, he
-    is told it as soon as the balls will lie by the time he is at the
-    ball ('_tellStroke'), walks to it, bends and strokes, and the game
-    strikes as his tip meets the ball ('_opponentStrikes'). Not its
-    turn, or the balls not as they were asked about, what it was
-    thinking out is dropped."""
+    opponent gets up from his chair and goes to the table, thinking; its
+    stroke thought out, he is told it as soon as the balls will lie by
+    the time he is at the ball ('_tellStroke'), walks to it, bends and
+    strokes, and the game strikes as his tip meets the ball
+    ('_opponentStrikes'). Not its turn, or the balls not as they were
+    asked about, what it was thinking out is dropped."""
     self._hearComputer()
     if not self.computerDue():
       if self.__computer_asked__ or self.__computer_answer__:
         self._dropThinking()
+      if self._lagsToo():
+        self._presence().begins(self.__game_kind__, 'yellow',
+                                self.view.balls, False, True)
       return
     balls = None if self.moving else self._nextLie()
     if balls is None:
+      if self.playing and self._presence().told:
+        #  A replay asked for: he gets up from his stroke, and begins it
+        #  anew after.
+        self._presence().dropped()
       return
     for thought in (self.__computer_asked__, self.__computer_answer__):
       if thought is not None and thought[0] != balls:
@@ -2989,7 +2996,8 @@ class BilliardsWindow(MainWindow):
     begun = self._comesToTable(balls)
     asked, answer = self.__computer_asked__, self.__computer_answer__
     if begun and answer is not None and not self._presence().told:
-      self._tellStroke(answer[1], balls)
+      if self._tellStroke(answer[1], balls):
+        return  # the panel's turn is the next frame's: each has its work
     if asked is None and answer is None:
       if not self._readying():
         self._computerAsks(balls)
@@ -3002,7 +3010,9 @@ class BilliardsWindow(MainWindow):
       self.panel.status = self.__language_book__.said(
         'opponent.thinking', min(100 * asked[1] // max(asked[2], 1), 99))
     elif resting and answer[2] is None:
-      self._computerAnswered(answer[1], now)
+      #  The table's camera turns to his aim once the eye is off it.
+      if self._presence().share >= 1.0:
+        self._computerAnswered(answer[1], now)
     elif resting and self._presence().strikesIn() < _FORETOLD:
       self._foretell(answer[1])
 
@@ -3193,8 +3203,8 @@ class BilliardsWindow(MainWindow):
 
   def opponentPhase(self, ) -> str:
     """The 'opponentPhase' method returns the word for what the opponent
-    is seen to do at the table ('TableTurn.phaseAt'): 'away' while he is
-    not there."""
+    is seen to do at the table or in his chair ('Adversary.phase'): 'away'
+    while he is not there."""
     adversary = self._presence().adversary
     return 'away' if adversary is None else adversary.phase()
 
@@ -3221,10 +3231,20 @@ class BilliardsWindow(MainWindow):
     cue = 'yellow' if lag else match.cueBall()
     return presence.begins(self.__game_kind__, cue, balls, inHand)
 
-  def _tellStroke(self, answer: dict, balls: tuple[Ball, ...]) -> None:
+  def _lagsToo(self, ) -> bool:
+    """Tells whether the opponent is to lag with the player, white's shot
+    not set yet: his turn as much as the player's, he gets up and comes to
+    the table meanwhile, and is not waited for after."""
+    if not self.__computer_level__ or self.walking or self.playing:
+      return False
+    if self.__window_mode__ != 'game' or self.moving:
+      return False
+    return self.match().phase == 'lag' and self.__lag_first__ is None
+
+  def _tellStroke(self, answer: dict, balls: tuple[Ball, ...]) -> bool:
     """Tells the opponent the stroke 'answer' from 'balls', as soon as he
     may be on his way to it: the last ball lying before his hand is on
-    the cloth."""
+    the cloth. Returns whether it has."""
     presence = self._presence()
     named = {ball.name: ball for ball in self._redPutDown(answer, balls)}
     ball = named[presence.cueName]
@@ -3233,25 +3253,28 @@ class BilliardsWindow(MainWindow):
     place = self.view.scenePlace(ball.x, ball.y, self.view.table.radius)
     place = place.x(), place.y(), place.z()
     way = aim[0] / length, 0.0, -aim[1] / length
-    if self._restsIn() > presence.leadFor(place, way):
-      return
+    rolling = self._restsIn()
+    if rolling > presence.leadFor(place, way):
+      return False
     slider = self.panel.powerSlider
     speed = 1000.0 * min(max(0.001 * answer['speed'], slider.low),
                          slider.high)
     top, side = answer['top'], answer['side']
     rise = self.clearance().leastRise(ball, *aim, top, side)
-    presence.decides(place, way, speed, top, side, rise)
+    presence.decides(place, way, speed, top, side, rise, rolling)
+    return True
 
   def _restsIn(self, ) -> float:
-    """Returns in how many seconds the last ball lies still, as the shot
-    is shown now; infinite while that is not known."""
+    """Returns in how many seconds of the opponent's the last ball lies
+    still, who goes as fast as the shot is shown; infinite while that is
+    not known."""
     if not self.playing:
       return 0.0
     recording = self.__shot_recording__
     if not recording.over:
       return math.inf
     left = recording.known() - self.__play_time__
-    return max(left, 0.0) / self.playRate()
+    return max(left, 0.0) * self.__turn_rate__
 
   def _showOpponent(self, seconds: float) -> None:
     """Moves the opponent on by a frame of 'seconds' (the user: "it should
@@ -3260,14 +3283,19 @@ class BilliardsWindow(MainWindow):
     the balls and stepping back, as fast as the shot is shown, or
     '__hurry_rate__' times while 'Fast' is held; strikes for him as his
     tip meets the ball; and has the player's eye step back from the
-    table and to it again ('_watches'). While the second player is a
-    person, or no game is on at the table, he is not there."""
+    table and to it again ('_watches'). While the turn is not his he sits
+    in his chair by the wall (the user: "when it's not his turn, he should
+    sit in a chair"), from the start of the game on. While the second
+    player is a person, or no game is on at the table, he is not there."""
     presence = self._presence()
     if self.walking or presence.kind not in ('', self.__game_kind__):
       presence.atOnce()
     if self.walking:
       return
-    if not self.__computer_level__ or self.__window_mode__ != 'game':
+    self._tellShown()
+    if self.__computer_level__ and self.__window_mode__ == 'game':
+      presence.attends(self.__game_kind__)
+    else:
       presence.gone()
     rate = self.__turn_rate__
     if self.playing:
@@ -3278,7 +3306,19 @@ class BilliardsWindow(MainWindow):
     if over is not None:
       self._opponentStrikes(over)
     self._fallSeen()
-    presence.seen(seconds, self._watches(), self.view.balls)
+    his = (self.computerDue() or self._hisShotShown() or self._lagsToo())
+    presence.seen(seconds, self._watches(), his, self.view.balls)
+
+  def _tellShown(self, ) -> None:
+    """Tells the opponent what is shown on the table now, for him to follow
+    with his eyes: the balls lying, or the shot or replay under way as far
+    as it is known, one that goes off the table down to the floor."""
+    if not self.playing:
+      self._presence().shows(self.view.balls)
+      return
+    self._presence().shows(self.view.balls, self.__struck_balls__,
+                           self.__shot_recording__, self.__play_time__,
+                           self.__shot_descents__)
 
   def _opponentStrikes(self, over: float) -> None:
     """Strikes for the opponent, his tip having met the ball 'over'
@@ -3298,17 +3338,9 @@ class BilliardsWindow(MainWindow):
     if not (self.playing and self.__computer_shot__):
       presence.held()
       return
-    presence.struck(self._ballsAhead)
+    self._tellShown()
+    presence.struck()
     self.advance(over)
-
-  def _ballsAhead(self, seconds: float) -> tuple[Ball, ...]:
-    """Returns the balls as they are 'seconds' from now, as far as the
-    shot shown is known."""
-    recording = self.__shot_recording__
-    if not self.playing or recording is None or not recording.count():
-      return self.view.balls
-    return recording.ballsAt(min(max(self.__play_time__ + seconds, 0.0),
-                                 recording.known()))
 
   def _watches(self, ) -> bool:
     """Tells whether the player's eye is drawn back from the table: on
@@ -3330,8 +3362,10 @@ class BilliardsWindow(MainWindow):
 
   def _fallSeen(self, ) -> None:
     """Has the player step back in time to see a ball that is about to go
-    off the table fall, and follow it ('OpponentPresence.falls')."""
+    off the table fall, and follow it ('OpponentPresence.falls') till it
+    lies; then he looks at the table and the opponent again."""
     if not self.playing or self.__play_kind__ == 'replay':
+      self._presence().fallen()
       return
     recording, now = self.__shot_recording__, self.__play_time__
     descents, table = self.__shot_descents__ or {}, self.view.table
@@ -3345,6 +3379,9 @@ class BilliardsWindow(MainWindow):
                                     solids)
         self.__shot_descents__ = descents
       way = descents[name]
+      if now >= time and way.lies(now):
+        self._presence().fallen()
+        return
       balls = {ball.name: ball for ball in self.view.balls}
       ball = way.ballAt(now) if now >= time else balls[name]
       ways = [way.ballAt(time + 0.25 * k) for k in range(1, 9)]

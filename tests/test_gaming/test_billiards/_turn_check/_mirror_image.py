@@ -8,6 +8,7 @@ measures his.
 from __future__ import annotations
 
 from ._mirror_geometry import MirrorGeometry
+from worQt.gaming.billiards._person._carryover import Carryover
 from worQt.gaming.billiards._person._shot_decision import ShotDecision
 from worQt.gaming.billiards._person._situation import Situation
 from worQt.gaming.billiards._person._table_geometry import TableGeometry
@@ -47,15 +48,12 @@ def mirroredSituation(lie: Situation) -> Situation:
   decision = lie.decision
   kind = (TableGeometry if isinstance(lie.geometry, MirrorGeometry)
           else MirrorGeometry)
-  out = Situation(
+  return Situation(
     lie.seed, lie.number, lie.sort, lie.kind, kind(lie.kind), lie.cueName,
     {name: turnedOver(place) for name, place in lie.balls.items()},
     lie.radius, tuple(turnedOver(pin) for pin in lie.pins), (-x, z, -yaw),
     turnedOver(lie.watcher), turnedOver(lie.watched),
     None if decision is None else mirroredDecision(decision))
-  if lie.before is not None:
-    out.before = mirroredJoints(lie.before)
-  return out
 
 
 class MirrorImage:
@@ -67,9 +65,16 @@ class MirrorImage:
 
   __slots__ = ('stance',)
 
-  def __init__(self, made: type, situation: Situation) -> None:
-    """The '__init__' method begins the turn."""
-    self.stance = made(mirroredSituation(situation))
+  def __init__(self, made: type, situation: Situation,
+               carryover: Carryover = None) -> None:
+    """The '__init__' method begins the turn, going on, this side of the
+    mirror, from the stance of the 'carryover' if there is one."""
+    self.stance = made(mirroredSituation(situation), carryover)
+
+  def carryover(self, seconds: float) -> Carryover:
+    """The 'carryover' method returns what another turn goes on from at
+    'seconds'."""
+    return Carryover(self.stance, seconds)
 
   def plan(self, ) -> object:
     """The 'plan' method returns the person."""

@@ -282,10 +282,12 @@ class RunBilliardsWindow(BilliardsWidgetTest):
     self.assertAlmostEqual(view.sceneValue('cushionTop'), table.top, 9)
     shapes = view.sceneValue('shapes')
     self.assertEqual(sorted(shapes), [
-      'apron', 'corner', 'cueButt', 'cueFerrule', 'cueShaft', 'cueTip',
+      'apron', 'caromChairLeather', 'caromChairWood', 'corner',
+      'cueButt', 'cueFerrule', 'cueShaft', 'cueTip',
       'cushionLong', 'cushionLongNotched', 'cushionShort',
-      'cushionShortNotched', 'diamond', 'pedestal', 'pocketLeather',
-      'railLong', 'railShort'])
+      'cushionShortNotched', 'diamond', 'keglerChairLeather',
+      'keglerChairWood', 'pedestal', 'pocketLeather', 'railLong',
+      'railShort'])
     for shape in shapes.values():
       self.assertIsInstance(shape, Prism)
     first = view.sceneValue('pinShape')
